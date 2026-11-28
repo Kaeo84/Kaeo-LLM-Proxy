@@ -2238,8 +2238,10 @@ internal sealed partial class OllamaProxyHandler(AppSettings settings, Statistic
                         log.TokensPerSecond = log.CompletionTokens / seconds;
                     if (log.CompletionTokensPerSecond <= 0 && log.CompletionTokens > 0)
                         log.CompletionTokensPerSecond = log.CompletionTokens / seconds;
-                    if (log.PromptTokensPerSecond <= 0 && log.PromptTokens > 0)
-                        log.PromptTokensPerSecond = log.PromptTokens / seconds;
+                    // No prompt-rate fallback on purpose: prompt processing time is unknowable
+                    // without per-phase timings, and prompt tokens over the whole-request duration
+                    // (which includes generation) reads as a wildly wrong rate. The column stays
+                    // blank for upstreams that report no timings.
                 }
 
                 // Classify where this request belongs. A request the proxy answered without calling a model

@@ -369,11 +369,16 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
 
 /* Dashboard: the Recent traffic card and the wide 12-hour Traffic table. Both use a fixed
    layout with explicit first-column widths so the numeric columns line up and read at a
-   glance instead of resizing with every refresh. */
-.recent-traffic { margin: 14px 0; }
+   glance instead of resizing with every refresh. The Recent traffic card sits in the
+   status-card grid (one column wide), so its table is compact: smaller type, tighter
+   padding, and headers allowed to wrap. */
+.recent-traffic table { font-size: 12px; }
+.recent-traffic th, .recent-traffic td { padding: 4px 6px; }
+.recent-traffic th { white-space: normal; }
+.recent-traffic .muted { font-size: 11px; }
 table.recent-table { table-layout: fixed; }
 table.recent-table th:first-child,
-table.recent-table td:first-child { width: 28%; }
+table.recent-table td:first-child { width: 34%; }
 table.traffic-table { table-layout: fixed; }
 table.traffic-table th:first-child,
 table.traffic-table td:first-child { width: 13%; }

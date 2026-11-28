@@ -62,7 +62,7 @@ window.KaeoHelp = {
                 { label: 'Refresh', text: 'Manual by default, or 5 / 10 / 30 / 60 seconds. Manual means the Refresh button is the only trigger.' },
                 { label: 'Pause', text: 'Freezes the table so rows stop sliding while you read. Pause only stops the timer; Refresh still works, and the button reads Resume while it is held.' },
                 { label: 'Client', text: 'Hides loaded rows whose detected client app does not match. The filter survives refreshes because it is applied to the rows, not the query.' },
-                { label: 'Row', text: 'Date, time, requestor, method, path, model, status, duration, prompt and completion tokens, and tokens per second.' },
+                { label: 'Row', text: 'Date, time, requestor, client, method, path, model, status, duration, prompt and completion tokens, and prompt/completion tokens per second.' },
                 { label: 'Details', text: 'Click a row. The table carries summaries only; bodies, headers, and proxy notes are fetched on demand as the modal opens.' },
                 { label: 'Clear view', text: 'Empties the table without deleting anything. Refresh loads the history again.' }
             ],

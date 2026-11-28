@@ -1329,13 +1329,14 @@ partial class OllamaProxyHandler
             log.TotalTokens = log.PromptTokens + log.CompletionTokens;
         }
 
-        // Exact per-phase speeds from the upstream's own timings. prompt_ms covers prompt
-        // processing (including cache lookups) and predicted_ms covers generation, so these are
-        // the true tok/s figures rather than the whole-request estimates the finally block falls
-        // back to when the upstream reports no timings.
-        int promptTokens = timings.CacheN + timings.PromptN;
-        if (timings.PromptMs > 0 && promptTokens > 0)
-            log.PromptTokensPerSecond = promptTokens / (timings.PromptMs / 1000.0);
+        // Exact per-phase speeds from the upstream's own timings. prompt_ms covers only the tokens
+        // actually processed in this request (prompt_n): tokens reused from the KV cache cost
+        // almost nothing and fall outside that window, so adding cache_n to the numerator reports
+        // absurd rates (a 93k-token prompt that processed 700 new tokens in 0.7 s read as 128k
+        // tok/s). predicted_ms covers generation. These are the true per-phase figures; the
+        // finally block estimates completion speed only when the upstream reports no timings.
+        if (timings.PromptMs > 0 && timings.PromptN > 0)
+            log.PromptTokensPerSecond = timings.PromptN / (timings.PromptMs / 1000.0);
         if (timings.PredictedPerSecond > 0)
             log.CompletionTokensPerSecond = timings.PredictedPerSecond;
         else if (timings.PredictedMs > 0 && timings.PredictedN > 0)

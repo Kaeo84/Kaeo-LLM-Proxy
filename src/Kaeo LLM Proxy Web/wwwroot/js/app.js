@@ -459,7 +459,12 @@
     // These come from the in-memory statistics (counted since this instance started), which is
     // exactly the right scope for a "right now" card.
     function renderStats(stats) {
-        var $card = $('#recent-traffic').empty();
+        // The card lives inside the status-card grid so it takes one column like its siblings
+        // instead of a full-width band. renderStatus empties the grid on every refresh, so the
+        // card is (re)created here and appended after the status cards.
+        $('#recent-traffic').remove();
+        var $card = $('<div id="recent-traffic" class="card recent-traffic">');
+        $('#status-cards').append($card);
         $card.append($('<h3>').text('Recent traffic'));
         var recent = (stats && stats.recent) || {};
         var sources = [['proxy', 'Proxy'], ['mcp', 'MCP'], ['web', 'Web/API'], ['nonProxied', 'Non-proxied']];
@@ -475,7 +480,7 @@
                 .append($('<td class="num">').text(fmt(r.last5Minutes))));
         });
         $card.append($table.append($tbody));
-        $card.append($('<p class="muted">').text('Requests received by this instance since it started; older history lives in the Traffic table below.'));
+        $card.append($('<p class="muted">').text('Counted since this instance started; older history is in the Traffic table below.'));
     }
 
     // Wide Traffic table: per-source totals for the last 12 hours, read from the database so the
@@ -648,7 +653,6 @@
             .append($('<td class="num">').text((e.durationMs || 0).toFixed(0)))
             .append($('<td class="num">').text(fmt(e.promptTokens)))
             .append($('<td class="num">').text(fmt(e.completionTokens)))
-            .append($('<td class="num">').text((e.tokensPerSecond || 0).toFixed(1)))
             .append($('<td class="num">').text((e.promptTokensPerSecond || 0).toFixed(1)))
             .append($('<td class="num">').text((e.completionTokensPerSecond || 0).toFixed(1)));
         $row.attr('data-client', clientTag);
@@ -693,7 +697,6 @@
             ['Duration', (e.durationMs || 0).toFixed(1) + ' ms'], ['Streaming', e.streaming ? 'yes' : 'no'],
             ['Prompt tokens', fmt(e.promptTokens)], ['Completion tokens', fmt(e.completionTokens)],
             ['Cached prompt', fmt(e.cachedPromptTokens)], ['Reasoning tokens', fmt(e.reasoningTokens)],
-            ['Tokens/s', (e.tokensPerSecond || 0).toFixed(2)],
             ['Prompt tok/s', (e.promptTokensPerSecond || 0).toFixed(2)],
             ['Completion tok/s', (e.completionTokensPerSecond || 0).toFixed(2)],
             ['Stop reason', e.stopReason],

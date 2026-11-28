@@ -67,6 +67,19 @@ public class UpstreamTokenCaptureTests
     }
 
     [Fact]
+    public void PromptRateCountsOnlyTheTokensProcessedInThisRequest()
+    {
+        // prompt_ms covers prompt_n only; the 49 cached tokens cost almost nothing and fall
+        // outside that window. Including them in the numerator reported absurd rates in the log
+        // (a 93k-token prompt that processed ~700 new tokens in 0.7 s read as 128k tok/s).
+        RequestLog log = OllamaProxyHandler.SniffUpstreamTokenCountsForTest(
+            [DeltaFrame, TimingsFrame(cacheN: 49, promptN: 4, predictedN: 8), DoneFrame]);
+
+        Assert.Equal(4 / 0.283284, log.PromptTokensPerSecond, 3);
+        Assert.Equal(8 / 0.090291, log.CompletionTokensPerSecond, 3);
+    }
+
+    [Fact]
     public void AReportedUsageObjectWinsOverTimings()
     {
         // An upstream that does answer include_usage must not have its exact numbers replaced by
