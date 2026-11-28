@@ -8,7 +8,6 @@
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/Kaeo LLM Proxy Headless/Kaeo LLM Proxy Headless.csproj" />
-    <Project Path="src/Kaeo LLM Proxy Module Chat Interface/Kaeo LLM Proxy Module Chat Interface.csproj" />
     <Project Path="src/Kaeo LLM Proxy Web/Kaeo LLM Proxy Web.csproj" />
   </Folder>
   <Project Path="src/Kaeo LLM Proxy Core/Kaeo LLM Proxy Core.csproj" />
@@ -18,6 +17,7 @@
   <Project Path="src/Kaeo LLM Proxy Module Code Vector Store/Kaeo LLM Proxy Module Code Vector Store.csproj" />
   <Project Path="src/Kaeo LLM Proxy Module Web Search/Kaeo LLM Proxy Module Web Search.csproj" />
   <Project Path="src/Kaeo LLM Proxy Module SSH/Kaeo LLM Proxy Module SSH.csproj" />
+  <Project Path="src/Kaeo LLM Proxy Module Chat Interface/Kaeo LLM Proxy Module Chat Interface.csproj" />
   <Project Path="src/Kaeo LLM Proxy.Tests/Kaeo LLM Proxy.Tests.csproj" />
   <Project Path="src/Kaeo VS Extension/Kaeo VS Extension.csproj" Id="f102ae08-2c8a-4ab2-b513-b47b3c132edb">
 	<Deploy />
