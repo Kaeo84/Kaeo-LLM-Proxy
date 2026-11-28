@@ -47,6 +47,24 @@ so post-install tampering is caught too.
 
 ## Building a package
 
+### Automatic packaging (build and publish)
+
+Every module project imports `src\ModuleBuild.targets`, which packages automatically:
+
+- **`dotnet publish` (or VS Publish)** on a module writes an upload-ready
+  `{AssemblyName}.kaeomod` **into the publish folder** next to the loose files — exactly the
+  artifact the dashboard's **MCP tab → Modules → Upload package** consumes. The portable
+  (`net10.0`) output is packed, and the headless packer host is built on demand, so this works
+  on a fresh clone with no extra steps.
+- **Every regular build** also packs the portable output into `bin\{Config}\packages\` — but
+  only when the headless host has been built at least once (on a fresh clone the first build
+  prints a skip message; build the headless host once, or just use publish).
+
+Both are unsigned by default; set the `ModuleSigningKey` MSBuild property to a PKCS#8 PEM
+private key path to sign instead, and `PackModuleOnBuild=false` to opt out entirely.
+
+### Manual CLI
+
 The verbs live in the headless host and work identically on Windows, Linux, and macOS. They run
 before settings, database, or proxy startup, so no configuration is needed.
 

@@ -215,7 +215,7 @@
 	</PropertyGroup>
 
 	<Message Importance="High" Condition="!Exists('$(_HeadlessDll)')"
-		Text="ModuleBuild: Skipping .kaeomod packaging for $(AssemblyName) (headless host not built yet). Build the headless host, then rebuild this module to produce the package." />
+		Text="ModuleBuild: Skipping .kaeomod packaging for $(AssemblyName) (headless host not built yet). Build the headless host, then rebuild this module — or run `dotnet publish`, which builds the packer on demand and drops an upload-ready .kaeomod into the publish folder." />
 
 	<MakeDir Directories="$(_ModulePackageDir)" Condition="Exists('$(_HeadlessDll)')" />
 
@@ -233,6 +233,67 @@
 		ContinueOnError="true"
 		Timeout="120000"
 		IgnoreStandardErrorWarningFormat="true" />
+	</Target>
+
+	<!-- ═══════════════════════════════════════════════════════════════════
+		 Target for MODULE projects: `dotnet publish` (or VS Publish) wraps the
+		 publish output into an upload-ready .kaeomod placed inside the publish
+		 folder. The web dashboard (MCP tab → Modules → Upload package) consumes
+		 exactly that artifact, so publishing a module is a one-step "hand it to
+		 the GUI" operation — no loose DLLs to zip by hand.
+
+		 Packs the portable (net10.0) publish output, matching the build-time
+		 package. Unlike the build-time target this one builds the headless
+		 packer host on demand when it is missing: publish is a deliberate,
+		 standalone operation, so there is no risk of racing a concurrent
+		 solution build, and a fresh clone can publish a module directly.
+
+		 The package is written to a temp file in bin\{Config}\packages\ (outside
+		 the publish folder) and moved in afterwards, so the archive never
+		 includes itself or a stale package from a previous publish. The temp
+		 location doubles as the build-time package dir, which the host-copy
+		 globs already ignore.
+		 Set $(PackModuleOnBuild)=false to opt out; set $(ModuleSigningKey) to a
+		 PKCS#8 PEM private key path to sign instead of plain-pack.
+		 ═══════════════════════════════════════════════════════════════════ -->
+	<Target Name="PackModulePackageOnPublish"
+			AfterTargets="Publish"
+			Condition="'$(IsModuleProject)' == 'true' AND '$(TargetFramework)' == 'net10.0' AND '$(PackModuleOnBuild)' != 'false'">
+
+	<PropertyGroup>
+		<_HeadlessDll>$(MSBuildThisFileDirectory)Kaeo LLM Proxy Headless\bin\$(Configuration)\net10.0\Kaeo LLM Proxy Headless.dll</_HeadlessDll>
+		<_HeadlessProj>$(MSBuildThisFileDirectory)Kaeo LLM Proxy Headless\Kaeo LLM Proxy Headless.csproj</_HeadlessProj>
+		<_PublishPackageDir>$(OutputPath)..\packages</_PublishPackageDir>
+		<_PublishPackageTmp>$(_PublishPackageDir)\$(AssemblyName).kaeomod.tmp</_PublishPackageTmp>
+		<_PublishPackageOut>$(PublishDir)$(AssemblyName).kaeomod</_PublishPackageOut>
+		<_ModulePackVerb Condition="'$(ModuleSigningKey)' == ''">--module-pack</_ModulePackVerb>
+		<_ModulePackVerb Condition="'$(ModuleSigningKey)' != ''">--module-sign</_ModulePackVerb>
+		<_ModuleSignArg Condition="'$(ModuleSigningKey)' != ''">--key &quot;$(ModuleSigningKey)&quot;</_ModuleSignArg>
+		<_ModuleRidArg Condition="'$(RuntimeIdentifier)' != ''">--rid &quot;$(RuntimeIdentifier)&quot;</_ModuleRidArg>
+	</PropertyGroup>
+
+	<!-- Build the packer host on demand (first publish on a fresh clone). -->
+	<MSBuild Projects="$(_HeadlessProj)" Targets="Build" Properties="Configuration=$(Configuration)"
+			 Condition="!Exists('$(_HeadlessDll)')" ContinueOnError="true" />
+
+	<!-- Never pack a stale package (or leftover temp) into the new one. -->
+	<Delete Files="$(_PublishPackageOut);$(_PublishPackageTmp)" />
+	<MakeDir Directories="$(_PublishPackageDir)" Condition="Exists('$(_HeadlessDll)')" />
+
+	<!-- Source dir is passed as "$(PublishDir)." — the trailing dot avoids the quoted
+		 trailing-backslash parsing problem described on the build-time target. -->
+	<Exec Condition="Exists('$(_HeadlessDll)')"
+		Command="dotnet &quot;$(_HeadlessDll)&quot; $(_ModulePackVerb) &quot;$(PublishDir).&quot; --entry &quot;$(AssemblyName).dll&quot; --id &quot;$(AssemblyName)&quot; --tfm &quot;$(TargetFramework)&quot; $(_ModuleRidArg) $(_ModuleSignArg) --out &quot;$(_PublishPackageTmp)&quot;"
+		ContinueOnError="true"
+		Timeout="120000"
+		IgnoreStandardErrorWarningFormat="true" />
+
+	<Move SourceFiles="$(_PublishPackageTmp)" DestinationFiles="$(_PublishPackageOut)" Condition="Exists('$(_PublishPackageTmp)')" />
+
+	<Message Importance="High" Condition="Exists('$(_PublishPackageOut)')"
+		Text="ModuleBuild: Upload-ready package written to $(_PublishPackageOut) — web GUI → MCP tab → Modules → Upload package." />
+	<Message Importance="High" Condition="!Exists('$(_PublishPackageOut)')"
+		Text="ModuleBuild: Publish packaging failed (see output above); the publish folder is still usable with the manual --module-pack CLI." />
 	</Target>
 
 </Project>
