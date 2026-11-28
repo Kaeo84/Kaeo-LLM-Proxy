@@ -15,7 +15,7 @@
 		<Nullable>enable</Nullable>
 		<ImplicitUsings>enable</ImplicitUsings>
 		<RootNamespace>Kaeo.LlmProxy.VSExtension.Core</RootNamespace>
-		<AssemblyName>Kaeo LLM Proxy VS Extension.Core</AssemblyName>
+		<AssemblyName>Kaeo VS Extension.Core</AssemblyName>
 	</PropertyGroup>
 
 	<ItemGroup>

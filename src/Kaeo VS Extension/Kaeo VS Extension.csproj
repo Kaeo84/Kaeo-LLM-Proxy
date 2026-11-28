@@ -79,7 +79,7 @@
        ships its dll in the extension payload so it resolves from the extension folder like
        the forced-in BCL packages above. -->
   <ItemGroup>
-    <ProjectReference Include="..\Kaeo LLM Proxy VS Extension.Core\Kaeo LLM Proxy VS Extension.Core.csproj">
+    <ProjectReference Include="..\Kaeo VS Extension.Core\Kaeo VS Extension.Core.csproj">
       <IncludeInVSIX>true</IncludeInVSIX>
     </ProjectReference>
   </ItemGroup>
@@ -109,7 +109,7 @@
 
     <!-- Append a codeBase entry for the Core project assembly to the generated pkgdef.
        GeneratePkgDefFile only auto-registers ForceIncludeInVSIX packages (the Toolkit),
-       so the IncludeInVSIX project reference (Kaeo LLM Proxy VS Extension.Core) would
+       so the IncludeInVSIX project reference (Kaeo VS Extension.Core) would
        otherwise have no codeBase entry and the net48 host could fail to resolve it at the
        first send. Appended after CopyPkgDef (which writes the output pkgdef) and before the
        VSIX is created, so the entry ships in the container. Idempotent: skipped when the

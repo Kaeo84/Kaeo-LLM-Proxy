@@ -114,10 +114,10 @@ public sealed class VsPackage : AsyncPackage
             return null;
 
         var name = new AssemblyName(args.Name);
-        if (name.Name != "Kaeo LLM Proxy VS Extension.Core")
+        if (name.Name != "Kaeo VS Extension.Core")
             return null;
 
-        var localPath = Path.Combine(_extensionFolder, "Kaeo LLM Proxy VS Extension.Core.dll");
+        var localPath = Path.Combine(_extensionFolder, "Kaeo VS Extension.Core.dll");
         return File.Exists(localPath) ? Assembly.LoadFrom(localPath) : null;
     }
 

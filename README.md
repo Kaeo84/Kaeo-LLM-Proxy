@@ -795,8 +795,8 @@ GitHub Copilot-style chat panel that pairs with this proxy. It offers an agent/m
 bar, a streaming chat transcript, a multi-tab settings modal, and MCP tool integration — all
 routed through the proxy's Ollama-compatible API.
 
-- **Projects**: `Kaeo LLM Proxy VS Extension.Core` (host-agnostic client library) and
-  `Kaeo LLM Proxy VS Extension` (VSIX).
+- **Projects**: `Kaeo VS Extension.Core` (host-agnostic client library) and
+  `Kaeo VS Extension` (VSIX).
 - **Agent modes**: Interactive, Bypass, AutoPilot.
 - **Built-in agents**: Agent, Ask, Plan (plus user-defined agents).
 - **Multi-connection**: add any number of proxy connections; models are pulled live from each

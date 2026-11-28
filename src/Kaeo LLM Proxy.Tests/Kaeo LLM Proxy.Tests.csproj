@@ -20,10 +20,10 @@
 		<PackageReference Include="Microsoft.Extensions.AI" Version="10.10.0" />
 	</ItemGroup>
 
-	<!-- The adapter is a real assembly now (Kaeo LLM Proxy VS Extension.Core, netstandard2.0),
-			 so tests reference it directly instead of Compile-Linking the source. -->
+	<!-- The adapter is a real assembly now (Kaeo VS Extension.Core, netstandard2.0),
+		 so tests reference it directly instead of Compile-Linking the source. -->
 	<ItemGroup>
-		<ProjectReference Include="..\Kaeo LLM Proxy VS Extension.Core\Kaeo LLM Proxy VS Extension.Core.csproj" />
+		<ProjectReference Include="..\Kaeo VS Extension.Core\Kaeo VS Extension.Core.csproj" />
 	</ItemGroup>
 
 	<ItemGroup>

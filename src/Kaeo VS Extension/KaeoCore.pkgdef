@@ -48,8 +48,8 @@
 
 ; codeBase for the Core project assembly so it resolves deterministically from our folder.
 [$RootKey$\RuntimeConfiguration\dependentAssembly\codeBase\{KAEoCorePkgDefSection-0000-0000-0000-000000000001}]
-"name"="Kaeo LLM Proxy VS Extension.Core"
+"name"="Kaeo VS Extension.Core"
 "publicKeyToken"=""
 "culture"="neutral"
 "version"="0.1.0.0"
-"codeBase"="$PackageFolder$\Kaeo LLM Proxy VS Extension.Core.dll"
+"codeBase"="$PackageFolder$\Kaeo VS Extension.Core.dll"

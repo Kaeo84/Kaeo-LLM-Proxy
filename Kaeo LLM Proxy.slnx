@@ -13,7 +13,7 @@
   <Project Path="src/Kaeo LLM Proxy Core/Kaeo LLM Proxy Core.csproj" />
   <Project Path="src/Kaeo LLM Proxy Infrastructure/Kaeo LLM Proxy Infrastructure.csproj" />
   <Project Path="src/Kaeo LLM Proxy Services/Kaeo LLM Proxy Services.csproj" />
-  <Project Path="src/Kaeo LLM Proxy VS Extension.Core/Kaeo LLM Proxy VS Extension.Core.csproj" />
+  <Project Path="src/Kaeo VS Extension.Core/Kaeo VS Extension.Core.csproj" />
   <Project Path="src/Kaeo LLM Proxy Module Code Vector Store/Kaeo LLM Proxy Module Code Vector Store.csproj" />
   <Project Path="src/Kaeo LLM Proxy Module Web Search/Kaeo LLM Proxy Module Web Search.csproj" />
   <Project Path="src/Kaeo LLM Proxy Module SSH/Kaeo LLM Proxy Module SSH.csproj" />
