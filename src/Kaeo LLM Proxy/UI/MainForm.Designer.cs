@@ -2838,7 +2838,7 @@ partial class MainForm
         _grpModelDiscovery.Margin = new Padding(4, 4, 4, 4);
         _grpModelDiscovery.Name = "_grpModelDiscovery";
         _grpModelDiscovery.Padding = new Padding(8);
-        _grpModelDiscovery.Text = "Model Auto-Discovery (register an upstream's models automatically)";
+        _grpModelDiscovery.Text = "Model Auto-Discovery (switch auto-managed models off when they stop answering)";
 
         _tlpModelDiscovery.ColumnCount = 4;
         _tlpModelDiscovery.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));

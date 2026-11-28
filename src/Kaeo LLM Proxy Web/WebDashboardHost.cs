@@ -429,6 +429,7 @@ internal sealed class WebDashboardHost : IWebDashboardHost
         // Read-only polling. Mutations (sign-in, settings, start/stop) are always recorded.
         return path.Equals("/api/status", StringComparison.OrdinalIgnoreCase)
             || path.Equals("/api/stats", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/api/traffic", StringComparison.OrdinalIgnoreCase)
             || path.Equals("/api/auth/me", StringComparison.OrdinalIgnoreCase)
             || path.Equals("/api/logs", StringComparison.OrdinalIgnoreCase)
             || path.Equals("/api/logs/detail", StringComparison.OrdinalIgnoreCase)

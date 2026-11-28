@@ -36,7 +36,7 @@ internal static class RegistrationApiSpec
           "openapi": "3.0.3",
           "info": {
             "title": "Kaeo LLM Proxy - Model Registration API",
-            "description": "The machine-facing part of the dashboard. A service account's API key (or a dashboard session) registers, updates, and unregisters the model mappings clients see, and inspects or triggers model auto-discovery. Reading needs the Registration Read Only capability; anything that changes state needs Registration Read-Write. A proxy API key reaches these routes and nothing else on the dashboard, even when the key belongs to an Admin user.",
+            "description": "The machine-facing part of the dashboard. A service account's API key (or a dashboard session) registers, updates, and unregisters the model mappings clients see, and inspects or triggers model auto-discovery. A model launcher script normally PATCHes its mapping after a restart: that updates the upstream address and wakes a mapping auto-discovery had retired, which discovery itself will never do. Reading needs the Registration Read Only capability; anything that changes state needs Registration Read-Write. A proxy API key reaches these routes and nothing else on the dashboard, even when the key belongs to an Admin user.",
             "version": "{{VERSION}}"
           },
           "servers": [
@@ -97,7 +97,7 @@ internal static class RegistrationApiSpec
             "/api/mappings/{id}": {
               "put": {
                 "summary": "Update a model mapping",
-                "description": "Replaces the mapping with the supplied body. The body is a full mapping, not a patch, so send the whole object you want to end up with; the id in the path wins over any id in the body. Turning AutoManaged off, or switching a discovery-disabled model back on by hand, clears the discovery bookkeeping so a later scan neither re-disables the model nor claims credit for disabling it.",
+                "description": "Replaces the mapping with the supplied body. The body is a full mapping, not a patch, so send the whole object you want to end up with; the id in the path wins over any id in the body, and a field you leave out falls back to its default rather than keeping its stored value. Use PATCH when you only know one field. Turning AutoManaged off, or switching a discovery-disabled model back on by hand, clears the discovery bookkeeping so a later scan neither re-disables the model nor claims credit for disabling it.",
                 "operationId": "updateMapping",
                 "tags": ["Registration"],
                 "parameters": [
@@ -137,6 +137,52 @@ internal static class RegistrationApiSpec
                 }
               }
             },
+            "/api/mappings/{idOrName}": {
+              "patch": {
+                "summary": "Change selected fields of a model mapping",
+                "description": "Applies only the fields present in the body and leaves every other field exactly as stored, so a model launcher that knows one fact (\"it answers on port 8083 now\") can say just that instead of reading the whole mapping back and PUTting a replacement. The mapping is addressed by id, by proxy name (OllamaName), or by upstream model name (LlamaCppName); an id that matches nothing falls back to a name. Objects and arrays replace wholesale, id is ignored, and a field the mapping does not have is rejected with 400 rather than dropped. This is the wake path: changing upstreamUrl, or setting isEnabled true, clears discovery's bookkeeping and re-enables a mapping discovery had switched off, because the script that relaunched a model is the only thing that knows where it landed. An explicit isEnabled false is taken as the operator's own decision, so it clears that bookkeeping and stays off. Either way the model's liveness monitor is rebuilt from the new address immediately, so health reporting follows the port change without waiting for the next discovery scan.",
+                "operationId": "patchMapping",
+                "tags": ["Registration"],
+                "parameters": [
+                  { "name": "idOrName", "in": "path", "required": true, "description": "Mapping id, proxy name, or upstream model name.", "schema": { "type": "string" } }
+                ],
+                "requestBody": {
+                  "required": true,
+                  "content": {
+                    "application/json": {
+                      "schema": {
+                        "type": "object",
+                        "minProperties": 1,
+                        "additionalProperties": true,
+                        "description": "Only the fields to change, e.g. { \"upstreamUrl\": \"http://192.168.101.253:8083\" }.",
+                        "properties": {
+                          "upstreamUrl": { "type": "string" },
+                          "isEnabled": { "type": "boolean" },
+                          "autoManaged": { "type": "boolean" }
+                        }
+                      }
+                    }
+                  }
+                },
+                "responses": {
+                  "200": {
+                    "description": "The mapping as stored after the patch.",
+                    "content": {
+                      "application/json": { "schema": { "$ref": "#/components/schemas/ModelMapping" } }
+                    }
+                  },
+                  "400": {
+                    "description": "The body was not a JSON object naming at least one real field. Nothing was changed.",
+                    "content": {
+                      "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+                    }
+                  },
+                  "401": { "$ref": "#/components/responses/Unauthorized" },
+                  "403": { "$ref": "#/components/responses/Forbidden" },
+                  "404": { "$ref": "#/components/responses/NotFound" }
+                }
+              }
+            },
             "/api/mappings/discovery": {
               "get": {
                 "summary": "Read the discovery state",
@@ -158,7 +204,7 @@ internal static class RegistrationApiSpec
             "/api/mappings/discover": {
               "post": {
                 "summary": "Run a discovery scan now",
-                "description": "Runs one scan synchronously so the caller sees the outcome immediately instead of waiting for the next interval. Only a successful model-list read can disable anything, so an upstream that is down leaves every mapping untouched.",
+                "description": "Runs one scan synchronously so the caller sees the outcome immediately instead of waiting for the next interval. A scan only takes mappings out of service, never adds or enables one, and a model is only disabled on evidence: a model-list read that succeeded without it, or liveness probes that kept failing. An upstream that is simply unreachable until the grace period elapses leaves every mapping untouched.",
                 "operationId": "runDiscovery",
                 "tags": ["Discovery"],
                 "responses": {
@@ -274,10 +320,10 @@ internal static class RegistrationApiSpec
                   "autoManaged": {
                     "type": "boolean",
                     "default": false,
-                    "description": "Marks this mapping as a discovery source and template: every model the upstream lists is registered automatically, and one that stays missing past the offline grace period is disabled."
+                    "description": "Marks this mapping as one auto-discovery watches: its upstream is polled, and the mapping is switched off once its model has been absent from the model list, or unreachable, past the offline grace period. Discovery never adds mappings and never switches one back on."
                   },
-                  "autoMissingSinceUtc": { "type": "string", "format": "date-time", "nullable": true, "description": "Read-only bookkeeping: when discovery first failed to find this model." },
-                  "autoDisabledUtc": { "type": "string", "format": "date-time", "nullable": true, "description": "Read-only bookkeeping: when discovery disabled this model. Cleared by any manual edit." },
+                  "autoMissingSinceUtc": { "type": "string", "format": "date-time", "nullable": true, "description": "Read-only bookkeeping: when discovery first found this model unavailable." },
+                  "autoDisabledUtc": { "type": "string", "format": "date-time", "nullable": true, "description": "Read-only bookkeeping: when discovery disabled this model. Cleared by a manual edit or by a PATCH that updates the upstream address or enables the model." },
                   "autoDisabledReason": { "type": "string", "nullable": true, "description": "Read-only bookkeeping: why discovery disabled this model." }
                 }
               },
@@ -286,7 +332,7 @@ internal static class RegistrationApiSpec
                 "properties": {
                   "enabled": { "type": "boolean", "description": "The auto-discovery master switch." },
                   "intervalSeconds": { "type": "integer", "format": "int32", "description": "How often the scan loop runs." },
-                  "offlineMinutes": { "type": "integer", "format": "int32", "description": "How long a model must stay missing before discovery disables it." },
+                  "offlineMinutes": { "type": "integer", "format": "int32", "description": "How long a model must stay absent or unreachable before discovery disables it." },
                   "isRunning": { "type": "boolean", "description": "True while a scan is in flight." },
                   "lastScanUtc": { "type": "string", "format": "date-time", "nullable": true, "description": "When the last scan finished, or null before the first one." },
                   "lastResult": {
@@ -300,11 +346,10 @@ internal static class RegistrationApiSpec
                 "type": "object",
                 "properties": {
                   "sources": { "type": "integer", "format": "int32", "description": "Upstream endpoints polled." },
-                  "failedSources": { "type": "integer", "format": "int32", "description": "Endpoints whose model list could not be read. A failed read never disables anything." },
-                  "registered": { "type": "integer", "format": "int32", "description": "Models newly registered by this scan." },
-                  "reactivated": { "type": "integer", "format": "int32", "description": "Models re-enabled because they came back." },
-                  "disabled": { "type": "integer", "format": "int32", "description": "Models disabled because they stayed missing past the grace period." },
-                  "changed": { "type": "boolean", "description": "True when registered, reactivated, or disabled is non-zero." },
+                  "failedSources": { "type": "integer", "format": "int32", "description": "Endpoints whose model list could not be read. Their mappings were judged on liveness probes alone." },
+                  "disabled": { "type": "integer", "format": "int32", "description": "Mappings switched off because the model stayed unavailable past the grace period." },
+                  "backUpstream": { "type": "integer", "format": "int32", "description": "Mappings discovery had disabled whose model is upstream again. They stay off: their startup script or an operator enables them." },
+                  "changed": { "type": "boolean", "description": "True when disabled or backUpstream is non-zero." },
                   "messages": {
                     "type": "array",
                     "items": { "type": "string" },

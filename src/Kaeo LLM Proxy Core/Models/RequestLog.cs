@@ -80,6 +80,20 @@ internal sealed class RequestLog
     public double TokensPerSecond { get; set; }
 
     /// <summary>
+    /// Prompt-processing speed in tokens/second. Exact when the upstream reported llama.cpp
+    /// timings (<c>prompt_n / prompt_ms</c>); otherwise estimated from the total request duration.
+    /// Zero when no prompt tokens are known.
+    /// </summary>
+    public double PromptTokensPerSecond { get; set; }
+
+    /// <summary>
+    /// Completion-generation speed in tokens/second. Exact when the upstream reported llama.cpp
+    /// timings (<c>predicted_per_second</c> or <c>predicted_n / predicted_ms</c>); otherwise
+    /// estimated from the total request duration. Zero when no completion tokens are known.
+    /// </summary>
+    public double CompletionTokensPerSecond { get; set; }
+
+    /// <summary>
     /// Total tokens reported by the upstream <c>usage</c> block (prompt + completion).
     /// Zero when the upstream did not report usage.
     /// </summary>

@@ -250,7 +250,9 @@ internal sealed class AppDatabase : IDisposable
                     user_agent,
                     request_headers,
                     response_headers,
-                    user_id
+                    user_id,
+                    prompt_tokens_per_second,
+                    completion_tokens_per_second
                 )
                 VALUES (
                     $timestampUtc,
@@ -285,7 +287,9 @@ internal sealed class AppDatabase : IDisposable
                     $userAgent,
                     $requestHeaders,
                     $responseHeaders,
-                    $userId
+                    $userId,
+                    $promptTokensPerSecond,
+                    $completionTokensPerSecond
                 );
                 """;
 
@@ -986,7 +990,9 @@ internal sealed class AppDatabase : IDisposable
                     draft_n_accepted,
                     original_model,
                     user_id,
-                    user_agent
+                    user_agent,
+                    prompt_tokens_per_second,
+                    completion_tokens_per_second
                 FROM {{RequestTable(source)}}
                 WHERE ($userId IS NULL OR user_id = $userId)
                 ORDER BY timestamp_utc DESC, id DESC
@@ -1073,6 +1079,67 @@ internal sealed class AppDatabase : IDisposable
     }
 
     /// <summary>
+    /// Aggregates persisted request totals per log source for rows at or after
+    /// <paramref name="fromUtcInclusive"/>, for the dashboard's Traffic table. Reads straight
+    /// from the database rather than the in-memory statistics — which are seeded from only the
+    /// most recent rows — so the table covers the full window it claims to, even right after a
+    /// restart. Errors count rows stored as <see cref="RequestStatus.Error"/>; cancelled requests
+    /// are excluded, matching the in-memory counters. Sources whose table cannot be read (a
+    /// sharing violation from a concurrent instance) are skipped rather than failing the whole
+    /// query.
+    /// </summary>
+    public IReadOnlyList<TrafficSummaryRow> QueryTrafficSummary(DateTime fromUtcInclusive)
+    {
+        List<TrafficSummaryRow> rows = [];
+        foreach (LogSource source in new[] { LogSource.Proxy, LogSource.Mcp, LogSource.NonProxied, LogSource.Web })
+        {
+            try
+            {
+                lock (_lock)
+                {
+                    using SqliteConnection connection = OpenConnection();
+                    using SqliteCommand command = connection.CreateCommand();
+                    command.CommandText =
+                        $$"""
+                        SELECT
+                            COUNT(*),
+                            SUM(CASE WHEN status = {{(int)RequestStatus.Error}} THEN 1 ELSE 0 END),
+                            COALESCE(SUM(prompt_tokens), 0),
+                            COALESCE(SUM(completion_tokens), 0),
+                            COALESCE(SUM(CASE WHEN total_tokens > 0 THEN total_tokens ELSE prompt_tokens + completion_tokens END), 0),
+                            COALESCE(AVG(duration_ms), 0),
+                            COALESCE(AVG(CASE WHEN completion_tokens_per_second > 0 THEN completion_tokens_per_second END), 0)
+                        FROM {{RequestTable(source)}}
+                        WHERE timestamp_utc >= $from;
+                        """;
+                    // "O"-format UTC strings are fixed-length, so a lexicographic range is a time range.
+                    command.Parameters.AddWithValue("$from", ToUtcText(fromUtcInclusive));
+
+                    using SqliteDataReader reader = command.ExecuteReader();
+                    if (reader.Read())
+                    {
+                        rows.Add(new TrafficSummaryRow(
+                            source,
+                            reader.GetInt32(0),
+                            reader.GetInt32(1),
+                            reader.GetInt64(2),
+                            reader.GetInt64(3),
+                            reader.GetInt64(4),
+                            reader.GetDouble(5),
+                            reader.GetDouble(6)));
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is SqliteException or IOException)
+            {
+                Log.Warning(ex, "Traffic summary query failed for {Source}; the source is omitted", source);
+            }
+        }
+
+        return rows;
+    }
+
+    /// <summary>
     /// Loads up to <paramref name="count"/> recent entries from the active database, oldest first
     /// (so callers can enqueue them in chronological order). Used to seed the in-memory queue on
     /// startup.
@@ -1116,7 +1183,9 @@ internal sealed class AppDatabase : IDisposable
                     draft_n_accepted,
                     original_model,
                     user_id,
-                    user_agent
+                    user_agent,
+                    prompt_tokens_per_second,
+                    completion_tokens_per_second
                 FROM {{RequestTable(source)}}
                 ORDER BY timestamp_utc DESC, id DESC
                 LIMIT $count;
@@ -1183,7 +1252,9 @@ internal sealed class AppDatabase : IDisposable
                     user_agent,
                     request_headers,
                     response_headers,
-                    user_id
+                    user_id,
+                    prompt_tokens_per_second,
+                    completion_tokens_per_second
                 FROM {{RequestTable(source)}}
                 WHERE timestamp_utc BETWEEN $timestampLo AND $timestampHi
                 ORDER BY id DESC
@@ -1414,7 +1485,9 @@ internal sealed class AppDatabase : IDisposable
                     user_agent TEXT NULL,
                     request_headers TEXT NULL,
                     response_headers TEXT NULL,
-                    user_id INTEGER NULL
+                    user_id INTEGER NULL,
+                    prompt_tokens_per_second REAL NOT NULL DEFAULT 0,
+                    completion_tokens_per_second REAL NOT NULL DEFAULT 0
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_requests_timestamp_utc ON requests(timestamp_utc);
@@ -1455,7 +1528,9 @@ internal sealed class AppDatabase : IDisposable
                     user_agent TEXT NULL,
                     request_headers TEXT NULL,
                     response_headers TEXT NULL,
-                    user_id INTEGER NULL
+                    user_id INTEGER NULL,
+                    prompt_tokens_per_second REAL NOT NULL DEFAULT 0,
+                    completion_tokens_per_second REAL NOT NULL DEFAULT 0
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_mcp_requests_timestamp_utc ON mcp_requests(timestamp_utc);
@@ -1494,7 +1569,9 @@ internal sealed class AppDatabase : IDisposable
                                     user_agent TEXT NULL,
                                     request_headers TEXT NULL,
                                     response_headers TEXT NULL,
-                                    user_id INTEGER NULL
+                                    user_id INTEGER NULL,
+                                    prompt_tokens_per_second REAL NOT NULL DEFAULT 0,
+                                    completion_tokens_per_second REAL NOT NULL DEFAULT 0
                                 );
 
                                 CREATE INDEX IF NOT EXISTS idx_non_proxied_requests_timestamp_utc ON non_proxied_requests(timestamp_utc);
@@ -1533,7 +1610,9 @@ internal sealed class AppDatabase : IDisposable
                     user_agent TEXT NULL,
                     request_headers TEXT NULL,
                     response_headers TEXT NULL,
-                    user_id INTEGER NULL
+                    user_id INTEGER NULL,
+                    prompt_tokens_per_second REAL NOT NULL DEFAULT 0,
+                    completion_tokens_per_second REAL NOT NULL DEFAULT 0
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_web_requests_timestamp_utc ON web_requests(timestamp_utc);
@@ -1816,6 +1895,8 @@ internal sealed class AppDatabase : IDisposable
                                 ("requests", "request_headers", "TEXT NULL"),
                                 ("requests", "response_headers", "TEXT NULL"),
                                 ("requests", "user_id", "INTEGER NULL"),
+                                ("requests", "prompt_tokens_per_second", "REAL NOT NULL DEFAULT 0"),
+                                ("requests", "completion_tokens_per_second", "REAL NOT NULL DEFAULT 0"),
 
                                 // ── mcp_requests: the same log schema ─────────────────────────
                                 ("mcp_requests", "timestamp_utc", "TEXT NOT NULL DEFAULT ''"),
@@ -1851,6 +1932,8 @@ internal sealed class AppDatabase : IDisposable
                                 ("mcp_requests", "request_headers", "TEXT NULL"),
                                 ("mcp_requests", "response_headers", "TEXT NULL"),
                                 ("mcp_requests", "user_id", "INTEGER NULL"),
+                                ("mcp_requests", "prompt_tokens_per_second", "REAL NOT NULL DEFAULT 0"),
+                                ("mcp_requests", "completion_tokens_per_second", "REAL NOT NULL DEFAULT 0"),
 
                                 // ── non_proxied_requests ──────────────────────────────────────
                                 ("non_proxied_requests", "timestamp_utc", "TEXT NOT NULL DEFAULT ''"),
@@ -1886,6 +1969,8 @@ internal sealed class AppDatabase : IDisposable
                                 ("non_proxied_requests", "request_headers", "TEXT NULL"),
                                 ("non_proxied_requests", "response_headers", "TEXT NULL"),
                                 ("non_proxied_requests", "user_id", "INTEGER NULL"),
+                                ("non_proxied_requests", "prompt_tokens_per_second", "REAL NOT NULL DEFAULT 0"),
+                                ("non_proxied_requests", "completion_tokens_per_second", "REAL NOT NULL DEFAULT 0"),
 
                                 // ── web_requests: the same log schema ─────────────────────────
                                 ("web_requests", "timestamp_utc", "TEXT NOT NULL DEFAULT ''"),
@@ -1921,6 +2006,8 @@ internal sealed class AppDatabase : IDisposable
                                 ("web_requests", "request_headers", "TEXT NULL"),
                                 ("web_requests", "response_headers", "TEXT NULL"),
                                 ("web_requests", "user_id", "INTEGER NULL"),
+                                ("web_requests", "prompt_tokens_per_second", "REAL NOT NULL DEFAULT 0"),
+                                ("web_requests", "completion_tokens_per_second", "REAL NOT NULL DEFAULT 0"),
 
                                 // ── model_mappings ────────────────────────────────────────────
                                 ("model_mappings", "id", "INTEGER NOT NULL DEFAULT 0"),
@@ -2408,6 +2495,8 @@ internal sealed class AppDatabase : IDisposable
         command.Parameters.AddWithValue("$requestHeaders", DbValue(entry.RequestHeaders));
         command.Parameters.AddWithValue("$responseHeaders", DbValue(entry.ResponseHeaders));
         command.Parameters.AddWithValue("$userId", entry.UserId.HasValue ? entry.UserId.Value : DBNull.Value);
+        command.Parameters.AddWithValue("$promptTokensPerSecond", entry.PromptTokensPerSecond);
+        command.Parameters.AddWithValue("$completionTokensPerSecond", entry.CompletionTokensPerSecond);
     }
 
     private static void AddModelMappingParameters(SqliteCommand command, ModelMapping mapping)
@@ -2610,6 +2699,8 @@ internal sealed class AppDatabase : IDisposable
         RequestHeaders = reader.IsDBNull(30) ? null : reader.GetString(30),
         ResponseHeaders = reader.IsDBNull(31) ? null : reader.GetString(31),
         UserId = reader.IsDBNull(32) ? null : reader.GetInt32(32),
+        PromptTokensPerSecond = reader.GetDouble(33),
+        CompletionTokensPerSecond = reader.GetDouble(34),
     };
 
     /// <summary>
@@ -2652,6 +2743,8 @@ internal sealed class AppDatabase : IDisposable
         OriginalModel = reader.IsDBNull(21) ? string.Empty : reader.GetString(21),
         UserId = reader.IsDBNull(22) ? null : reader.GetInt32(22),
         UserAgent = reader.IsDBNull(23) ? null : reader.GetString(23),
+        PromptTokensPerSecond = reader.GetDouble(24),
+        CompletionTokensPerSecond = reader.GetDouble(25),
     };
 
     private static ExceptionDetail ReadExceptionDetail(SqliteDataReader reader) => new()

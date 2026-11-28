@@ -2225,6 +2225,23 @@ internal sealed partial class OllamaProxyHandler(AppSettings settings, Statistic
                 if (log.Status == RequestStatus.Success && derived != RequestStatus.Success)
                     log.Status = derived;
 
+                // Throughput fallback for upstreams that report token counts but no llama.cpp
+                // timings (Ollama, OpenAI-compatible servers). FillTokenStats already stored the
+                // exact per-phase rates when timings existed; estimating from the whole-request
+                // duration is the best available figure otherwise. The estimate is low for
+                // streaming requests (it includes time-to-first-token and network transfer), but
+                // a rough number beats the blank column the log showed before.
+                if (log.DurationMs > 0)
+                {
+                    double seconds = log.DurationMs / 1000.0;
+                    if (log.TokensPerSecond <= 0 && log.CompletionTokens > 0)
+                        log.TokensPerSecond = log.CompletionTokens / seconds;
+                    if (log.CompletionTokensPerSecond <= 0 && log.CompletionTokens > 0)
+                        log.CompletionTokensPerSecond = log.CompletionTokens / seconds;
+                    if (log.PromptTokensPerSecond <= 0 && log.PromptTokens > 0)
+                        log.PromptTokensPerSecond = log.PromptTokens / seconds;
+                }
+
                 // Classify where this request belongs. A request the proxy answered without calling a model
                 // is filed as Non-proxied so the frequent automated probes cannot bury real traffic;
                 // everything else stays in the main Proxy log, unconditionally, because an

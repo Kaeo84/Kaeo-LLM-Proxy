@@ -66,6 +66,7 @@ internal static partial class DashboardEndpoints
         MapObservability(app, controller);
         MapUsage(app, controller);
         MapStats(app, controller);
+        MapTraffic(app, controller);
         MapMcp(app, controller);
         MapSettings(app, settings, controller);
         MapMappings(app, controller);
@@ -384,7 +385,61 @@ internal static partial class DashboardEndpoints
             mcp = SourceStats(controller.McpStats),
             nonProxied = SourceStats(controller.NonProxiedStats),
             web = SourceStats(controller.WebStats),
+            // Live completion counts for the Recent Traffic card. Seeded entries predate the
+            // window, so these measure activity since startup, not history.
+            recent = new
+            {
+                proxy = RecentCounts(controller.Stats),
+                mcp = RecentCounts(controller.McpStats),
+                nonProxied = RecentCounts(controller.NonProxiedStats),
+                web = RecentCounts(controller.WebStats),
+            },
         }));
+    }
+
+    private static object RecentCounts(StatisticsService stats)
+    {
+        (int last30Seconds, int lastMinute, int last5Minutes) = stats.GetRecentRequestCounts();
+        return new { last30Seconds, lastMinute, last5Minutes };
+    }
+
+    /// <summary>Window the Traffic table covers: the last 12 hours of persisted requests.</summary>
+    private const int TrafficWindowHours = 12;
+
+    /// <summary>
+    /// Database-backed traffic totals for the dashboard's Traffic table. Unlike /api/stats —
+    /// whose in-memory counters are seeded from only the most recent rows and so under-report
+    /// after a restart — this aggregates every persisted row inside the window, per source.
+    /// </summary>
+    private static void MapTraffic(WebApplication app, ProxyHostController controller)
+    {
+        app.MapGet("/api/traffic", () =>
+        {
+            DateTime fromUtc = DateTime.UtcNow.AddHours(-TrafficWindowHours);
+            IReadOnlyList<TrafficSummaryRow> rows = controller.Database.QueryTrafficSummary(fromUtc);
+            return Results.Json(new
+            {
+                windowHours = TrafficWindowHours,
+                fromUtc,
+                sources = rows.Select(r => new
+                {
+                    source = r.Source switch
+                    {
+                        LogSource.Mcp => "mcp",
+                        LogSource.NonProxied => "nonProxied",
+                        LogSource.Web => "web",
+                        _ => "proxy",
+                    },
+                    requests = r.Requests,
+                    errors = r.Errors,
+                    promptTokens = r.PromptTokens,
+                    completionTokens = r.CompletionTokens,
+                    totalTokens = r.TotalTokens,
+                    averageDurationMs = Math.Round(r.AverageDurationMs, 1),
+                    averageCompletionTokensPerSecond = Math.Round(r.AverageCompletionTokensPerSecond, 1),
+                }).ToList(),
+            });
+        });
     }
 
     private static void MapMcp(WebApplication app, ProxyHostController controller)
@@ -435,6 +490,48 @@ internal static partial class DashboardEndpoints
         app.MapPost("/api/mcp/restart", async () =>
         {
             await controller.McpServer.RestartAsync();
+            return Results.Json(McpState(controller));
+        });
+
+        // Persisted MCP settings (enable, listen endpoint, API explorer, auth credential, body
+        // capture). The run state is preserved across the change: a running server restarts to
+        // pick up the new settings, a stopped server only starts when it is enabled. This
+        // deliberately does not call ApplySettingsAsync, which would stop a server that was
+        // force-started while its persisted Enabled flag is off.
+        app.MapPut("/api/mcp/settings", async (HttpContext context, McpSettingsUpdate update) =>
+        {
+            if (update.ListenPort is { } port && (port < McpServerSettings.MinPort || port > McpServerSettings.MaxPort))
+            {
+                return Results.Json(new { error = $"Listen port must be between {McpServerSettings.MinPort} and {McpServerSettings.MaxPort}." }, statusCode: 400);
+            }
+
+            McpServerService mcp = controller.McpServer;
+            bool wasRunning = mcp.IsRunning;
+            McpServerSettings s;
+            lock (Sync)
+            {
+                s = mcp.LoadSettings();
+                if (update.Enabled is { } enabled) s.Enabled = enabled;
+                if (update.ListenAddress is { } address)
+                {
+                    string trimmed = address.Trim();
+                    if (trimmed.Length == 0)
+                        return Results.Json(new { error = "Listen address cannot be empty." }, statusCode: 400);
+                    s.ListenAddress = trimmed;
+                }
+                if (update.ListenPort is { } validPort) s.ListenPort = validPort;
+                if (update.EnableApiExplorer is { } explorer) s.EnableApiExplorer = explorer;
+                if (update.AuthCredentialName is { } auth) s.AuthCredentialName = string.IsNullOrWhiteSpace(auth) ? null : auth.Trim();
+                if (update.CollectRequestDetails is { } requestDetails) s.CollectRequestDetails = requestDetails;
+                if (update.CollectResponseDetails is { } responseDetails) s.CollectResponseDetails = responseDetails;
+                mcp.SaveSettings(s);
+            }
+
+            if (wasRunning)
+                await mcp.RestartAsync();
+            else if (s.Enabled)
+                await mcp.StartAsync();
+
             return Results.Json(McpState(controller));
         });
     }

@@ -363,7 +363,47 @@ tbody tr:hover { background: var(--row-hover); }
    long name can never wrap onto a second line and grow the row. */
 td.truncate { max-width: 48ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #log-table td.log-model { max-width: 18ch; }
+/* Client tags clip at ~16 characters; the full value rides in the title tooltip. */
+#log-table td.log-client { max-width: 16ch; }
 td.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Dashboard: the Recent traffic card and the wide 12-hour Traffic table. Both use a fixed
+   layout with explicit first-column widths so the numeric columns line up and read at a
+   glance instead of resizing with every refresh. */
+.recent-traffic { margin: 14px 0; }
+table.recent-table { table-layout: fixed; }
+table.recent-table th:first-child,
+table.recent-table td:first-child { width: 28%; }
+table.traffic-table { table-layout: fixed; }
+table.traffic-table th:first-child,
+table.traffic-table td:first-child { width: 13%; }
+table.traffic-table td:first-child { font-weight: 600; }
+.heading-note { font-size: 12px; font-weight: 400; text-transform: none; letter-spacing: 0; }
+
+/* Wide editor dialogs (Edit model, MCP settings): two-column field grid inside sections,
+   checkbox rows for flag enums, and a scrollable pre for the Model info JSON. */
+.mapping-dialog fieldset.group { margin: 0 0 12px; }
+.field-grid.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.field-grid .span-2, .field.span-2 { grid-column: 1 / -1; }
+.check-row { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.check-row label { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 400; color: var(--fg); }
+.field .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+.model-info pre {
+    margin: 6px 0 0;
+    padding: 10px 12px;
+    max-height: 260px;
+    overflow: auto;
+    background: var(--bg-inset);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-family: Consolas, "SF Mono", monospace;
+    font-size: 12px;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+@media (max-width: 720px) {
+    .field-grid.cols-2 { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* ---- streams panel (Requests tab) ---- */
 .streams-panel { flex: none; margin-bottom: 12px; }

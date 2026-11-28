@@ -44,8 +44,75 @@ internal sealed class SettingsUpdate
     public bool? EnableApiExplorer { get; set; }
     public bool? EnableRegistrationApiSpec { get; set; }
     public bool? AllowMultipleInstances { get; set; }
+    public bool? StartWithDashboardOpen { get; set; }
+    public bool? RunAsAdministrator { get; set; }
+    public bool? UseIrTranslation { get; set; }
+    public int? CompactionFallbackContextTokens { get; set; }
+    public int? MaxConcurrentCompactions { get; set; }
+    public int? CompactionTargetTokens { get; set; }
+
+    /// <summary>Empty string clears the selection ("none"); null leaves it untouched.</summary>
+    public string? CopilotCompactionModelName { get; set; }
+
+    public bool? EnableCopilotCompactionRouting { get; set; }
+
+    /// <summary>Empty string clears the selection ("none"); null leaves it untouched.</summary>
+    public string? CompactionInstructionSetName { get; set; }
+
+    public int? ModelDiscoveryTimeoutSeconds { get; set; }
+
+    /// <summary>
+    /// Category names (<see cref="NonProxiedCategory"/>) to capture. Null leaves the set
+    /// untouched; an empty list disables every category.
+    /// </summary>
+    public List<string>? CollectNonProxiedCategories { get; set; }
+
     public WebDashboardUpdate? WebDashboard { get; set; }
     public ProxySecurityUpdate? ProxySecurity { get; set; }
+    public McpUpdate? Mcp { get; set; }
+}
+
+/// <summary>
+/// Request body for the Edit Model dialog's upstream probes (fetch-models / model-info).
+/// </summary>
+internal sealed class UpstreamFetchWrite
+{
+    public string? UpstreamUrl { get; set; }
+
+    /// <summary>Optional credential whose secret authenticates the probe against the upstream.</summary>
+    public string? CredentialName { get; set; }
+
+    /// <summary>Required for model-info only.</summary>
+    public string? ModelId { get; set; }
+}
+
+/// <summary>
+/// Partial MCP-server settings update carried by the Settings tab. The MCP tab's own
+/// <see cref="McpSettingsUpdate"/> covers the full surface; this exists so the "require an API
+/// key for MCP" choice lives under Proxy access security, beside the proxy's own key requirement.
+/// </summary>
+internal sealed class McpUpdate
+{
+    /// <summary>Credential whose secret MCP clients must present. Empty string clears it.</summary>
+    public string? AuthCredentialName { get; set; }
+}
+
+/// <summary>
+/// Partial MCP-server settings update for PUT /api/mcp/settings. Only non-null fields are
+/// applied; the server's run state is preserved across the change.
+/// </summary>
+internal sealed class McpSettingsUpdate
+{
+    public bool? Enabled { get; set; }
+    public string? ListenAddress { get; set; }
+    public int? ListenPort { get; set; }
+    public bool? EnableApiExplorer { get; set; }
+
+    /// <summary>Credential whose secret MCP clients must present. Empty string clears it.</summary>
+    public string? AuthCredentialName { get; set; }
+
+    public bool? CollectRequestDetails { get; set; }
+    public bool? CollectResponseDetails { get; set; }
 }
 
 /// <summary>Partial web-dashboard settings update. The certificate password is write-only.</summary>

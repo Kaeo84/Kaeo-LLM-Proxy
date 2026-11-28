@@ -11,18 +11,34 @@ internal static partial class DashboardEndpoints
 {
     private static void MapSettings(WebApplication app, AppSettings settings, ProxyHostController controller)
     {
-        app.MapGet("/api/settings", () => Results.Json(BuildSettingsView(settings)));
+        app.MapGet("/api/settings", () => Results.Json(BuildSettingsView(settings, controller)));
 
-        app.MapPut("/api/settings", (SettingsUpdate update) =>
+        app.MapPut("/api/settings", async (SettingsUpdate update) =>
         {
             string? error = ValidateSettings(settings, update);
             if (error is not null)
                 return Results.BadRequest(new { error });
 
+            bool mcpAuthChanged = false;
             lock (Sync)
             {
-                ApplySettings(settings, update);
+                ApplySettings(settings, update, controller);
                 settings.Save();
+
+                // The MCP auth credential lives on the MCP settings tab of the Windows GUI but
+                // under Proxy access security here, so it is persisted through the MCP repository.
+                if (update.Mcp?.AuthCredentialName is { } authName)
+                {
+                    McpServerSettings mcp = controller.McpServer.LoadSettings();
+                    string? normalized = string.IsNullOrWhiteSpace(authName) ? null : authName.Trim();
+                    if (!string.Equals(mcp.AuthCredentialName, normalized, StringComparison.Ordinal))
+                    {
+                        mcp.AuthCredentialName = normalized;
+                        controller.McpServer.SaveSettings(mcp);
+                        mcpAuthChanged = true;
+                    }
+                }
+
                 // Runtime settings (auto-start, capture toggles, AllowMultipleInstances, ...) live
                 // in the database, not settings.jsonc — persist them too so they survive restarts.
                 // A concurrent instance may briefly hold the file: degrade gracefully (the change
@@ -36,11 +52,17 @@ internal static partial class DashboardEndpoints
                     Log.Warning(ex, "Could not persist runtime settings to the database; changes apply for this session only");
                 }
             }
-            return Results.Json(BuildSettingsView(settings));
+
+            // A running MCP server authenticates from the snapshot taken at start, so an auth
+            // credential change only takes effect after a restart.
+            if (mcpAuthChanged && controller.McpServer.IsRunning)
+                await controller.McpServer.RestartAsync();
+
+            return Results.Json(BuildSettingsView(settings, controller));
         });
     }
 
-    private static object BuildSettingsView(AppSettings s)
+    private static object BuildSettingsView(AppSettings s, ProxyHostController controller)
     {
         WebDashboardSettings wd = s.WebDashboard;
         return new
@@ -48,6 +70,8 @@ internal static partial class DashboardEndpoints
             listenPort = s.ListenPort,
             listenAddress = s.ListenAddress,
             autoStartProxy = s.AutoStartProxy,
+            startWithDashboardOpen = s.StartWithDashboardOpen,
+            runAsAdministrator = s.RunAsAdministrator,
             maxConcurrentRequests = s.MaxConcurrentRequests,
             maxRequestBodyBytes = s.MaxRequestBodyBytes,
             maxLogEntries = s.MaxLogEntries,
@@ -55,13 +79,26 @@ internal static partial class DashboardEndpoints
             collectRequestDetails = s.CollectRequestDetails,
             collectResponseDetails = s.CollectResponseDetails,
             debugMode = s.DebugMode,
+            useIrTranslation = s.UseIrTranslation,
             hideHeartbeatLogs = s.HideHeartbeatLogs,
+            collectNonProxiedCategories = NonProxiedCategorySet.All
+                .Where(c => s.CollectNonProxiedCategories.Contains(c))
+                .Select(c => c.ToString())
+                .ToArray(),
+            nonProxiedCategories = NonProxiedCategorySet.All.Select(c => c.ToString()).ToArray(),
             enableSseKeepAlive = s.EnableSseKeepAlive,
             sseKeepAliveIntervalSeconds = s.SseKeepAliveIntervalSeconds,
             heartbeatIntervalSeconds = s.HeartbeatIntervalSeconds,
+            compactionFallbackContextTokens = s.CompactionFallbackContextTokens,
+            maxConcurrentCompactions = s.MaxConcurrentCompactions,
+            compactionTargetTokens = s.CompactionTargetTokens,
+            copilotCompactionModelName = s.CopilotCompactionModelName,
+            enableCopilotCompactionRouting = s.EnableCopilotCompactionRouting,
+            compactionInstructionSetName = s.CompactionInstructionSetName,
             enableModelAutoDiscovery = s.EnableModelAutoDiscovery,
             modelAutoDiscoveryIntervalSeconds = s.ModelAutoDiscoveryIntervalSeconds,
             modelAutoDiscoveryOfflineMinutes = s.ModelAutoDiscoveryOfflineMinutes,
+            modelDiscoveryTimeoutSeconds = s.ModelDiscoveryTimeoutSeconds,
             enablePerformanceSampling = s.EnablePerformanceSampling,
             enableApiExplorer = s.EnableApiExplorer,
             enableRegistrationApiSpec = s.EnableRegistrationApiSpec,
@@ -85,6 +122,12 @@ internal static partial class DashboardEndpoints
             proxySecurity = new
             {
                 requireApiKey = s.ProxySecurity.RequireApiKey,
+            },
+            // The MCP-side "require an API key" choice: clients must present this credential's
+            // secret (or a proxy key with the MCP grant). Surfaced under Proxy access security.
+            mcp = new
+            {
+                authCredentialName = controller.McpServer.LoadSettings().AuthCredentialName,
             },
             // Read-only convenience for the model editor's instruction-set picker. Names and
             // descriptions only — the injected instruction text never leaves the app.
@@ -114,6 +157,39 @@ internal static partial class DashboardEndpoints
         if (u.ModelAutoDiscoveryOfflineMinutes is { } madm
             && madm is < AppSettings.MinModelAutoDiscoveryOfflineMinutes or > AppSettings.MaxModelAutoDiscoveryOfflineMinutes)
             return $"ModelAutoDiscoveryOfflineMinutes must be between {AppSettings.MinModelAutoDiscoveryOfflineMinutes} and {AppSettings.MaxModelAutoDiscoveryOfflineMinutes}.";
+        if (u.ModelDiscoveryTimeoutSeconds is { } mdts
+            && mdts is < AppSettings.MinModelDiscoveryTimeoutSeconds or > AppSettings.MaxModelDiscoveryTimeoutSeconds)
+            return $"ModelDiscoveryTimeoutSeconds must be between {AppSettings.MinModelDiscoveryTimeoutSeconds} and {AppSettings.MaxModelDiscoveryTimeoutSeconds}.";
+        if (u.CompactionFallbackContextTokens is { } cfct
+            && cfct is < AppSettings.MinCompactionFallbackContextTokens or > AppSettings.MaxCompactionFallbackContextTokens)
+            return $"CompactionFallbackContextTokens must be between {AppSettings.MinCompactionFallbackContextTokens} and {AppSettings.MaxCompactionFallbackContextTokens}.";
+        if (u.MaxConcurrentCompactions is { } mcc
+            && mcc is < AppSettings.MinMaxConcurrentCompactions or > AppSettings.MaxMaxConcurrentCompactions)
+            return $"MaxConcurrentCompactions must be between {AppSettings.MinMaxConcurrentCompactions} and {AppSettings.MaxMaxConcurrentCompactions}.";
+        if (u.CompactionTargetTokens is { } ctt
+            && ctt is < AppSettings.MinCompactionTargetTokens or > AppSettings.MaxCompactionTargetTokens)
+            return $"CompactionTargetTokens must be between {AppSettings.MinCompactionTargetTokens} and {AppSettings.MaxCompactionTargetTokens}.";
+        if (u.CollectNonProxiedCategories is { } categories)
+        {
+            foreach (string name in categories)
+            {
+                // Named values only, matching the stored-set parser: raw numbers and flag
+                // combinations are not categories the GUI can render.
+                if (!Enum.TryParse<NonProxiedCategory>(name, out NonProxiedCategory parsed) || !NonProxiedCategorySet.All.Contains(parsed))
+                    return $"CollectNonProxiedCategories contains an unknown category '{name}'.";
+            }
+        }
+        if (!string.IsNullOrWhiteSpace(u.Mcp?.AuthCredentialName))
+        {
+            string name = u.Mcp!.AuthCredentialName!.Trim();
+            bool exists;
+            lock (settings.CredentialsSyncRoot)
+            {
+                exists = settings.Credentials.Any(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
+            }
+            if (!exists)
+                return $"Mcp.AuthCredentialName '{name}' does not match a stored credential.";
+        }
         if (u.WebDashboard is { } wd)
         {
             if (wd.Port is < 0 or > 65535)
@@ -136,26 +212,51 @@ internal static partial class DashboardEndpoints
         return null;
     }
 
-    private static void ApplySettings(AppSettings s, SettingsUpdate u)
+    private static void ApplySettings(AppSettings s, SettingsUpdate u, ProxyHostController controller)
     {
         if (u.ListenPort is { } lp) s.ListenPort = lp;
         if (u.ListenAddress is { } la) s.ListenAddress = la;
         if (u.AutoStartProxy is { } asp) s.AutoStartProxy = asp;
+        if (u.StartWithDashboardOpen is { } swdo) s.StartWithDashboardOpen = swdo;
+        if (u.RunAsAdministrator is { } raa) s.RunAsAdministrator = raa;
         if (u.MaxConcurrentRequests is { } mcr) s.MaxConcurrentRequests = mcr;
         if (u.MaxRequestBodyBytes is { } mrb) s.MaxRequestBodyBytes = mrb;
-        if (u.MaxLogEntries is { } mle) s.MaxLogEntries = mle;
+        if (u.MaxLogEntries is { } mle)
+        {
+            s.MaxLogEntries = mle;
+            // Mirror the Windows GUI: resize every in-memory log queue immediately rather than
+            // waiting for a restart to honor the new cap.
+            controller.Stats.UpdateMaxEntries(mle);
+            controller.McpStats.UpdateMaxEntries(mle);
+            controller.NonProxiedStats.UpdateMaxEntries(mle);
+            controller.WebStats.UpdateMaxEntries(mle);
+        }
         if (u.EnableCors is { } cors) s.EnableCors = cors;
         if (u.CollectRequestDetails is { } crd) s.CollectRequestDetails = crd;
         if (u.CollectResponseDetails is { } csd) s.CollectResponseDetails = csd;
         if (u.DebugMode is { } dm) s.DebugMode = dm;
+        if (u.UseIrTranslation is { } uir) s.UseIrTranslation = uir;
         if (u.HideHeartbeatLogs is { } hhl) s.HideHeartbeatLogs = hhl;
+        if (u.CollectNonProxiedCategories is { } categories)
+            s.CollectNonProxiedCategories = [.. categories.Select(c => Enum.Parse<NonProxiedCategory>(c))];
         if (u.EnableSseKeepAlive is { } sse) s.EnableSseKeepAlive = sse;
         if (u.SseKeepAliveIntervalSeconds is { } ssei) s.SseKeepAliveIntervalSeconds = ssei;
         if (u.HeartbeatIntervalSeconds is { } hbi) s.HeartbeatIntervalSeconds = hbi;
+        if (u.CompactionFallbackContextTokens is { } cfct) s.CompactionFallbackContextTokens = cfct;
+        if (u.MaxConcurrentCompactions is { } mcc) s.MaxConcurrentCompactions = mcc;
+        if (u.CompactionTargetTokens is { } ctt) s.CompactionTargetTokens = ctt;
+        if (u.CopilotCompactionModelName is { } ccmn) s.CopilotCompactionModelName = string.IsNullOrWhiteSpace(ccmn) ? null : ccmn.Trim();
+        if (u.EnableCopilotCompactionRouting is { } eccr) s.EnableCopilotCompactionRouting = eccr;
+        if (u.CompactionInstructionSetName is { } cinsn) s.CompactionInstructionSetName = string.IsNullOrWhiteSpace(cinsn) ? null : cinsn.Trim();
         if (u.EnableModelAutoDiscovery is { } emad) s.EnableModelAutoDiscovery = emad;
         if (u.ModelAutoDiscoveryIntervalSeconds is { } madi) s.ModelAutoDiscoveryIntervalSeconds = madi;
         if (u.ModelAutoDiscoveryOfflineMinutes is { } madm) s.ModelAutoDiscoveryOfflineMinutes = madm;
-        if (u.EnablePerformanceSampling is { } eps) s.EnablePerformanceSampling = eps;
+        if (u.ModelDiscoveryTimeoutSeconds is { } mdts) s.ModelDiscoveryTimeoutSeconds = mdts;
+        if (u.EnablePerformanceSampling is { } eps)
+        {
+            s.EnablePerformanceSampling = eps;
+            controller.PerfService.SetEnabled(eps);
+        }
         if (u.EnableApiExplorer is { } eae) s.EnableApiExplorer = eae;
         if (u.EnableRegistrationApiSpec is { } eras) s.EnableRegistrationApiSpec = eras;
         if (u.AllowMultipleInstances is { } ami) s.AllowMultipleInstances = ami;

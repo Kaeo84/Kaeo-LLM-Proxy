@@ -2217,8 +2217,8 @@ internal partial class MainForm : Form
                     });
 
                 /// <summary>
-                /// Runs one auto-discovery scan from the button, then refreshes the grid (the scan can add,
-                /// enable, or disable mappings) and the status line.
+                /// Runs one auto-discovery scan from the button, then refreshes the grid (the scan can disable
+                /// mappings) and the status line.
                 /// </summary>
                 private async void BtnDiscoverModelsNow_Click(object? sender, EventArgs e)
                 {
@@ -2234,9 +2234,8 @@ internal partial class MainForm : Form
                         UpdateModelDiscoveryStatus();
                         MessageBox.Show(
                             $"Scanned {result.Sources} upstream(s)."
-                            + $"\n\nRegistered: {result.Registered}"
-                            + $"\nRe-enabled: {result.Reactivated}"
-                            + $"\nDisabled: {result.Disabled}"
+                            + $"\n\nDisabled: {result.Disabled}"
+                            + $"\nBack upstream (left off): {result.BackUpstream}"
                             + $"\nUnreachable: {result.FailedSources}"
                             + (result.Messages.Count > 0 ? "\n\n" + string.Join("\n", result.Messages) : string.Empty),
                             "Model discovery", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -2276,8 +2275,8 @@ internal partial class MainForm : Form
 
                     ModelAutoDiscoveryResult result = _modelDiscovery.LastResult ?? ModelAutoDiscoveryResult.None;
                     _lblDiscoveryStatus.Text =
-                        $"Last scan {lastScan.ToLocalTime():g}: {result.Registered} registered, "
-                        + $"{result.Reactivated} re-enabled, {result.Disabled} disabled, "
+                        $"Last scan {lastScan.ToLocalTime():g}: {result.Disabled} disabled, "
+                        + $"{result.BackUpstream} back upstream (left off), "
                         + $"{result.FailedSources} unreachable.";
                 }
 

@@ -6,10 +6,10 @@ using Xunit;
 namespace Kaeo.LlmProxy.Tests;
 
 /// <summary>
-/// Pins the contract of <see cref="ModelAutoDiscoveryService"/>: auto-managed mappings register the
-/// models their upstream reports, disable models that stay gone past the grace period, and re-enable
-/// them when they come back — while never overriding an operator's own "off" and never treating a
-/// failed model-list read as "every model was deleted".
+/// Pins the contract of <see cref="ModelAutoDiscoveryService"/>: auto-managed mappings disable
+/// models that stay gone past the grace period and note models that come back upstream without
+/// re-enabling them — while never overriding an operator's own "off" and never treating a failed
+/// model-list read as "every model was deleted".
 /// </summary>
 public class ModelAutoDiscoveryTests
 {
@@ -97,19 +97,13 @@ public class ModelAutoDiscoveryTests
         Assert.Contains("http://b:2", polled);
     }
 
-    // ── Registration ───────────────────────────────────────────────────────
+    // ── Scope: discovery never creates mappings ────────────────────────────
 
     [Fact]
-    public async Task Scan_RegistersModelsThatAppearUpstream_AsClonesOfTheAnchor()
+    public async Task Scan_IgnoresUpstreamModelsWithoutAMapping()
     {
         AppSettings settings = new();
-        ModelMapping anchor = AutoMapping("qwen3");
-        anchor.InstructionSetName = "coding";
-        anchor.Temperature = 0.2;
-        anchor.CredentialName = "local";
-        anchor.ContextSummarizeModelName = "summarizer";
-        anchor.ContextSummarizeModelId = 7;
-        settings.ModelMappings.Add(anchor);
+        settings.ModelMappings.Add(AutoMapping("qwen3"));
 
         using AppDatabase database = Open(NewDatabasePath());
         using ModelAutoDiscoveryService service = new(
@@ -117,31 +111,21 @@ public class ModelAutoDiscoveryTests
 
         ModelAutoDiscoveryResult result = await service.RunOnceAsync();
 
-        Assert.Equal(2, result.Registered);
-        Assert.True(result.Changed);
-        Assert.Equal(3, settings.ModelMappings.Count);
-
-        ModelMapping created = settings.ModelMappings.Single(m => m.ProxyName == "llama3");
-        Assert.Equal("llama3", created.ModelName);
-        Assert.True(created.AutoManaged);
-        Assert.True(created.IsEnabled);
-        Assert.Equal("coding", created.InstructionSetName);
-        Assert.Equal(0.2, created.Temperature);
-        Assert.Equal("local", created.CredentialName);
-        Assert.NotEqual(anchor.Id, created.Id);
-        // Inheriting a compaction target would point every new model at the template's summarizer.
-        Assert.Null(created.ContextSummarizeModelId);
-        Assert.Null(created.ContextSummarizeModelName);
-        Assert.Null(created.AutoDisabledUtc);
-        Assert.Null(created.AutoMissingSinceUtc);
+        // Registration is the startup script's job: discovery only tends to existing mappings.
+        Assert.False(result.Changed);
+        Assert.Equal(0, result.Disabled);
+        Assert.Equal(0, result.BackUpstream);
+        ModelMapping only = Assert.Single(settings.ModelMappings);
+        Assert.Equal("qwen3", only.ProxyName);
     }
 
     [Fact]
-    public async Task Scan_NeverReusesAProxyNameThatIsAlreadyTaken()
+    public async Task Scan_NeverTouchesMappingsOnOtherUpstreams()
     {
         AppSettings settings = new();
         settings.ModelMappings.Add(AutoMapping("qwen3"));
-        // Hand-written mapping on another upstream, not auto-managed: it still owns the routing key.
+        // Hand-written mapping on another upstream, not auto-managed: discovery leaves it alone
+        // even when the polled upstream happens to serve a model with the same proxy name.
         settings.ModelMappings.Add(new ModelMapping
         {
             ProxyName = "llama3",
@@ -155,51 +139,58 @@ public class ModelAutoDiscoveryTests
 
         ModelAutoDiscoveryResult result = await service.RunOnceAsync();
 
-        Assert.Equal(0, result.Registered);
         Assert.False(result.Changed);
         Assert.Equal("some-other-model", settings.ModelMappings.Single(m => m.ProxyName == "llama3").ModelName);
     }
 
     [Fact]
-    public async Task Scan_PersistsRegisteredModelsToTheDatabase()
+    public async Task Scan_PersistsDisableChangesToTheDatabase()
     {
+        DateTime now = new(2026, 5, 1, 12, 0, 0, DateTimeKind.Utc);
         string path = NewDatabasePath();
         AppSettings settings = new();
-        settings.ModelMappings.Add(AutoMapping("qwen3"));
+        settings.ModelAutoDiscoveryOfflineMinutes = 1;
+        ModelMapping mapping = AutoMapping("qwen3");
+        mapping.AutoMissingSinceUtc = now.AddHours(-1);
+        settings.ModelMappings.Add(mapping);
 
         using (AppDatabase database = Open(path))
         {
             using ModelAutoDiscoveryService service = new(
-                settings, database, fetch: Constant(Ok("qwen3", "llama3")));
+                settings, database, fetch: Constant(Ok()), utcNow: () => now);
             await service.RunOnceAsync();
         }
 
         using AppDatabase reopened = Open(path);
         IReadOnlyList<ModelMapping> loaded = reopened.LoadModelMappings();
 
-        ModelMapping registered = Assert.Single(loaded, m => m.ProxyName == "llama3");
-        Assert.True(registered.AutoManaged);
-        Assert.True(registered.IsEnabled);
+        ModelMapping persisted = Assert.Single(loaded, m => m.ProxyName == "qwen3");
+        Assert.False(persisted.IsEnabled);
+        Assert.NotNull(persisted.AutoDisabledUtc);
     }
 
     [Fact]
     public async Task Scan_RaisesTheMappingsChangedCallbackAndTheScanCompletedEvent()
     {
+        DateTime now = new(2026, 5, 1, 12, 0, 0, DateTimeKind.Utc);
         AppSettings settings = new();
-        settings.ModelMappings.Add(AutoMapping("qwen3"));
+        settings.ModelAutoDiscoveryOfflineMinutes = 1;
+        ModelMapping mapping = AutoMapping("qwen3");
+        mapping.AutoMissingSinceUtc = now.AddHours(-1);
+        settings.ModelMappings.Add(mapping);
 
         int callbacks = 0;
         List<ModelAutoDiscoveryResult> events = [];
         using AppDatabase database = Open(NewDatabasePath());
         using ModelAutoDiscoveryService service = new(
-            settings, database, onMappingsChanged: () => callbacks++, fetch: Constant(Ok("qwen3", "llama3")));
+            settings, database, onMappingsChanged: () => callbacks++, fetch: Constant(Ok()), utcNow: () => now);
         service.ScanCompleted += events.Add;
 
         await service.RunOnceAsync();
 
         Assert.Equal(1, callbacks);
         ModelAutoDiscoveryResult raised = Assert.Single(events);
-        Assert.Equal(1, raised.Registered);
+        Assert.Equal(1, raised.Disabled);
     }
 
     [Fact]
@@ -271,7 +262,7 @@ public class ModelAutoDiscoveryTests
     }
 
     [Fact]
-    public async Task Scan_ReturningModel_IsReEnabled()
+    public async Task Scan_ReturningModel_IsNotedButStaysDisabled()
     {
         DateTime now = new(2026, 5, 1, 12, 0, 0, DateTimeKind.Utc);
         AppSettings settings = new();
@@ -288,10 +279,12 @@ public class ModelAutoDiscoveryTests
 
         ModelAutoDiscoveryResult result = await service.RunOnceAsync();
 
-        Assert.Equal(1, result.Reactivated);
-        Assert.True(mapping.IsEnabled);
-        Assert.Null(mapping.AutoDisabledUtc);
-        Assert.Null(mapping.AutoDisabledReason);
+        // The port on file may be the one the model left; only the startup script that relaunched
+        // it knows the new one, so discovery reports the return without switching the model on.
+        Assert.Equal(1, result.BackUpstream);
+        Assert.False(mapping.IsEnabled);
+        Assert.NotNull(mapping.AutoDisabledUtc);
+        Assert.Contains("Back upstream", mapping.AutoDisabledReason, StringComparison.Ordinal);
         Assert.Null(mapping.AutoMissingSinceUtc);
     }
 
@@ -309,7 +302,7 @@ public class ModelAutoDiscoveryTests
 
         ModelAutoDiscoveryResult result = await service.RunOnceAsync();
 
-        Assert.Equal(0, result.Reactivated);
+        Assert.Equal(0, result.BackUpstream);
         Assert.False(result.Changed);
         Assert.False(mapping.IsEnabled);
         Assert.Null(mapping.AutoDisabledUtc);
@@ -384,7 +377,7 @@ public class ModelAutoDiscoveryTests
         ModelAutoDiscoveryResult result = await service.RunOnceAsync();
 
         Assert.False(result.Changed);
-        Assert.Equal(0, result.Registered);
+        Assert.Equal(0, result.Disabled);
         Assert.Same(replacement, Assert.Single(settings.ModelMappings));
     }
 

@@ -209,6 +209,11 @@ internal static class DashboardAuth
         string path = request.Path.HasValue ? request.Path.Value! : "/";
         bool write = !HttpMethods.IsGet(request.Method) && !HttpMethods.IsHead(request.Method);
 
+        // MCP server settings (listen endpoint, explorer, auth credential) are configuration, not
+        // a lifecycle button, so writes need the same capability as the Settings tab.
+        if (path.StartsWith("/api/mcp/settings", StringComparison.OrdinalIgnoreCase) && write)
+            return DashboardCapability.ManageSettings;
+
         // Model and MCP lifecycle controls share one capability: they are the same "press the
         // buttons on the dashboard" trust level.
         if (path.StartsWith("/api/proxy/", StringComparison.OrdinalIgnoreCase)
@@ -271,6 +276,7 @@ internal static class DashboardAuth
 
         if (path.Equals("/api/status", StringComparison.OrdinalIgnoreCase)
             || path.Equals("/api/stats", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/api/traffic", StringComparison.OrdinalIgnoreCase)
             || path.Equals("/api/mcp", StringComparison.OrdinalIgnoreCase))
         {
             return DashboardCapability.ViewDashboard;

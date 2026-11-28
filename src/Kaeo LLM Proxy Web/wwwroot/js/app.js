@@ -328,11 +328,18 @@
     }
 
     function refreshDashboard() {
-        Promise.all([api('GET', '/api/status', undefined, { silent: true }), api('GET', '/api/stats', undefined, { silent: true })])
+        Promise.all([
+            api('GET', '/api/status', undefined, { silent: true }),
+            api('GET', '/api/stats', undefined, { silent: true }),
+            // The Traffic table is database-backed (last 12 hours) so it stays correct across
+            // restarts; a transient read failure must not take the status cards down with it.
+            api('GET', '/api/traffic', undefined, { silent: true }).catch(function () { return null; })
+        ])
             .then(function (results) {
                 setConn('ok');
                 renderStatus(results[0]);
                 renderStats(results[1]);
+                renderTraffic(results[2]);
             })
             .catch(function (err) {
                 // 401 = no session; 403 = signed in but the role cannot read status, which is not
@@ -448,21 +455,59 @@
         }
     }
 
+    // "Recent traffic" card: live request counts over the last 30 s / 1 min / 5 min per source.
+    // These come from the in-memory statistics (counted since this instance started), which is
+    // exactly the right scope for a "right now" card.
     function renderStats(stats) {
-        var $wrap = $('#stats-tables').empty();
-        var sources = [['proxy', 'Proxy'], ['mcp', 'MCP'], ['web', 'Web'], ['nonProxied', 'Non-proxied']];
-        var $table = $('<table>').append($('<thead>').append($('<tr>')
-            .append('<th>Source</th><th>Requests</th><th>Errors</th><th>Prompt tokens</th><th>Completion tokens</th><th>req/s</th>')));
+        var $card = $('#recent-traffic').empty();
+        $card.append($('<h3>').text('Recent traffic'));
+        var recent = (stats && stats.recent) || {};
+        var sources = [['proxy', 'Proxy'], ['mcp', 'MCP'], ['web', 'Web/API'], ['nonProxied', 'Non-proxied']];
+        var $table = $('<table class="recent-table">').append($('<thead>').append($('<tr>')
+            .append('<th>Source</th><th class="num">Last 30 s</th><th class="num">Last 1 min</th><th class="num">Last 5 min</th>')));
         var $tbody = $('<tbody>');
         sources.forEach(function (pair) {
-            var st = stats[pair[0]] || {};
+            var r = recent[pair[0]] || {};
             $tbody.append($('<tr>')
                 .append($('<td>').text(pair[1]))
-                .append($('<td class="num">').text(fmt(st.totalRequests)))
-                .append($('<td class="num">').text(fmt(st.totalErrors)))
-                .append($('<td class="num">').text(fmt(st.totalPromptTokens)))
-                .append($('<td class="num">').text(fmt(st.totalCompletionTokens)))
-                .append($('<td class="num">').text((st.requestsPerSecond || 0).toFixed(2))));
+                .append($('<td class="num">').text(fmt(r.last30Seconds)))
+                .append($('<td class="num">').text(fmt(r.lastMinute)))
+                .append($('<td class="num">').text(fmt(r.last5Minutes))));
+        });
+        $card.append($table.append($tbody));
+        $card.append($('<p class="muted">').text('Requests received by this instance since it started; older history lives in the Traffic table below.'));
+    }
+
+    // Wide Traffic table: per-source totals for the last 12 hours, read from the database so the
+    // numbers survive restarts and are not limited to the in-memory log window. req/s is
+    // deliberately absent — a rate over a 12-hour window says nothing; the Recent traffic card
+    // covers live rates.
+    var TRAFFIC_SOURCES = { proxy: 'Proxy', mcp: 'MCP', nonProxied: 'Non-proxied', web: 'Web/API' };
+
+    function renderTraffic(traffic) {
+        var $wrap = $('#stats-tables').empty();
+        if (!traffic) {
+            $wrap.append($('<p class="muted">').text('Traffic history is unavailable right now.'));
+            return;
+        }
+        var $table = $('<table class="traffic-table">').append($('<thead>').append($('<tr>')
+            .append('<th>Source</th><th class="num">Requests</th><th class="num">Errors</th><th class="num">Error %</th>'
+                + '<th class="num">Prompt tokens</th><th class="num">Completion tokens</th><th class="num">Total tokens</th>'
+                + '<th class="num">Avg ms</th><th class="num">Avg C tok/s</th>')));
+        var $tbody = $('<tbody>');
+        (traffic.sources || []).forEach(function (row) {
+            var requests = row.requests || 0;
+            var errors = row.errors || 0;
+            $tbody.append($('<tr>')
+                .append($('<td>').text(TRAFFIC_SOURCES[row.source] || row.source))
+                .append($('<td class="num">').text(fmt(requests)))
+                .append($('<td class="num">').text(fmt(errors)))
+                .append($('<td class="num">').text(requests > 0 ? (100 * errors / requests).toFixed(1) : '0.0'))
+                .append($('<td class="num">').text(fmt(row.promptTokens)))
+                .append($('<td class="num">').text(fmt(row.completionTokens)))
+                .append($('<td class="num">').text(fmt(row.totalTokens)))
+                .append($('<td class="num">').text((row.averageDurationMs || 0).toFixed(0)))
+                .append($('<td class="num">').text((row.averageCompletionTokensPerSecond || 0).toFixed(1))));
         });
         $wrap.append($('<div class="table-wrap">').append($table.append($tbody)));
     }
@@ -521,14 +566,23 @@
     }
 
     // The client filter hides loaded rows rather than re-querying: the tag is derived from the
-    // User-Agent at serialization time, so no server-side filter exists to ask for.
+    // User-Agent at serialization time, so no server-side filter exists to ask for. The text
+    // search works the same way — it narrows the visible table, not the database query.
     function clientFilter() { return $('#log-client').val() || ''; }
 
-    function applyClientFilter() {
+    function logSearchFilter() { return ($('#log-search').val() || '').toLowerCase().trim(); }
+
+    function rowMatchesFilters($row) {
         var wanted = clientFilter();
+        if (wanted && ($row.attr('data-client') || '') !== wanted) return false;
+        var query = logSearchFilter();
+        if (query && $row.text().toLowerCase().indexOf(query) < 0) return false;
+        return true;
+    }
+
+    function applyLogFilters() {
         $('#log-table tbody tr').each(function () {
-            var tag = $(this).attr('data-client') || '';
-            $(this).toggleClass('hidden', !!wanted && tag !== wanted);
+            $(this).toggleClass('hidden', !rowMatchesFilters($(this)));
         });
         updateLogCount();
     }
@@ -578,10 +632,13 @@
         var statusName = STATUS_NAMES[e.status] || String(e.status);
         var timestamp = new Date(e.timestamp);
         var dateText = (timestamp.getMonth() + 1) + '/' + String(timestamp.getDate()).padStart(2, '0');
+        var clientTag = e.clientTag || '';
         var $row = $('<tr>')
             .append($('<td>').text(dateText))
             .append($('<td>').text(timestamp.toLocaleTimeString()))
             .append($('<td>').text(e.requestor || ''))
+            // Client column: first 16 characters inline, the full tag on hover.
+            .append($('<td class="truncate log-client">').text(clientTag || '—').attr('title', clientTag))
             .append($('<td>').text(e.method))
             .append($('<td>').text(e.ollamaPath))
             .append($('<td class="truncate log-model">').text(e.model || '—'))
@@ -591,12 +648,14 @@
             .append($('<td class="num">').text((e.durationMs || 0).toFixed(0)))
             .append($('<td class="num">').text(fmt(e.promptTokens)))
             .append($('<td class="num">').text(fmt(e.completionTokens)))
-            .append($('<td class="num">').text((e.tokensPerSecond || 0).toFixed(1)));
-        $row.attr('data-client', e.clientTag || '');
+            .append($('<td class="num">').text((e.tokensPerSecond || 0).toFixed(1)))
+            .append($('<td class="num">').text((e.promptTokensPerSecond || 0).toFixed(1)))
+            .append($('<td class="num">').text((e.completionTokensPerSecond || 0).toFixed(1)));
+        $row.attr('data-client', clientTag);
         // Sort keys for sortLogRows: epoch milliseconds, plus the request id the server breaks ties on.
         $row.attr('data-ticks', String(timestamp.getTime()));
         $row.attr('data-req', e.requestId || '');
-        if (clientFilter() && clientFilter() !== (e.clientTag || '')) $row.addClass('hidden');
+        if (!rowMatchesFilters($row)) $row.addClass('hidden');
         $row.on('click', function () { logDetail(e); });
         return $row;
     }
@@ -634,7 +693,10 @@
             ['Duration', (e.durationMs || 0).toFixed(1) + ' ms'], ['Streaming', e.streaming ? 'yes' : 'no'],
             ['Prompt tokens', fmt(e.promptTokens)], ['Completion tokens', fmt(e.completionTokens)],
             ['Cached prompt', fmt(e.cachedPromptTokens)], ['Reasoning tokens', fmt(e.reasoningTokens)],
-            ['Tokens/s', (e.tokensPerSecond || 0).toFixed(2)], ['Stop reason', e.stopReason],
+            ['Tokens/s', (e.tokensPerSecond || 0).toFixed(2)],
+            ['Prompt tok/s', (e.promptTokensPerSecond || 0).toFixed(2)],
+            ['Completion tok/s', (e.completionTokensPerSecond || 0).toFixed(2)],
+            ['Stop reason', e.stopReason],
             ['Request bytes', fmt(e.requestBytes)], ['Response bytes', e.responseBytes < 0 ? 'unknown' : fmt(e.responseBytes)],
             ['Client', e.clientAddress], ['Client app', e.clientTag], ['User agent', e.userAgent]
         ].forEach(function (pair) {
@@ -887,7 +949,7 @@
                     // The title carries why discovery turned it off, which is otherwise invisible.
                     $auto.append($('<span class="pill">')
                         .addClass(m.autoDisabledUtc ? 'warn' : 'ok')
-                        .attr('title', m.autoDisabledReason || 'Registered and managed by model auto-discovery.')
+                        .attr('title', m.autoDisabledReason || 'Watched by model auto-management.')
                         .text(m.autoDisabledUtc ? 'off' : 'yes'));
                 } else {
                     $auto.text('\u2014');
@@ -896,7 +958,7 @@
                     .attr('data-id', m.id)
                     .toggleClass('selected', m.id === selectedMappingId)
                     .append($('<td>').append($('<span class="pill">').addClass(m.isEnabled ? 'ok' : '').text(m.isEnabled ? 'yes' : 'no')))
-                    .append($('<td>').text(m.OllamaName))
+                    .append($('<td class="truncate">').attr('title', m.OllamaName || '').text(truncateText(m.OllamaName, UPSTREAM_MODEL_MAX_CHARS)))
                     .append($('<td class="truncate">').attr('title', model).text(truncateText(model, UPSTREAM_MODEL_MAX_CHARS)))
                     .append($('<td>').text(m.instructionSetName || '\u2014'))
                     .append($('<td>').text(upstreamTypeName(m.upstreamType)))
@@ -912,9 +974,8 @@
     function describeDiscovery(result) {
         if (!result) return '';
         var parts = [];
-        if (result.registered) parts.push(result.registered + ' registered');
-        if (result.reactivated) parts.push(result.reactivated + ' re-enabled');
         if (result.disabled) parts.push(result.disabled + ' disabled');
+        if (result.backUpstream) parts.push(result.backUpstream + ' back upstream, left off');
         if (result.failedSources) parts.push(result.failedSources + ' unreachable');
         return parts.length ? parts.join(', ') : 'no changes';
     }
@@ -923,9 +984,9 @@
         api('GET', '/api/mappings/discovery', undefined, { silent: true }).then(function (d) {
             var text;
             if (!d || !d.enabled) {
-                text = 'Auto-discovery is off.';
+                text = 'Auto-management is off.';
             } else if (!d.lastScanUtc) {
-                text = 'Auto-discovery every ' + d.intervalSeconds + 's; no scan yet.';
+                text = 'Model watch every ' + d.intervalSeconds + 's; no scan yet.';
             } else {
                 text = 'Last scan ' + new Date(d.lastScanUtc).toLocaleTimeString() +
                     ': ' + describeDiscovery(d.lastResult) + '.';
@@ -939,16 +1000,16 @@
         var $btn = $('#btn-discover-models').prop('disabled', true);
         api('POST', '/api/mappings/discover', {}).then(function (result) {
             var summary = describeDiscovery(result);
-            toast('Discovery: ' + summary + '.');
+            toast('Model scan: ' + summary + '.');
             if (result && result.messages && result.messages.length) {
                 var $body = $('<div>');
                 $body.append($('<p>').text('Scanned ' + result.sources + ' upstream(s): ' + summary + '.'));
                 $body.append($('<pre>').text(result.messages.join('\n')));
-                openModal('Model discovery', $body, [{ label: 'Close' }], true);
+                openModal('Model scan', $body, [{ label: 'Close' }], true);
             }
             loadMappings();
         }).catch(function (err) {
-            toast('Discovery failed: ' + err.message, true);
+            toast('Model scan failed: ' + err.message, true);
         }).then(function () {
             $btn.prop('disabled', false);
         });
@@ -1008,42 +1069,166 @@
         });
     }
 
+    // Enum shapes as the API serializes them (numbers), mirroring the Windows editor's combos.
+    var SAMPLING_PRIORITIES = [[0, 'Client app wins'], [1, 'Proxy value wins'], [2, 'Omit (provider default)']];
+    var THINKING_MODES = [
+        [0, 'Leave inline'],
+        [1, 'Extract <think> tags to reasoning_content'],
+        [2, 'Strip thinking from output'],
+        [3, 'Qwen [Thinking]/[Answer] markers']
+    ];
+    var AUTO_COMPACT_PATH_OPTIONS = [
+        [0, 'None'],
+        [1, 'Ollama /api/chat'],
+        [2, 'OpenAI /v1/chat/completions'],
+        [3, 'Both Ollama and OpenAI'],
+        [4, 'All proxy-handled paths']
+    ];
+    var REASONING_EFFORT_FORMATS = [
+        [1, 'Legacy reasoning_effort'],
+        [2, 'Modern reasoning object'],
+        [4, 'Qwen Cloud extra_body'],
+        [8, 'chat_template_kwargs']
+    ];
+
     function mappingDialog(existing) {
         // Read-only model roles get the table but not the editor.
         if (!can('ManageModels')) return;
         var base = existing ? JSON.parse(JSON.stringify(existing)) : {};
-        var $body = $('<div>');
+        var $body = $('<div class="mapping-dialog">');
 
-        function field(label, $input, hint) {
+        // The modal is wider than the Windows dialog, so fields flow in a two-column grid inside
+        // named sections instead of one long single column.
+        function section(title) {
+            var $grid = $('<div class="field-grid cols-2">');
+            $body.append($('<fieldset class="group">').append($('<legend>').text(title)).append($grid));
+            return $grid;
+        }
+        function field($grid, label, $input, hint) {
             var $f = $('<div class="field">').append($('<label>').text(label)).append($input);
             if (hint) $f.append($('<span class="hint">').text(hint));
-            $body.append($f);
+            $grid.append($f);
             return $input;
         }
-
-        var $proxyName = field('Proxy name (client-facing)', $('<input type="text">').val(base.OllamaName || ''), 'The name clients use, e.g. "llama3".');
-        var $modelName = field('Upstream model name', $('<input type="text">').val(base.LlamaCppName || ''), 'The model requested from the upstream server.');
-        var $url = field('Upstream URL', $('<input type="text">').val(base.upstreamUrl || ''), 'e.g. http://192.168.1.10:8080');
-        var $type = field('Upstream type', $('<select>'));
-        UPSTREAM_TYPES.forEach(function (pair) {
-            $('<option>').val(pair[0]).text(pair[1]).appendTo($type);
-        });
-        $type.val(existing ? String(base.upstreamType) : '1');
-        var $credential = field('Credential name', $('<input type="text" list="credential-names">').val(base.credentialName || ''), 'Optional stored credential used as the bearer key.');
-        var $instructionSet = field('Instruction set', $('<input type="text" list="instruction-set-names">').val(base.instructionSetName || ''), 'Optional named instruction set prepended to this model\'s requests.');
-        var $timeout = field('Upstream timeout (seconds)', $('<input type="number" min="1">').val(base.upstreamTimeoutSeconds || 300));
-        var $enabled = field('Enabled', $('<input type="checkbox">').prop('checked', base.isEnabled !== false));
-        var $hidden = field('Hidden from discovery', $('<input type="checkbox">').prop('checked', !!base.hidden));
-        var $autoManaged = field('Auto-managed by upstream', $('<input type="checkbox">').prop('checked', !!base.autoManaged),
-            'Registers every model this upstream lists, and disables a model once it has been missing for the grace period. Saving here clears any discovery-applied disable.');
-        if (base.autoDisabledReason) {
-            $body.append($('<p class="hint">').text('Discovery disabled this model: ' + base.autoDisabledReason));
+        function boolField($grid, label, value, dflt, hint) {
+            var checked = value === undefined || value === null ? !!dflt : !!value;
+            return field($grid, label, $('<input type="checkbox">').prop('checked', checked), hint);
         }
+        function selectField($grid, label, options, value, dflt, hint) {
+            var $sel = $('<select>');
+            options.forEach(function (pair) { $('<option>').val(pair[0]).text(pair[1]).appendTo($sel); });
+            $sel.val(String(value === undefined || value === null ? dflt : value));
+            return field($grid, label, $sel, hint);
+        }
+        function numField($grid, label, value, dflt, attrs, hint) {
+            var $input = $('<input type="number">').val(value === undefined || value === null ? dflt : value);
+            if (attrs) $input.attr(attrs);
+            return field($grid, label, $input, hint);
+        }
+        function listToText(list) { return (list || []).join(', '); }
+        function textToList(text) {
+            return String(text || '').split(',').map(function (s) { return s.trim(); }).filter(function (s) { return s; });
+        }
+
+        // ── Identity and routing ──
+        var $identity = section('Identity and routing');
+        var $proxyName = field($identity, 'Proxy name (client-facing)', $('<input type="text">').val(base.OllamaName || ''), 'The name clients use, e.g. "llama3". Auto-management tracks the upstream model name, not this one.');
+        var $modelName = field($identity, 'Upstream model name', $('<input type="text" list="upstream-model-names">').val(base.LlamaCppName || ''), 'The model requested from the upstream server. This is what auto-management sees and updates against.');
+        var $url = field($identity, 'Upstream URL', $('<input type="text">').val(base.upstreamUrl || ''), 'e.g. http://192.168.1.10:8080');
+        var $type = selectField($identity, 'Upstream type', UPSTREAM_TYPES, base.upstreamType, 1);
+        var $credential = field($identity, 'Credential name', $('<input type="text" list="credential-names">').val(base.credentialName || ''), 'Optional stored credential used as the bearer key.');
+        var $timeout = numField($identity, 'Upstream timeout (seconds)', base.upstreamTimeoutSeconds, 300, { min: 1 });
+
+        // Fetch models / Model info, mirroring the Windows dialog buttons. Both probe the upstream
+        // through the API so the credential's secret never reaches the browser.
+        var $probeRow = $('<div class="field span-2">').append($('<label>').text('Upstream probes'));
+        var $probeActions = $('<div class="actions">');
+        var $fetchBtn = $('<button type="button">').text('Fetch models').on('click', fetchUpstreamModels);
+        var $infoBtn = $('<button type="button">').text('Model info').on('click', fetchModelInfo);
+        $probeActions.append($fetchBtn).append($infoBtn);
+        $probeRow.append($probeActions).append($('<span class="hint">')
+            .text('Fetch models fills the model-name suggestions; Model info shows the upstream metadata JSON. Both use the URL and credential above.'));
+        $identity.append($probeRow);
+        var $modelInfo = $('<details class="span-2 model-info">').append($('<summary>').text('Model info (last fetch)')).append($('<pre>'));
+        $identity.append($('<div class="field span-2">').append($modelInfo));
+
+        // ── Availability ──
+        var $availability = section('Availability');
+        var $enabled = boolField($availability, 'Enabled', base.isEnabled, true);
+        var $hidden = boolField($availability, 'Hidden from model lists', base.hidden, false, 'Hidden models are not listed to clients asking for /api/tags or /v1/models.');
+        var $autoManaged = boolField($availability, 'Auto-managed by upstream', base.autoManaged, false,
+            'Takes this model out of service once it has been absent from its upstream, or unreachable, for the grace period. Models are only ever registered through the API or this editor — the watcher never adds models and never switches one back on; saving here clears any watcher-applied disable.');
+        if (base.autoDisabledReason) {
+            $availability.append($('<p class="hint span-2">').text('Auto-management disabled this model: ' + base.autoDisabledReason));
+        }
+
+        // ── Request shaping ──
+        var $shaping = section('Request shaping');
+        var $instructionSet = field($shaping, 'Instruction set', $('<input type="text" list="instruction-set-names">').val(base.instructionSetName || ''), 'Optional named instruction set prepended to this model\'s requests.');
+        var $capabilities = field($shaping, 'Capabilities (comma-separated)', $('<input type="text">').val(listToText(base.capabilities)), 'Capability tokens advertised for this model, e.g. "tools, vision".');
+        var $enableApiTranslation = boolField($shaping, 'Enable API translation', base.enableApiTranslation, true, 'Translate between client wire formats (OpenAI ↔ Ollama ↔ Anthropic) and the upstream.');
+        var $forwardClientAuthorization = boolField($shaping, 'Forward client authorization', base.forwardClientAuthorization, false, 'Pass the client\'s own Authorization header upstream instead of the stored credential.');
+        var $enableCopilotCompatibility = boolField($shaping, 'Copilot compatibility', base.enableCopilotCompatibility, true, 'Apply GitHub Copilot-specific request compatibility fixes.');
+
+        // ── Thinking and reasoning ──
+        var $thinking = section('Thinking and reasoning');
+        var $enableThinkingCompatibility = boolField($thinking, 'Thinking compatibility', base.enableThinkingCompatibility, true, 'Advertise thinking/reasoning support in stub responses.');
+        var $thinkingMode = selectField($thinking, 'Thinking mode', THINKING_MODES, base.thinkingMode, 0, 'How upstream reasoning text is transformed before it reaches the client.');
+        var $reasoningEffort = field($thinking, 'Reasoning effort value', $('<input type="text">').val(base.reasoningEffort || ''), 'Value injected when the priority is "Proxy value wins", e.g. "medium".');
+        var $reasoningEffortPriority = selectField($thinking, 'Reasoning effort priority', SAMPLING_PRIORITIES, base.reasoningEffortPriority, 0);
+        var $reasoningEffortValues = field($thinking, 'Allowed effort values (comma-separated)', $('<input type="text">').val(listToText(base.reasoningEffortValues)), 'Client-sent values outside this list are clamped to the nearest allowed value.');
+        var formatValue = base.reasoningEffortFormat === undefined || base.reasoningEffortFormat === null ? 1 : base.reasoningEffortFormat;
+        var $formatBox = $('<div class="check-row">');
+        var $formatChecks = REASONING_EFFORT_FORMATS.map(function (pair) {
+            var $cb = $('<input type="checkbox">').val(pair[0]).prop('checked', !!(formatValue & pair[0]));
+            $formatBox.append($('<label>').append($cb).append($('<span>').text(pair[1])));
+            return $cb;
+        });
+        field($thinking, 'Reasoning effort wire formats', $formatBox, 'How an injected effort value is written into the upstream request; providers disagree on the shape.');
+
+        // ── Sampling ──
+        var $sampling = section('Sampling');
+        var $temperature = numField($sampling, 'Temperature', base.temperature, 0.7, { step: '0.05', min: 0 });
+        var $temperaturePriority = selectField($sampling, 'Temperature priority', SAMPLING_PRIORITIES, base.temperaturePriority, 0);
+        var $repeatPenalty = numField($sampling, 'Repeat penalty', base.repeatPenalty, 1.0, { step: '0.05', min: 0 });
+        var $repeatPenaltyPriority = selectField($sampling, 'Repeat penalty priority', SAMPLING_PRIORITIES, base.repeatPenaltyPriority, 0);
+
+        // ── Anthropic upstream ──
+        var $anthropic = section('Anthropic upstream');
+        var $anthropicMaxTokens = numField($anthropic, 'Max tokens', base.anthropicMaxTokens, 4096, { min: 1 }, 'Anthropic requires max_tokens on every request; this is the value sent when the client omits it.');
+        var $anthropicApiVersion = field($anthropic, 'API version', $('<input type="text">').val(base.anthropicApiVersion === undefined ? '2023-06-01' : (base.anthropicApiVersion || '')), 'anthropic-version header sent to the upstream.');
+
+        // ── Context and compaction ──
+        var $context = section('Context and compaction');
+        var $contextWindow = numField($context, 'Context window (tokens)', base.contextWindowTokens, 0, { min: 0 }, '0 uses the default (131072). Fetch models / Model info can fill this from the upstream.');
+        var $overflowPercent = numField($context, 'Proactive overflow (%)', base.proactiveOverflowPercent, 0, { min: 0, max: 100 }, 'Percent of the context window that triggers proactive compaction. 0 disables the percent trigger.');
+        var $overflowTokens = numField($context, 'Proactive overflow (tokens)', base.proactiveOverflowTokens, 0, { min: 0 }, 'Absolute headroom that triggers proactive compaction. 0 disables the token trigger.');
+        var $autoCompactPaths = selectField($context, 'Auto-compact paths', AUTO_COMPACT_PATH_OPTIONS, base.autoCompactPaths, 0, 'Which request paths participate in automatic context compaction.');
+        var $redirectManualCompaction = boolField($context, 'Redirect manual compaction', base.redirectManualCompaction, false, 'Route client-requested compaction through the proxy\'s own summarizer.');
+        var $summarize = $('<select>').append($('<option>').val('').text('(none)'));
+        mappingCache.forEach(function (m) {
+            if (existing && m.id === existing.id) return;
+            $('<option>').val(m.id).text(m.OllamaName || ('#' + m.id)).appendTo($summarize);
+        });
+        if (base.contextSummarizeModelId) $summarize.val(String(base.contextSummarizeModelId));
+        field($context, 'Compaction summarizer model', $summarize, 'Model used to summarize context when compaction runs.');
+
+        // ── Streaming and health ──
+        var $streaming = section('Streaming and health');
+        var $sseKeepAlive = boolField($streaming, 'SSE keep-alive', base.enableSseKeepAlive, true, 'Send keep-alive comments on streaming responses so idle proxies do not drop them.');
+        var $heartbeats = boolField($streaming, 'Liveness heartbeats', base.enableHeartbeats, true, 'Periodically probe the upstream so auto-management knows when it goes away.');
+
+        // ── Privacy ──
+        var $privacy = section('Privacy');
+        var $redactRequest = boolField($privacy, 'Redact request bodies', base.redactRequestBodies, true);
+        var $redactResponse = boolField($privacy, 'Redact response bodies', base.redactResponseBodies, true);
+        var $redactFields = boolField($privacy, 'Redact sensitive JSON fields', base.redactSensitiveJsonFields, true, 'Strip keys like authorization and api_key from captured bodies.');
 
         var $advanced = $('<textarea rows="12">').val(JSON.stringify(base, null, 2));
         $body.append($('<details>').append($('<summary>').text('All settings (JSON) — advanced fields preserved on save')).append($advanced));
         $body.append($('<datalist id="credential-names">'));
         $body.append($('<datalist id="instruction-set-names">'));
+        $body.append($('<datalist id="upstream-model-names">'));
         api('GET', '/api/credentials', undefined, { silent: true }).then(function (creds) {
             (creds || []).forEach(function (c) { $('<option>').val(c.name).appendTo('#credential-names'); });
         }).catch(function () { /* datalist is a convenience only */ });
@@ -1052,6 +1237,62 @@
                 $('<option>').val(set.name).text(set.description || '').appendTo('#instruction-set-names');
             });
         }).catch(function () { /* datalist is a convenience only */ });
+
+        function probeBody(modelId) {
+            return {
+                upstreamUrl: $url.val().trim(),
+                credentialName: $credential.val().trim() || null,
+                modelId: modelId || null
+            };
+        }
+
+        function applyContextWindow(contextWindow) {
+            // Same convenience as the Windows dialog: only fill a window the operator left blank.
+            if (contextWindow && !(parseInt($contextWindow.val(), 10) > 0)) $contextWindow.val(contextWindow);
+        }
+
+        function fetchUpstreamModels() {
+            if (!$url.val().trim()) { modalError('Upstream URL is required to fetch models.'); return; }
+            $fetchBtn.prop('disabled', true);
+            api('POST', '/api/mappings/fetch-models', probeBody())
+                .then(function (res) {
+                    var models = (res && res.models) || [];
+                    if (!models.length) {
+                        modalError('Upstream returned no models (HTTP ' + ((res && res.statusCode) || '?') + ')' +
+                            ((res && res.errorMessage) ? ': ' + res.errorMessage : '') + '.');
+                        return;
+                    }
+                    var $list = $('#upstream-model-names').empty();
+                    models.forEach(function (m) { $('<option>').val(m).appendTo($list); });
+                    applyContextWindow(res.contextWindow);
+                    toast(models.length + ' model' + (models.length === 1 ? '' : 's') + ' fetched — see the model-name suggestions.');
+                })
+                .catch(function (err) { modalError(err.message); })
+                .then(function () { $fetchBtn.prop('disabled', false); });
+        }
+
+        function fetchModelInfo() {
+            if (!$url.val().trim()) { modalError('Upstream URL is required.'); return; }
+            if (!$modelName.val().trim()) { modalError('Upstream model name is required.'); return; }
+            $infoBtn.prop('disabled', true);
+            api('POST', '/api/mappings/model-info', probeBody($modelName.val().trim()))
+                .then(function (res) {
+                    $modelInfo.find('pre').text(prettyJson(res.body) + '\n\nHTTP ' + res.statusCode);
+                    $modelInfo.prop('open', true);
+                    applyContextWindow(res.contextWindow);
+                })
+                .catch(function (err) { modalError(err.message); })
+                .then(function () { $infoBtn.prop('disabled', false); });
+        }
+
+        function intOr($input, dflt) {
+            var n = parseInt($input.val(), 10);
+            return isNaN(n) ? dflt : n;
+        }
+        function floatOr($input, dflt) {
+            var n = parseFloat($input.val());
+            return isNaN(n) ? dflt : n;
+        }
 
         function save() {
             var merged;
@@ -1064,11 +1305,54 @@
             merged.upstreamUrl = $url.val().trim();
             merged.upstreamType = parseInt($type.val(), 10);
             merged.credentialName = $credential.val().trim() || null;
-            merged.instructionSetName = $instructionSet.val().trim() || null;
-            merged.upstreamTimeoutSeconds = parseInt($timeout.val(), 10) || 300;
+            merged.upstreamTimeoutSeconds = intOr($timeout, 300);
             merged.isEnabled = $enabled.prop('checked');
             merged.hidden = $hidden.prop('checked');
             merged.autoManaged = $autoManaged.prop('checked');
+
+            merged.instructionSetName = $instructionSet.val().trim() || null;
+            merged.capabilities = textToList($capabilities.val());
+            merged.enableApiTranslation = $enableApiTranslation.prop('checked');
+            merged.forwardClientAuthorization = $forwardClientAuthorization.prop('checked');
+            merged.enableCopilotCompatibility = $enableCopilotCompatibility.prop('checked');
+
+            merged.enableThinkingCompatibility = $enableThinkingCompatibility.prop('checked');
+            merged.thinkingMode = parseInt($thinkingMode.val(), 10);
+            merged.reasoningEffort = $reasoningEffort.val().trim() || null;
+            merged.reasoningEffortPriority = parseInt($reasoningEffortPriority.val(), 10);
+            merged.reasoningEffortValues = textToList($reasoningEffortValues.val());
+            merged.reasoningEffortFormat = $formatChecks.reduce(function (acc, $cb) {
+                return $cb.prop('checked') ? acc | parseInt($cb.val(), 10) : acc;
+            }, 0);
+
+            merged.temperature = floatOr($temperature, 0.7);
+            merged.temperaturePriority = parseInt($temperaturePriority.val(), 10);
+            merged.repeatPenalty = floatOr($repeatPenalty, 1.0);
+            merged.repeatPenaltyPriority = parseInt($repeatPenaltyPriority.val(), 10);
+
+            merged.anthropicMaxTokens = intOr($anthropicMaxTokens, 4096);
+            merged.anthropicApiVersion = $anthropicApiVersion.val().trim() || '2023-06-01';
+
+            merged.contextWindowTokens = intOr($contextWindow, 0);
+            merged.proactiveOverflowPercent = intOr($overflowPercent, 0);
+            merged.proactiveOverflowTokens = intOr($overflowTokens, 0);
+            merged.autoCompactPaths = parseInt($autoCompactPaths.val(), 10);
+            merged.redirectManualCompaction = $redirectManualCompaction.prop('checked');
+            var summarizeId = $summarize.val();
+            if (summarizeId) {
+                merged.contextSummarizeModelId = parseInt(summarizeId, 10);
+                var summarizeMapping = findMapping(merged.contextSummarizeModelId);
+                merged.contextSummarizeModelName = summarizeMapping ? summarizeMapping.OllamaName : null;
+            } else {
+                merged.contextSummarizeModelId = null;
+                merged.contextSummarizeModelName = null;
+            }
+
+            merged.enableSseKeepAlive = $sseKeepAlive.prop('checked');
+            merged.enableHeartbeats = $heartbeats.prop('checked');
+            merged.redactRequestBodies = $redactRequest.prop('checked');
+            merged.redactResponseBodies = $redactResponse.prop('checked');
+            merged.redactSensitiveJsonFields = $redactFields.prop('checked');
 
             if (!merged.OllamaName) { modalError('Proxy name is required.'); return; }
             if (!merged.LlamaCppName) { modalError('Upstream model name is required.'); return; }
@@ -1120,6 +1404,7 @@
     // `existing` comes from the credentials list, which never returns secret material: the secret,
     // private key, and certificate start blank and are only sent when the operator types a
     // replacement. A blank field leaves the stored value untouched (the API treats null as "keep").
+    // Admins can pull the stored material back through the audited reveal endpoint.
     function credentialDialog(existing) {
         var $body = $('<div>');
         function field(label, $input, hint) {
@@ -1135,11 +1420,71 @@
         var $description = field('Description', $('<input type="text">').val(editing ? (existing.description || '') : ''));
         var $username = field('Username', $('<input type="text">').val(editing ? (existing.username || '') : ''));
         var $secret = field('Secret / API key', $('<input type="password" autocomplete="new-password">'),
-            editing ? 'Write-only: never returned by the API. Leave blank to keep the stored value.' : 'Write-only: never returned by the API.');
+            editing ? 'Leave blank to keep the stored value.' + (can('Admin') ? ' Use Reveal to load and unmask it.' : '') : 'Write-only: never returned by the list API.');
         var $privateKey = field('Private key (PEM, optional)', $('<textarea rows="4">'),
             editing ? 'Leave blank to keep the stored key.' : null);
         var $certificate = field('Certificate (PFX as base64 or PEM, optional)', $('<textarea rows="4">'),
             editing ? 'Leave blank to keep the stored certificate; paste a new one to replace it (used for the HTTPS dashboard).' : 'Used for the HTTPS dashboard when selected in Settings.');
+
+        // Import mirrors the Windows dialog: PEM/text files land as-is, binary files (PFX, DER)
+        // are base64-encoded, and files that are already base64 text are not double-encoded.
+        function attachImport($input) {
+            var $file = $('<input type="file" class="hidden">');
+            var $btn = $('<button type="button">').text('Import file…').on('click', function () { $file.trigger('click'); });
+            $file.on('change', function () {
+                var picked = this.files && this.files[0];
+                if (!picked) return;
+                var reader = new FileReader();
+                reader.onload = function () {
+                    var text = null;
+                    try { text = new TextDecoder('utf-8', { fatal: true }).decode(reader.result); } catch (e) { /* binary */ }
+                    if (text === null) {
+                        var bytes = new Uint8Array(reader.result);
+                        var binary = '';
+                        for (var i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+                        $input.val(btoa(binary));
+                    } else {
+                        $input.val(text.trim());
+                    }
+                    toast('Imported ' + picked.name + '.');
+                };
+                reader.onerror = function () { modalError('Could not read ' + picked.name + '.'); };
+                reader.readAsArrayBuffer(picked);
+                $file.val('');
+            });
+            $input.closest('.field').append($('<div class="actions">').append($btn).append($file));
+        }
+        attachImport($secret);
+        attachImport($privateKey);
+        attachImport($certificate);
+
+        if (editing && can('Admin')) {
+            var unmasked = false;
+            var $toggleBtn = $('<button type="button">').text('Show').on('click', function () {
+                unmasked = !unmasked;
+                $secret.attr('type', unmasked ? 'text' : 'password');
+                $toggleBtn.text(unmasked ? 'Hide' : 'Show');
+            });
+            var $revealBtn = $('<button type="button">').text('Reveal stored secret').on('click', function () {
+                $revealBtn.prop('disabled', true);
+                api('GET', '/api/credentials/' + encodeURIComponent(existing.name) + '/reveal')
+                    .then(function (res) {
+                        if (res.secret) $secret.val(res.secret);
+                        if (res.privateKey) $privateKey.val(res.privateKey);
+                        if (res.certificate) $certificate.val(res.certificate);
+                        unmasked = true;
+                        $secret.attr('type', 'text');
+                        $toggleBtn.text('Hide');
+                        toast('Stored secret material loaded.');
+                    })
+                    .catch(function (err) { modalError(err.message); })
+                    .then(function () { $revealBtn.prop('disabled', false); });
+            });
+            $body.append($('<div class="field">')
+                .append($('<label>').text('Stored secret material'))
+                .append($('<div class="actions">').append($revealBtn).append(' ').append($toggleBtn))
+                .append($('<span class="hint">').text('Reveal loads the stored secret, private key, and certificate from the server. Admin only; the reveal is audited in the log.')));
+        }
 
         function save() {
             var name = $name.val().trim();
@@ -1888,6 +2233,12 @@
     // ------------------------------------------------------------------ settings tab
     var SETTINGS_SCHEMA = [
         {
+            title: 'Startup', fields: [
+                { path: 'startWithDashboardOpen', label: 'Start with dashboard open', type: 'bool', hint: 'Open the web dashboard in a browser when the proxy launches. Applies on next launch.' },
+                { path: 'runAsAdministrator', label: 'Run as administrator', type: 'bool', hint: 'Request elevation on next launch. Needed for binding privileged addresses.' }
+            ]
+        },
+        {
             title: 'Proxy', fields: [
                 { path: 'listenPort', label: 'Listen port', type: 'number', hint: '1–65535. Applies after proxy restart.' },
                 { path: 'listenAddress', label: 'Listen address', type: 'text', hint: 'localhost, 0.0.0.0, or a specific IP.' },
@@ -1905,6 +2256,8 @@
                 { path: 'collectResponseDetails', label: 'Collect response details', type: 'bool' },
                 { path: 'debugMode', label: 'Debug mode (raw upstream capture)', type: 'bool' },
                 { path: 'hideHeartbeatLogs', label: 'Hide heartbeat logs', type: 'bool' },
+                { path: 'useIrTranslation', label: 'Use IR translation', type: 'bool', hint: 'Translate requests through the proxy\u2019s intermediate representation before forwarding them upstream.' },
+                { path: 'collectNonProxiedCategories', label: 'Non-proxied traffic to log', type: 'categorySet', hint: 'Which non-proxied request categories are captured: health probes, version/explorer hits, CORS preflight, local stubs, and rejected requests.' },
                 { path: 'logging.logRetentionHours', label: 'Log retention (hours)', type: 'number', readonly: true },
                 { path: 'logging.maxLogEntriesWithBodies', label: 'Max entries with bodies', type: 'number', readonly: true }
             ]
@@ -1917,10 +2270,21 @@
             ]
         },
         {
-            title: 'Model auto-discovery', fields: [
-                { path: 'enableModelAutoDiscovery', label: 'Enable auto-discovery', type: 'bool', hint: 'Polls the upstream of every auto-managed model for its model list.' },
+            title: 'Model auto-management', fields: [
+                { path: 'enableModelAutoDiscovery', label: 'Enable auto-management', type: 'bool', hint: 'Polls the upstream of every auto-managed model and takes mappings out of service whose model is gone. Never adds models — registration is API/editor only.' },
                 { path: 'modelAutoDiscoveryIntervalSeconds', label: 'Scan interval (s)', type: 'number', hint: '15–3600. How often each auto-managed upstream is polled.' },
-                { path: 'modelAutoDiscoveryOfflineMinutes', label: 'Offline grace (minutes)', type: 'number', hint: '1–1440. How long a model must be missing before discovery disables it.' }
+                { path: 'modelAutoDiscoveryOfflineMinutes', label: 'Offline grace (minutes)', type: 'number', hint: '1–1440. How long a model must be absent or unreachable before it is taken out of service.' },
+                { path: 'modelDiscoveryTimeoutSeconds', label: 'Upstream probe timeout (s)', type: 'number', hint: '5–120. How long each upstream model-list probe may take before it counts as unreachable.' }
+            ]
+        },
+        {
+            title: 'Context compaction', fields: [
+                { path: 'compactionFallbackContextTokens', label: 'Fallback context tokens', type: 'number', hint: '1024–1048576. Context size assumed for models that do not report one.' },
+                { path: 'compactionTargetTokens', label: 'Compaction target tokens', type: 'number', hint: '0–1048576. Size compaction aims to shrink the context to. 0 uses the default.' },
+                { path: 'maxConcurrentCompactions', label: 'Max concurrent compactions', type: 'number', hint: '1–16. How many summarizations may run at once.' },
+                { path: 'enableCopilotCompactionRouting', label: 'Copilot compaction routing', type: 'bool', hint: 'Route Copilot-style compaction requests through the proxy\u2019s own summarizer.' },
+                { path: 'copilotCompactionModelName', label: 'Compaction model name', type: 'text', hint: 'Model used for compaction summarization. Blank clears the override.' },
+                { path: 'compactionInstructionSetName', label: 'Compaction instruction set', type: 'text', hint: 'Named instruction set prepended to summarization requests. Blank clears it.' }
             ]
         },
         {
@@ -1932,7 +2296,8 @@
         },
         {
             title: 'Proxy access security', fields: [
-                { path: 'proxySecurity.requireApiKey', label: 'Require API key on proxy requests', type: 'bool', hint: 'Every model request must present a valid user API key (Users tab). Health and version probes stay public.' }
+                { path: 'proxySecurity.requireApiKey', label: 'Require API key on proxy requests', type: 'bool', hint: 'Every model request must present a valid user API key (Users tab). Health and version probes stay public.' },
+                { path: 'mcp.authCredentialName', label: 'MCP server shared credential', type: 'credentials', hint: 'When set, every MCP client must present this stored credential as its API key. Blank = no shared credential (proxy API keys with the MCP grant still work). Changing it restarts a running MCP server.' }
             ]
         },
         {
@@ -1961,6 +2326,21 @@
                     if (f.hint) $boolField.append($('<span class="hint">').text(f.hint));
                     $input.attr('data-path', f.path).prop('disabled', !!f.readonly);
                     $grid.append($boolField);
+                    return;
+                }
+                if (f.type === 'categorySet') {
+                    // Checkbox list bound to a list-of-names setting; the available names ship in
+                    // the same view so the set cannot drift from the server's enum.
+                    var selectedNames = value || [];
+                    var allNames = getPath(view, 'nonProxiedCategories') || [];
+                    var $box = $('<div class="check-row">').attr('data-category-set', f.path);
+                    allNames.forEach(function (name) {
+                        var $cb = $('<input type="checkbox">').val(name).prop('checked', selectedNames.indexOf(name) >= 0);
+                        $box.append($('<label>').append($cb).append($('<span>').text(name)));
+                    });
+                    var $setField = $('<div class="field span-2">').append($('<label>').text(f.label)).append($box);
+                    if (f.hint) $setField.append($('<span class="hint">').text(f.hint));
+                    $grid.append($setField);
                     return;
                 }
                 if (f.type === 'select') {
@@ -2034,6 +2414,12 @@
             }
         });
 
+        $('#settings-form [data-category-set]').each(function () {
+            var names = [];
+            $(this).find('input:checked').each(function () { names.push($(this).val()); });
+            setPath(payload, $(this).attr('data-category-set'), names);
+        });
+
         if (!valid) {
             $('#settings-error').removeClass('hidden').text('Numeric fields must contain valid numbers.');
             return;
@@ -2069,12 +2455,20 @@
                 .append(kv('Collect request details', s.collectRequestDetails ? 'yes' : 'no'))
                 .append(kv('Collect response details', s.collectResponseDetails ? 'yes' : 'no'));
             // The explorer is a separate listener, so the tab links to it here as well as on the
-            // Dashboard card: this is the page that shows the toggle's state.
+            // Dashboard card: this is the page that shows the toggle's state. It is disabled by
+            // default and only served while the MCP server is running.
             var mcpExplorer = explorers.mcp || {};
             if (mcpExplorer.enabled) {
                 $card.append($('<p class="card-links">')
-                    .append(explorerLink(explorerUrl(mcpExplorer, mcpExplorer.scalarPath), 'API explorer', m.isRunning))
+                    .append(explorerLink(explorerUrl(mcpExplorer, mcpExplorer.scalarPath), 'Scalar GUI', m.isRunning))
                     .append(explorerLink(explorerUrl(mcpExplorer, mcpExplorer.specPath), 'OpenAPI spec', m.isRunning)));
+            } else {
+                $card.append($('<p class="hint">').text(
+                    'The MCP API explorer (Scalar GUI + OpenAPI spec) is disabled. Enable it in MCP settings; it is only served while the MCP server is running.'));
+            }
+            if (can('ManageSettings')) {
+                $card.append($('<div class="actions">')
+                    .append($('<button type="button">').text('MCP settings…').on('click', function () { mcpSettingsDialog(m); })));
             }
             $view.append($('<div class="cards">').append($card));
             $view.append($('<p class="muted">').text(
@@ -2092,6 +2486,60 @@
             }
             $view.append($tools);
         });
+    }
+
+    // PUT /api/mcp/settings preserves the run state: a running server is restarted with the new
+    // settings, a stopped-but-enabled one is started, and a disabled one stays off.
+    function mcpSettingsDialog(m) {
+        if (!can('ManageSettings')) return;
+        var s = (m && m.settings) || {};
+        var $body = $('<div>');
+        function field(label, $input, hint) {
+            var $f = $('<div class="field">').append($('<label>').text(label)).append($input);
+            if (hint) $f.append($('<span class="hint">').text(hint));
+            $body.append($f);
+            return $input;
+        }
+        var $enabled = field('Enabled', $('<input type="checkbox">').prop('checked', !!s.enabled),
+            'Allow the MCP server to run. Start and stop it from the Dashboard.');
+        var $address = field('Listen address', $('<input type="text">').val(m.listenAddress || 'localhost'),
+            'Address the MCP server binds to. Changes apply on the next start.');
+        var $port = field('Listen port', $('<input type="number" min="1" max="65535">').val(m.listenPort || 8388));
+        var $explorer = field('API explorer (Scalar GUI + OpenAPI spec)', $('<input type="checkbox">').prop('checked', !!s.enableApiExplorer),
+            'Disabled by default. Only served while the MCP server is running.');
+        var $auth = field('Auth credential', $('<input type="text" list="mcp-credential-names">').val(s.authCredentialName || ''),
+            'Shared credential every MCP client must present (the "MCP requires API key" setting). Blank = no shared credential; proxy API keys with the MCP grant still work.');
+        var $collectReq = field('Collect request details', $('<input type="checkbox">').prop('checked', !!s.collectRequestDetails),
+            'Store request payloads with MCP traffic logs.');
+        var $collectRes = field('Collect response details', $('<input type="checkbox">').prop('checked', !!s.collectResponseDetails),
+            'Store response payloads with MCP traffic logs.');
+        $body.append($('<datalist id="mcp-credential-names">'));
+        api('GET', '/api/credentials', undefined, { silent: true }).then(function (creds) {
+            (creds || []).forEach(function (c) { $('<option>').val(c.name).appendTo('#mcp-credential-names'); });
+        }).catch(function () { /* datalist is a convenience only */ });
+
+        function save() {
+            var port = parseInt($port.val(), 10);
+            if (isNaN(port) || port < 1 || port > 65535) { modalError('Listen port must be between 1 and 65535.'); return; }
+            api('PUT', '/api/mcp/settings', {
+                enabled: $enabled.prop('checked'),
+                listenAddress: $address.val().trim(),
+                listenPort: port,
+                enableApiExplorer: $explorer.prop('checked'),
+                authCredentialName: $auth.val().trim() || null,
+                collectRequestDetails: $collectReq.prop('checked'),
+                collectResponseDetails: $collectRes.prop('checked')
+            }).then(function () {
+                closeModal();
+                toast('MCP settings saved.');
+                loadMcp();
+            }).catch(function (err) { modalError(err.message); });
+        }
+
+        openModal('MCP server settings', $body, [
+            { label: 'Cancel' },
+            { label: 'Save', cls: 'primary', onClick: save }
+        ]);
     }
 
     loaders.mcp = function () { loadMcp(); loadModules(); };
@@ -2436,7 +2884,12 @@
         $(document).on('keydown', function (e) { if (e.key === 'Escape' && modalOpen) closeModal(); });
 
         $('#log-source').on('change', resetLogsView);
-                $('#log-client').on('change', applyClientFilter);
+        $('#log-client').on('change', applyLogFilters);
+        var logSearchTimer = null;
+        $('#log-search').on('input', function () {
+            clearTimeout(logSearchTimer);
+            logSearchTimer = setTimeout(applyLogFilters, 200);
+        });
         $('#btn-pause').on('click', function () {
             logsPaused = !logsPaused;
             $(this).text(logsPaused ? 'Resume' : 'Pause');

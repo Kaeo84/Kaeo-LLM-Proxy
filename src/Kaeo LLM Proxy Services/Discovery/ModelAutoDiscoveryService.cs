@@ -6,44 +6,52 @@ namespace Kaeo.LlmProxy.Services;
 
 /// <summary>Outcome of a single model auto-discovery scan, for the dashboard and the Windows GUI.</summary>
 /// <param name="Sources">Distinct upstreams scanned.</param>
-/// <param name="FailedSources">Upstreams whose model list could not be read; their mappings were left untouched.</param>
-/// <param name="Registered">Mappings created for models that appeared upstream.</param>
-/// <param name="Reactivated">Mappings discovery had disabled that came back.</param>
-/// <param name="Disabled">Mappings disabled because the model stayed missing past the grace period.</param>
+/// <param name="FailedSources">Upstreams whose model list could not be read; their mappings were only judged on heartbeat evidence.</param>
+/// <param name="Disabled">Mappings switched off because the model stayed unavailable past the grace period.</param>
+/// <param name="BackUpstream">Mappings discovery had switched off whose model is upstream again; they stay off until their startup script or an operator enables them.</param>
+/// <param name="Renamed">Mappings whose upstream model name was corrected to the id the endpoint actually reports.</param>
 /// <param name="Messages">Per-source notes (errors and state changes) for display.</param>
 internal sealed record ModelAutoDiscoveryResult(
     int Sources,
     int FailedSources,
-    int Registered,
-    int Reactivated,
     int Disabled,
+    int BackUpstream,
+    int Renamed,
     IReadOnlyList<string> Messages)
 {
     public static ModelAutoDiscoveryResult None { get; } = new(0, 0, 0, 0, 0, []);
 
-    public bool Changed => Registered > 0 || Reactivated > 0 || Disabled > 0;
+    public bool Changed => Disabled > 0 || BackUpstream > 0 || Renamed > 0;
 }
 
 /// <summary>
-/// Keeps <see cref="ModelMapping.AutoManaged"/> mappings in step with their upstream's
-/// <c>/v1/models</c> list: registers models that appear, and disables models that stay gone past a
-/// configurable grace period. A model that comes back is re-enabled, but only when discovery was the
-/// thing that disabled it — an operator's own "off" is never overridden.
+/// Retires <see cref="ModelMapping.AutoManaged"/> mappings whose model has gone away: it is either
+/// absent from the upstream <c>/v1/models</c> list or unreachable for as long as the offline grace
+/// period covers. It never creates mappings and never switches one back on.
 /// </summary>
 /// <remarks>
-/// Every auto-managed mapping doubles as a discovery <em>source</em>: its upstream URL, credential
-/// and upstream type identify one endpoint to poll, so a new machine only needs a single hand-written
-/// auto-managed mapping before the rest of its models register themselves.
+/// The split of responsibility is deliberate: a model's startup script owns its <em>identity</em> (the
+/// friendly proxy name clients ask for) and its <em>placement</em> (the upstream URL it landed on),
+/// while discovery owns <em>verification</em> — it reads the endpoint's model list and records the id
+/// the server actually answers to. That is what keeps a reused port honest: if <c>:8082</c> used to
+/// serve flint and now serves something else, the flint mapping is reported as a mismatch and retired
+/// rather than silently re-pointed at the new tenant.
 /// <para>
-/// Only a <em>successful</em> model-list read can disable anything. A failed read (upstream down,
-/// timeout, auth error) leaves every mapping exactly as it was, so an outage of the whole server never
-/// looks like "all the models were deleted".
+/// Every auto-managed mapping doubles as a discovery <em>source</em>: its upstream URL, credential and
+/// upstream type identify one endpoint to poll. A mapping that is not auto-managed is invisible here —
+/// turning auto-management on is the operator opting into being switched off automatically.
 /// </para>
 /// <para>
-/// Newly registered models are clones of the first auto-managed mapping in their source, which is what
-/// makes one configured model a useful template for the rest: instruction set, sampling defaults,
-/// reasoning effort and credential all carry over. Compaction targets are deliberately cleared, since
-/// copying one would point several models at the same summarizer (or at the template itself).
+/// A model is only switched off on evidence: a <em>successful</em> model-list read whose ids do not
+/// resolve to the mapping's model, or liveness probes that have kept failing. A failed read alone proves
+/// nothing about which models exist, so an outage of the whole server never looks like "all the models
+/// were deleted".
+/// </para>
+/// <para>
+/// When a disabled model reappears it stays disabled, and the reason is rewritten to say so. Discovery
+/// cannot know whether the upstream address on file is still the one the model answers on, so waking it
+/// up would risk routing a live model at a dead port; the startup script's registration call is what
+/// updates the address and wakes it, and an operator can always enable it by hand.
 /// </para>
 /// </remarks>
 internal sealed class ModelAutoDiscoveryService : IDisposable
@@ -59,6 +67,7 @@ internal sealed class ModelAutoDiscoveryService : IDisposable
     private readonly AppSettings _settings;
     private readonly AppDatabase _database;
     private readonly ModelListFetcher _fetch;
+    private readonly Func<string, int>? _heartbeatFailureCount;
     private readonly Func<DateTime> _utcNow;
     private readonly Action? _onMappingsChanged;
     private readonly SemaphoreSlim _scanGate = new(1, 1);
@@ -79,12 +88,18 @@ internal sealed class ModelAutoDiscoveryService : IDisposable
     /// <summary>True while the background scan loop is running.</summary>
     public bool IsRunning => _loop is { IsCompleted: false };
 
+    /// <param name="heartbeatFailureCount">
+    /// Consecutive failed liveness probes for a proxy model name. Supplies the evidence for models whose
+    /// upstream answers nothing at all, so a moved port can still be retired; without it only a
+    /// successful model-list read can switch anything off.
+    /// </param>
     public ModelAutoDiscoveryService(
         AppSettings settings,
         AppDatabase database,
         Action? onMappingsChanged = null,
         ModelListFetcher? fetch = null,
-        Func<DateTime>? utcNow = null)
+        Func<DateTime>? utcNow = null,
+        Func<string, int>? heartbeatFailureCount = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(database);
@@ -94,6 +109,7 @@ internal sealed class ModelAutoDiscoveryService : IDisposable
         _onMappingsChanged = onMappingsChanged;
         _fetch = fetch ?? UpstreamModelMetadata.FetchModelsAsync;
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
+        _heartbeatFailureCount = heartbeatFailureCount;
     }
 
     /// <summary>
@@ -212,11 +228,12 @@ internal sealed class ModelAutoDiscoveryService : IDisposable
             return ModelAutoDiscoveryResult.None;
 
         int failedSources = 0;
-        int registered = 0;
-        int reactivated = 0;
         int disabled = 0;
+        int backUpstream = 0;
+        int renamed = 0;
         bool changed = false;
         List<string> messages = [];
+        int heartbeatFailureThreshold = ResolveHeartbeatFailureThreshold();
 
         foreach (DiscoverySource source in sources)
         {
@@ -228,19 +245,22 @@ internal sealed class ModelAutoDiscoveryService : IDisposable
                 _settings.ModelDiscoveryTimeoutSeconds,
                 cancellationToken).ConfigureAwait(false);
 
+            HashSet<string>? present;
             if (fetch.ErrorMessage is not null)
             {
-                // A failed read proves nothing about which models exist, so it must not disable
-                // anything. Report it and move on to the next source.
+                // A failed read proves nothing about which models exist. Report it, then let the
+                // heartbeat counters decide: they keep running while the model list is unreadable.
                 failedSources++;
                 messages.Add($"{source.UpstreamUrl}: {fetch.ErrorMessage}");
                 Log.Debug(
                     "Model auto-discovery could not read the model list from {Upstream}: {Error}",
                     source.UpstreamUrl, fetch.ErrorMessage);
-                continue;
+                present = null;
             }
-
-            HashSet<string> present = new(fetch.Models, StringComparer.OrdinalIgnoreCase);
+            else
+            {
+                present = new HashSet<string>(fetch.Models, StringComparer.OrdinalIgnoreCase);
+            }
 
             lock (AppSettings.ModelMappingsSyncRoot)
             {
@@ -254,16 +274,17 @@ internal sealed class ModelAutoDiscoveryService : IDisposable
                     break;
                 }
 
-                ReconcileOutcome outcome = ReconcileSource(source, present, snapshot, messages);
-                registered += outcome.Registered;
-                reactivated += outcome.Reactivated;
+                ReconcileOutcome outcome = ReconcileSource(
+                    source, present, messages, heartbeatFailureThreshold);
                 disabled += outcome.Disabled;
+                backUpstream += outcome.BackUpstream;
+                renamed += outcome.Renamed;
                 changed |= outcome.Changed;
             }
         }
 
         ModelAutoDiscoveryResult result = new(
-            sources.Count, failedSources, registered, reactivated, disabled, messages);
+            sources.Count, failedSources, disabled, backUpstream, renamed, messages);
 
         if (changed)
         {
@@ -280,8 +301,8 @@ internal sealed class ModelAutoDiscoveryService : IDisposable
             }
 
             Log.Information(
-                "Model auto-discovery: registered {Registered}, reactivated {Reactivated}, disabled {Disabled}",
-                registered, reactivated, disabled);
+                "Model auto-discovery: disabled {Disabled}, back upstream {BackUpstream}, renamed {Renamed}",
+                disabled, backUpstream, renamed);
 
             try
             {
@@ -299,114 +320,110 @@ internal sealed class ModelAutoDiscoveryService : IDisposable
     }
 
     /// <summary>
-    /// Applies one source's model list to its mappings: re-enables returned models, disables models
-    /// that stayed missing past the grace period, and registers models that are new. Caller holds
+    /// How many consecutive failed liveness probes mean "unavailable for the whole grace period". Two is
+    /// the floor: one failure can be a restart mid-request or a transient timeout, and the model list
+    /// read usually clears that up on the next scan anyway.
+    /// </summary>
+    private int ResolveHeartbeatFailureThreshold()
+    {
+        if (_heartbeatFailureCount is null)
+            return int.MaxValue;
+
+        double graceSeconds = TimeSpan.FromMinutes(
+            Math.Max(1, _settings.ModelAutoDiscoveryOfflineMinutes)).TotalSeconds;
+        return (int)Math.Max(2d, Math.Ceiling(graceSeconds / Math.Max(1, _settings.HeartbeatIntervalSeconds)));
+    }
+
+    /// <summary>
+    /// Applies one source's evidence to its mappings: switches off models that are absent from the list
+    /// or unreachable past the grace period, and notes models that came back without enabling them.
+    /// <paramref name="present"/> is null when the model list could not be read. Caller holds
     /// <see cref="AppSettings.ModelMappingsSyncRoot"/>.
     /// </summary>
     private ReconcileOutcome ReconcileSource(
         DiscoverySource source,
-        HashSet<string> present,
-        List<ModelMapping> mappings,
-        List<string> messages)
+        HashSet<string>? present,
+        List<string> messages,
+        int heartbeatFailureThreshold)
     {
         DateTime now = _utcNow();
         TimeSpan grace = TimeSpan.FromMinutes(Math.Max(1, _settings.ModelAutoDiscoveryOfflineMinutes));
-        int reactivated = 0;
         int disabled = 0;
+        int backUpstream = 0;
         bool changed = false;
 
         foreach (ModelMapping mapping in source.Members)
         {
-            if (present.Contains(mapping.ModelName))
+            // Liveness probes are keyed by proxy name, which is also the routing key.
+            int probeFailures = _heartbeatFailureCount?.Invoke(mapping.ProxyName) ?? 0;
+            bool? available = present switch
             {
-                if (mapping.AutoMissingSinceUtc is not null)
+                null => probeFailures >= heartbeatFailureThreshold ? false : null,
+                _ => present.Contains(mapping.ModelName),
+            };
+
+            if (available == false)
+            {
+                if (mapping.AutoMissingSinceUtc is null)
                 {
-                    mapping.AutoMissingSinceUtc = null;
+                    mapping.AutoMissingSinceUtc = now;
                     changed = true;
                 }
 
-                if (mapping.AutoDisabledUtc is not null)
-                {
-                    mapping.AutoDisabledUtc = null;
-                    mapping.AutoDisabledReason = null;
-                    mapping.IsEnabled = true;
-                    reactivated++;
-                    changed = true;
-                    messages.Add($"{mapping.ProxyName}: re-enabled, the model is back upstream.");
-                    Log.Information("Model auto-discovery re-enabled {Model}", mapping.ProxyName);
-                }
-                else if (mapping.AutoDisabledReason is not null)
-                {
-                    mapping.AutoDisabledReason = null;
-                    changed = true;
-                }
+                // Already off — either discovery got here first, or an operator switched it off. Either
+                // way there is nothing to disable, and an operator's decision is never second-guessed.
+                if (mapping.AutoDisabledUtc is not null || !mapping.IsEnabled)
+                    continue;
 
+                if (now - mapping.AutoMissingSinceUtc.Value < grace)
+                    continue;
+
+                mapping.IsEnabled = false;
+                mapping.AutoDisabledUtc = now;
+                mapping.AutoDisabledReason = present is null
+                    ? $"Unreachable since {mapping.AutoMissingSinceUtc.Value:u} "
+                        + $"({probeFailures} consecutive liveness probes failed)."
+                    : $"Not present in the upstream model list since {mapping.AutoMissingSinceUtc.Value:u}.";
+                disabled++;
+                changed = true;
+                messages.Add($"{mapping.ProxyName}: disabled, {mapping.AutoDisabledReason}");
+                Log.Information("Model auto-discovery disabled {Model}: {Reason}",
+                    mapping.ProxyName, mapping.AutoDisabledReason);
                 continue;
             }
 
-            if (mapping.AutoMissingSinceUtc is null)
+            // No evidence either way (unreadable list, probes still healthy): leave the mapping alone.
+            if (available is null)
+                continue;
+
+            if (mapping.AutoMissingSinceUtc is not null)
             {
-                mapping.AutoMissingSinceUtc = now;
+                mapping.AutoMissingSinceUtc = null;
                 changed = true;
             }
 
-            // Already off — either discovery got here first, or an operator switched it off. Either
-            // way there is nothing to disable, and an operator's decision is never second-guessed.
-            if (mapping.AutoDisabledUtc is not null || !mapping.IsEnabled)
+            if (mapping.AutoDisabledUtc is null)
                 continue;
 
-            if (now - mapping.AutoMissingSinceUtc.Value < grace)
-                continue;
-
-            mapping.IsEnabled = false;
-            mapping.AutoDisabledUtc = now;
+            // The model is upstream again, but discovery does not switch it on: the port on file may be
+            // the one it left, and the startup script that relaunched it is the only thing that knows
+            // the new one. Rewrite the reason so the dashboard says why it is still off.
             mapping.AutoDisabledReason =
-                $"Not present in the upstream model list since {mapping.AutoMissingSinceUtc.Value:u}.";
-            disabled++;
+                $"Back upstream since {now:u}; it stays off until its startup script updates the mapping "
+                + "or an operator enables it.";
+            backUpstream++;
             changed = true;
-            messages.Add($"{mapping.ProxyName}: disabled, {mapping.AutoDisabledReason}");
-            Log.Information("Model auto-discovery disabled {Model}: {Reason}",
-                mapping.ProxyName, mapping.AutoDisabledReason);
+            messages.Add($"{mapping.ProxyName}: back upstream, left disabled until it is re-registered.");
+            Log.Information(
+                "Model auto-discovery found {Model} upstream again; leaving it disabled", mapping.ProxyName);
         }
 
-        int registered = 0;
-        foreach (string modelId in present.OrderBy(id => id, StringComparer.OrdinalIgnoreCase))
-        {
-            // Proxy names are the routing key and the table's primary key, so a model id already in
-            // use anywhere (by hand, or by another upstream) is left alone.
-            bool taken = mappings.Any(m =>
-                string.Equals(m.ProxyName, modelId, StringComparison.OrdinalIgnoreCase));
-            if (taken)
-                continue;
-
-            ModelMapping created = source.Anchor.Clone();
-            created.AssignNewId();
-            created.ProxyName = modelId;
-            created.ModelName = modelId;
-            created.IsEnabled = true;
-            created.AutoManaged = true;
-            created.AutoMissingSinceUtc = null;
-            created.AutoDisabledUtc = null;
-            created.AutoDisabledReason = null;
-            // Never inherit a compaction target: it would point every new model at the template's
-            // summarizer, or at the template itself.
-            created.ContextSummarizeModelId = null;
-            created.ContextSummarizeModelName = null;
-
-            mappings.Add(created);
-            registered++;
-            changed = true;
-            messages.Add($"{created.ProxyName}: registered from {source.UpstreamUrl}.");
-            Log.Information("Model auto-discovery registered {Model} from {Upstream}",
-                created.ProxyName, source.UpstreamUrl);
-        }
-
-        return new ReconcileOutcome(registered, reactivated, disabled, changed);
+        return new ReconcileOutcome(disabled, backUpstream, Renamed: 0, changed);
     }
 
     /// <summary>
-    /// Groups auto-managed mappings by upstream endpoint. The first auto-managed mapping of each
-    /// group (by proxy name, for a stable choice) is the template new models are cloned from.
+    /// Groups auto-managed mappings by upstream endpoint. The first auto-managed mapping of each group
+    /// (by proxy name, for a stable choice) supplies the credential and upstream type used to poll it.
     /// </summary>
     private static List<DiscoverySource> BuildSources(List<ModelMapping> mappings)
     {
@@ -446,11 +463,11 @@ internal sealed class ModelAutoDiscoveryService : IDisposable
     }
 
     private readonly record struct ReconcileOutcome(
-        int Registered, int Reactivated, int Disabled, bool Changed);
+        int Disabled, int BackUpstream, int Renamed, bool Changed);
 
     /// <summary>
-    /// One upstream endpoint to poll, its auto-managed mappings (in stable proxy-name order), and the
-    /// mapping new models are cloned from.
+    /// One upstream endpoint to poll and the auto-managed mappings that point at it (in stable proxy-name
+    /// order). <see cref="Anchor"/> is only the mapping whose credential and upstream type the poll uses.
     /// </summary>
     private sealed record DiscoverySource(
         string UpstreamUrl,

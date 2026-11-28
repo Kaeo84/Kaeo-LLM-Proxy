@@ -430,9 +430,8 @@ internal sealed class RuntimeSettings
     public int ModelDiscoveryTimeoutSeconds { get; set; } = 10;
 
     /// <summary>
-    /// When true, the model auto-discovery service keeps every auto-managed mapping in sync with its
-    /// upstream's model list. Default: true; the per-mapping flag decides whether anything is
-    /// actually scanned.
+    /// When true, the model auto-discovery service switches off any auto-managed mapping whose model
+    /// has gone away. Default: true; the per-mapping flag decides whether anything is actually scanned.
     /// </summary>
     public bool EnableModelAutoDiscovery { get; set; } = true;
 
@@ -440,8 +439,8 @@ internal sealed class RuntimeSettings
     public int ModelAutoDiscoveryIntervalSeconds { get; set; } = 60;
 
     /// <summary>
-    /// Minutes an auto-managed model must be missing from its upstream list before discovery
-    /// disables it. Default: 10.
+    /// Minutes an auto-managed model must be missing from its upstream list, or unreachable, before
+    /// discovery disables it. Default: 10.
     /// </summary>
     public int ModelAutoDiscoveryOfflineMinutes { get; set; } = 10;
 
@@ -584,35 +583,39 @@ internal sealed class ModelMapping
     public bool Hidden { get; set; }
 
         /// <summary>
-        /// When true, this mapping is kept in sync with its upstream's <c>/v1/models</c> list by the
-        /// model auto-discovery service: models that appear upstream are registered automatically, and
-        /// models that stop appearing are disabled once the offline grace period elapses.
-        /// Default: false, so nothing is added or toggled behind the operator's back until asked for.
+        /// When true, model auto-discovery watches this mapping's upstream and switches the mapping off
+        /// once its model has been unavailable for <see cref="AppSettings.ModelAutoDiscoveryOfflineMinutes"/>.
+        /// Default: false, so nothing is toggled behind the operator's back until asked for.
         /// </summary>
         /// <remarks>
         /// The flag also marks this mapping as a discovery <em>source</em>: every auto-managed mapping
         /// contributes its own upstream URL, credential and upstream type to the set of endpoints the
-        /// service polls. That way a new machine only needs one hand-written auto-managed mapping before
-        /// the rest of its models appear on their own.
+        /// service polls.
         /// <para>
-        /// A mapping is only ever re-enabled automatically when it was disabled by discovery itself
-        /// (see <see cref="AutoDisabledUtc"/>). An operator who switches an auto-managed model off is
-        /// never overridden.
+        /// Discovery only takes mappings out of service. It never creates one for a model the upstream
+        /// happens to list — a model that starts on a new port would be registered under a name nobody
+        /// chose — and it never switches one back on, because the address on file is the one the model
+        /// left. The startup script that brings a model up owns both: it posts or patches the mapping
+        /// through the registration API, which re-enables it and refreshes its heartbeat monitor.
+        /// </para>
+        /// <para>
+        /// A mapping an operator switched off themselves is never touched in either direction.
         /// </para>
         /// </remarks>
         public bool AutoManaged { get; set; }
 
         /// <summary>
-        /// UTC timestamp of the first discovery scan that did not find this auto-managed model in the
-        /// upstream list, or null when it is present (or not auto-managed). Used to time the offline
-        /// grace period so a single missed scan does not disable a model.
+        /// UTC timestamp of the first discovery scan that found this auto-managed model unavailable (absent
+        /// from the upstream list, or unreachable to the liveness probes), or null when it is present (or
+        /// not auto-managed). Used to time the offline grace period so a single missed scan does not
+        /// disable a model.
         /// </summary>
         public DateTime? AutoMissingSinceUtc { get; set; }
 
         /// <summary>
         /// UTC timestamp of the scan that disabled this auto-managed mapping, or null when discovery did
-        /// not disable it. Distinguishes "disabled by discovery" (re-enabled automatically when the model
-        /// comes back) from "disabled by an operator" (left alone).
+        /// not disable it. Distinguishes "disabled by discovery" (reported as available again when the
+        /// model returns, but left off) from "disabled by an operator" (never mentioned).
         /// </summary>
         public DateTime? AutoDisabledUtc { get; set; }
 
@@ -1531,7 +1534,7 @@ internal sealed class AppSettings
 
     /// <summary>
     /// When true (default), the model auto-discovery service polls the upstream of every
-    /// <see cref="ModelMapping.AutoManaged"/> mapping and registers or disables models to match.
+    /// <see cref="ModelMapping.AutoManaged"/> mapping and disables mappings whose model has gone away.
     /// </summary>
     /// <remarks>
     /// Master switch for the feature as a whole; each mapping still opts in through
@@ -1553,13 +1556,16 @@ internal sealed class AppSettings
     public int ModelAutoDiscoveryIntervalSeconds { get; set; } = DefaultModelAutoDiscoveryIntervalSeconds;
 
     /// <summary>
-    /// How long an auto-managed model must be missing from its upstream's model list before
-    /// discovery disables it. Min: 1, Max: 1440 minutes. Default: 10.
+    /// How long an auto-managed model must be unavailable — absent from its upstream's model list, or
+    /// unreachable to the liveness probes — before discovery disables it. Min: 1, Max: 1440 minutes.
+    /// Default: 10.
     /// </summary>
     /// <remarks>
     /// The grace period exists because a single scan can miss a model for reasons that are not
     /// "the model is gone" — an upstream restarting, a partially written list, a timeout on the
-    /// poll. Ten minutes of consecutive absences is a real outage rather than a blip.
+    /// poll. Ten minutes of consecutive absences is a real outage rather than a blip. It is also the
+    /// window the liveness probes have to fail before discovery treats the upstream as dead, so it
+    /// should stay comfortably longer than <see cref="HeartbeatIntervalSeconds"/>.
     /// </remarks>
     [JsonIgnore]
     public int ModelAutoDiscoveryOfflineMinutes { get; set; } = DefaultModelAutoDiscoveryOfflineMinutes;

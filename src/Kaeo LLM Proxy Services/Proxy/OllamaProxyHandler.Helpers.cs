@@ -1328,6 +1328,20 @@ partial class OllamaProxyHandler
 
             log.TotalTokens = log.PromptTokens + log.CompletionTokens;
         }
+
+        // Exact per-phase speeds from the upstream's own timings. prompt_ms covers prompt
+        // processing (including cache lookups) and predicted_ms covers generation, so these are
+        // the true tok/s figures rather than the whole-request estimates the finally block falls
+        // back to when the upstream reports no timings.
+        int promptTokens = timings.CacheN + timings.PromptN;
+        if (timings.PromptMs > 0 && promptTokens > 0)
+            log.PromptTokensPerSecond = promptTokens / (timings.PromptMs / 1000.0);
+        if (timings.PredictedPerSecond > 0)
+            log.CompletionTokensPerSecond = timings.PredictedPerSecond;
+        else if (timings.PredictedMs > 0 && timings.PredictedN > 0)
+            log.CompletionTokensPerSecond = timings.PredictedN / (timings.PredictedMs / 1000.0);
+        if (log.CompletionTokensPerSecond > 0 && log.TokensPerSecond <= 0)
+            log.TokensPerSecond = log.CompletionTokensPerSecond;
     }
 
     private static void FillTokenStats(RequestLog log, LlamaCppUsage? usage)

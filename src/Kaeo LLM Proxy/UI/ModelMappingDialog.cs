@@ -908,8 +908,8 @@ internal sealed class ModelMappingDialog : Form
         _tlpMain.Controls.Add(_chkHidden, 0, 15);
 
         // Auto-managed sits with Enabled and Hidden: together they decide whether the model is
-        // offered, and who gets to change that. Auto-managed also makes this mapping the discovery
-        // source for its upstream.
+        // offered, and who gets to change that. Auto-managed also makes this mapping a discovery
+        // source: its upstream is the endpoint the scan polls.
         _tlpMain.SetColumnSpan(_chkAutoManaged, 3);
         _tlpMain.Controls.Add(_chkAutoManaged, 0, 16);
 
@@ -1482,11 +1482,21 @@ internal sealed class ModelMappingDialog : Form
 
         _chkAutoManaged.AutoSize = true;
         _chkAutoManaged.Margin = new Padding(0, 2, 0, 2);
-        _chkAutoManaged.Text = "Auto-managed: register this upstream's models automatically";
+        _chkAutoManaged.Text = "Auto-managed: switch this model off when its upstream stops answering";
         _chkAutoManaged.Checked = false;
         _chkAutoManaged.AccessibleDescription =
-            "Registers every model the upstream lists, and disables a model after it has been "
-            + "missing for the configured grace period. A model you disabled yourself stays disabled.";
+            "Disables this mapping once its model has been absent from the upstream model list, or "
+            + "unreachable, for the configured grace period. New models are never added and a model "
+            + "is never switched back on: its startup script re-registers it, or you enable it here.";
+        _toolTip.SetToolTip(
+            _chkAutoManaged,
+            "When checked, auto-discovery watches this model's upstream and switches the mapping off\n"
+            + "once the model has been gone for the grace period — either absent from /v1/models or\n"
+            + "unreachable to the liveness probes.\n\n"
+            + "Discovery never adds mappings and never switches one back on. A model that restarts on a\n"
+            + "different port is only reachable again once its startup script updates the mapping\n"
+            + "(PATCH /api/mappings/{name} sets the new upstreamUrl and wakes it) or you enable it here.\n\n"
+            + "A model you switched off yourself is never switched off again, and never switched on.");
         _toolTip.SetToolTip(
             _chkHidden,
             "When checked, this mapping is omitted from the discovery list endpoints so clients\n"

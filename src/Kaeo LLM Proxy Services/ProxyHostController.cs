@@ -111,9 +111,14 @@ internal sealed class ProxyHostController : IAsyncDisposable, IDisposable
         Handler.StartHeartbeatMonitors();
         Server = new ProxyServer(Handler);
 
-        // Registered models need their heartbeat monitors (re)built, which is exactly what
-        // StartHeartbeatMonitors does after a mapping change.
-        ModelDiscovery = new ModelAutoDiscoveryService(Settings, Database, Handler.StartHeartbeatMonitors);
+        // Retired models need their heartbeat monitors (re)built, which is exactly what
+        // StartHeartbeatMonitors does after a mapping change. The probe counters are the evidence for
+        // models whose upstream answers nothing at all, so a moved or dead port is still retired.
+        ModelDiscovery = new ModelAutoDiscoveryService(
+            Settings,
+            Database,
+            Handler.StartHeartbeatMonitors,
+            heartbeatFailureCount: Stats.GetHeartbeatConsecutiveFailures);
 
         Server.StatusChanged += (_, status) => StatusChanged?.Invoke(this, status);
     }

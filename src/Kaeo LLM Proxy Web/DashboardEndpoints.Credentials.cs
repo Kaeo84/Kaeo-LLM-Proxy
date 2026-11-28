@@ -59,5 +59,37 @@ internal static partial class DashboardEndpoints
             }
             return Results.Ok();
         });
+
+        // Admin only: hands the stored secret material back so the edit dialog can unmask it.
+        // The route table already requires ManageSettings for /api/credentials; revealing secret
+        // material is deliberately narrower — the same bar as the API-key reveal on the Users tab.
+        app.MapGet("/api/credentials/{name}/reveal", (string name, HttpContext context) =>
+        {
+            if (!DashboardAuth.Can(context, DashboardCapability.Admin))
+                return Results.Json(new { error = "Revealing credential secrets requires the Admin role." },
+                    statusCode: StatusCodes.Status403Forbidden);
+
+            StoredCredential? credential;
+            lock (Sync)
+            {
+                credential = controller.Settings.Credentials.FirstOrDefault(
+                    c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
+            }
+            if (credential is null)
+                return Results.NotFound(new { error = $"Credential '{name}' not found." });
+
+            Serilog.Log.Information(
+                "Dashboard admin {Admin} revealed credential {CredentialName}",
+                context.Items[DashboardAuth.UserNameItemKey]?.ToString() ?? "unknown",
+                credential.Name);
+
+            return Results.Json(new
+            {
+                name = credential.Name,
+                secret = credential.Secret,
+                privateKey = credential.PrivateKey,
+                certificate = credential.Certificate,
+            });
+        });
     }
 }

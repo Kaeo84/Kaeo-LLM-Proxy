@@ -37,8 +37,13 @@ internal class StatisticsService : IDisposable
     private readonly AppDatabase? _store;
     private readonly LogSource _source;
 
-    // Rolling 60-second window of request timestamps for requests-per-second calculation.
+    // Rolling window of request completion timestamps (Stopwatch ticks). Retained for 5 minutes
+    // so one queue serves both the 60-second requests-per-second calculation and the dashboard's
+    // recent-traffic counts (30 s / 1 min / 5 min).
     private readonly ConcurrentQueue<long> _requestTimestamps = new();
+
+    /// <summary>Retention of <see cref="_requestTimestamps"/>, sized for the widest recent-traffic window.</summary>
+    private const int RecentWindowSeconds = 300;
 
     private long _totalRequests;
     private long _totalErrors;
@@ -226,10 +231,8 @@ internal class StatisticsService : IDisposable
         long now = Stopwatch.GetTimestamp();
         _requestTimestamps.Enqueue(now);
 
-        // Prune timestamps older than 60 seconds from the front.
-        long cutoff = now - Stopwatch.Frequency * 60;
-        while (_requestTimestamps.TryPeek(out long oldest) && oldest < cutoff)
-            _requestTimestamps.TryDequeue(out _);
+        // Prune timestamps older than the 5-minute retention window from the front.
+        PruneRequestTimestamps(now);
 
         Interlocked.Increment(ref _totalRequests);
 
@@ -308,6 +311,8 @@ internal class StatisticsService : IDisposable
         ReasoningTokens = source.ReasoningTokens,
         DraftN = source.DraftN,
         DraftNAccepted = source.DraftNAccepted,
+        PromptTokensPerSecond = source.PromptTokensPerSecond,
+        CompletionTokensPerSecond = source.CompletionTokensPerSecond,
         ExceptionId = source.ExceptionId,
         RequestBody = source.RequestBody,
         ResponseBody = source.ResponseBody,
@@ -349,6 +354,14 @@ internal class StatisticsService : IDisposable
     public long TotalPromptTokens => Interlocked.Read(ref _totalPromptTokens);
     public long TotalCompletionTokens => Interlocked.Read(ref _totalCompletionTokens);
 
+    /// <summary>Drops timestamps older than <see cref="RecentWindowSeconds"/> from the front of the queue.</summary>
+    private void PruneRequestTimestamps(long now)
+    {
+        long cutoff = now - Stopwatch.Frequency * RecentWindowSeconds;
+        while (_requestTimestamps.TryPeek(out long oldest) && oldest < cutoff)
+            _requestTimestamps.TryDequeue(out _);
+    }
+
     /// <summary>
     /// Returns the average number of requests per second over the last 60 seconds.
     /// </summary>
@@ -356,15 +369,48 @@ internal class StatisticsService : IDisposable
     {
         get
         {
-            // Snapshot and prune stale entries.
+            // The queue retains 5 minutes for the recent-traffic counts, so the 60-second rate
+            // counts the qualifying tail rather than the whole queue.
             long now = Stopwatch.GetTimestamp();
-            long cutoff = now - Stopwatch.Frequency * 60;
-            while (_requestTimestamps.TryPeek(out long oldest) && oldest < cutoff)
-                _requestTimestamps.TryDequeue(out _);
+            PruneRequestTimestamps(now);
 
-            int count = _requestTimestamps.Count;
-            return count == 0 ? 0.0 : count / 60.0;
+            long cutoff = now - Stopwatch.Frequency * 60;
+            int count = 0;
+            foreach (long timestamp in _requestTimestamps)
+            {
+                if (timestamp >= cutoff)
+                    count++;
+            }
+
+            return count / 60.0;
         }
+    }
+
+    /// <summary>
+    /// Requests completed in the last 30 seconds, 1 minute, and 5 minutes, for the dashboard's
+    /// Recent Traffic card. Counts cover this process's lifetime only: entries seeded from the
+    /// database at startup predate the window and are deliberately not back-counted.
+    /// </summary>
+    public (int Last30Seconds, int LastMinute, int Last5Minutes) GetRecentRequestCounts()
+    {
+        long now = Stopwatch.GetTimestamp();
+        PruneRequestTimestamps(now);
+
+        long cutoff30 = now - Stopwatch.Frequency * 30;
+        long cutoff60 = now - Stopwatch.Frequency * 60;
+        int last30 = 0, last60 = 0, last300 = 0;
+        foreach (long timestamp in _requestTimestamps)
+        {
+            last300++;
+            if (timestamp >= cutoff60)
+            {
+                last60++;
+                if (timestamp >= cutoff30)
+                    last30++;
+            }
+        }
+
+        return (last30, last60, last300);
     }
 
     public void Reset()
@@ -480,6 +526,7 @@ internal class StatisticsService : IDisposable
         string key = string.IsNullOrWhiteSpace(modelName) ? "(unknown)" : modelName.Trim();
         ConnectionHealthStat stat = _connectionHealth.GetOrAdd(key, _ => new ConnectionHealthStat());
         Interlocked.Increment(ref stat.Attempts);
+        Interlocked.Exchange(ref stat.ConsecutiveFailures, 0);
         Interlocked.Exchange(ref stat.LastAttemptUtcTicks, DateTime.UtcNow.Ticks);
         Volatile.Write(ref stat.LastStatus, "Success");
         Volatile.Write(ref stat.LastError, string.Empty);
@@ -492,6 +539,7 @@ internal class StatisticsService : IDisposable
         ConnectionHealthStat stat = _connectionHealth.GetOrAdd(key, _ => new ConnectionHealthStat());
         Interlocked.Increment(ref stat.Attempts);
         Interlocked.Increment(ref stat.Failures);
+        Interlocked.Increment(ref stat.ConsecutiveFailures);
         Interlocked.Exchange(ref stat.LastAttemptUtcTicks, DateTime.UtcNow.Ticks);
         Volatile.Write(ref stat.LastStatus, "Failed");
         Volatile.Write(ref stat.LastError, string.IsNullOrWhiteSpace(errorMessage) ? "Unknown failure" : errorMessage.Trim());
@@ -518,6 +566,19 @@ internal class StatisticsService : IDisposable
         // The restored value came from the store; no need to write it back until it changes.
         Interlocked.Exchange(ref stat.LastPersistedSentUtcTicks, ticks);
         NotifyConnectionHealthChanged();
+    }
+
+    /// <summary>
+    /// Number of consecutive failed upstream liveness probes for a model, or 0 when it answered the
+    /// last one (or was never probed). Auto-discovery uses this to retire a model whose port moved
+    /// away or whose server died without a reachable model list to read.
+    /// </summary>
+    public int GetHeartbeatConsecutiveFailures(string? modelName)
+    {
+        string key = string.IsNullOrWhiteSpace(modelName) ? "(unknown)" : modelName.Trim();
+        return _connectionHealth.TryGetValue(key, out ConnectionHealthStat? stat)
+            ? (int)Math.Max(0L, Interlocked.Read(ref stat.ConsecutiveFailures))
+            : 0;
     }
 
     /// <summary>
@@ -703,9 +764,10 @@ internal sealed record PersistEntry(RequestLog? Entry, Exception? Exception)
 /// <list type="bullet">
 /// <item><see cref="Count"/> and <see cref="LastSentUtcTicks"/> count client-facing SSE keep-alive
 /// frames, and are the only fields persisted to the store. Update via Interlocked.</item>
-/// <item><see cref="Attempts"/>, <see cref="Failures"/>, <see cref="LastAttemptUtcTicks"/> describe
-/// the periodic upstream liveness probe and are in-memory only. All <c>long</c> fields on this class
-/// MUST be accessed through Interlocked (Increment / Exchange / Read).</item>
+/// <item><see cref="Attempts"/>, <see cref="Failures"/>, <see cref="ConsecutiveFailures"/>,
+/// <see cref="LastAttemptUtcTicks"/> describe the periodic upstream liveness probe and are in-memory
+/// only. All <c>long</c> fields on this class MUST be accessed through Interlocked
+/// (Increment / Exchange / Read).</item>
 /// <item><see cref="LastStatus"/> and <see cref="LastError"/> are plain reference-type writes; the
 /// writer is always a single thread (the heartbeat timer). Reads are eventually consistent.</item>
 /// </list>
@@ -728,6 +790,12 @@ internal sealed class ConnectionHealthStat
 
     /// <summary>Number of liveness-probe failures. Access via <see cref="Interlocked"/>.</summary>
     internal long Failures;
+
+    /// <summary>
+    /// Liveness-probe failures since the last success. Reset by a success, so it always describes the
+    /// state the model is in <em>now</em> rather than its history. Access via <see cref="Interlocked"/>.
+    /// </summary>
+    internal long ConsecutiveFailures;
 
     /// <summary>Ticks of the last liveness-probe attempt. Access via <see cref="Interlocked"/>.</summary>
     internal long LastAttemptUtcTicks;

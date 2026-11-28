@@ -115,11 +115,11 @@ window.KaeoHelp = {
                 { label: 'Configure', text: 'The full editor: sampling, thinking handling, reasoning effort, context window, instruction set, heartbeats, redaction, Copilot compatibility, and compaction thresholds.' },
                 { label: 'Toggle enabled / Duplicate / Remove', text: 'Mapping lifecycle. Double-click a row to open Configure.' },
                 { label: 'Columns', text: 'Enabled, proxy name, upstream model, instruction set, type, credential, hidden, and Auto.' },
-                { label: 'Auto-managed', text: 'Tick “Auto-managed by upstream” in the model editor. That mapping becomes a discovery source: every model the upstream lists is registered automatically, using the auto-managed mapping as the template for settings and credential.' },
-                { label: 'Auto column', text: '“yes” means discovery registered the model, “off” means discovery disabled it because the model stayed missing. Hover the pill for the reason.' },
-                { label: 'Discover now', text: 'Runs one scan immediately instead of waiting for the interval. The result lists every model registered, re-enabled, or disabled.' }
+                { label: 'Auto-managed', text: 'Tick “Auto-managed by upstream” in the model editor. The proxy then watches that model’s upstream and takes the model out of service once it has been absent or unreachable for the offline grace period. Models are only ever registered through the API or this editor — the watcher never adds models.' },
+                { label: 'Auto column', text: '“yes” means the model is watched, “off” means the watcher took it out of service because the model stayed missing. Hover the pill for the reason.' },
+                { label: 'Scan now', text: 'Runs one scan immediately instead of waiting for the interval. The result lists every model disabled or noted as back upstream.' }
             ],
-            note: 'Models Read Only shows every mapping; Own Models Read Only shows only the models granted to you. Neither can change anything — the toolbar buttons belong to Model Admin. A disabled or hidden mapping disappears from /api/tags and /v1/models immediately, so clients stop offering it; a hidden mapping can still be reached by its exact name. Discovery only disables a model after a successful model-list read shows it missing for the whole offline grace period, so an upstream outage never unregisters everything. A model that comes back is re-enabled — but a model you switched off yourself stays off, and saving a model in the editor clears any discovery-applied disable.',
+            note: 'Models Read Only shows every mapping; Own Models Read Only shows only the models granted to you. Neither can change anything — the toolbar buttons belong to Model Admin. A disabled or hidden mapping disappears from /api/tags and /v1/models immediately, so clients stop offering it; a hidden mapping can still be reached by its exact name. The watcher only disables a model after a successful model-list read shows it missing for the whole offline grace period, so a brief upstream outage never takes everything offline. A model that comes back upstream is noted but stays off until you re-enable it — a model you switched off yourself stays off, and saving a model in the editor clears any watcher-applied disable.',
             links: [
                 { explorer: 'registration', text: 'Registration API document (the same mappings, described for scripts)' }
             ]
@@ -163,7 +163,7 @@ window.KaeoHelp = {
                 { label: 'Create', text: 'POST a mapping with OllamaName (the name clients request) and LlamaCppName (the upstream model), plus upstreamUrl, upstreamType, credentialName, and whatever else you want. The reply carries the id the proxy assigned.' },
                 { label: 'Update', text: 'PUT is a full replace, not a patch: read the mapping, change what you need, and send the whole object back. The id in the path wins over any id in the body.' },
                 { label: 'Delete', text: 'Unregisters the model, so clients asking for that proxy name get 404 from then on.' },
-                { label: 'Discovery', text: 'GET /api/mappings/discovery reports the settings, whether a scan is running, and what the last one did; POST /api/mappings/discover runs one scan immediately.' },
+                { label: 'Model watch', text: 'GET /api/mappings/discovery reports the settings, whether a scan is running, and what the last one did; POST /api/mappings/discover runs one scan immediately. Scans only take registered models out of service — they never register models.' },
                 { label: 'Scope', text: 'The key reaches /api/mappings and nothing else: users, keys, settings, credentials, modules, logs, and the dashboard tabs all stay refused even for an Admin user\u2019s key.' },
                 { label: 'Revoking', text: 'Disabling the user or deleting the key takes effect within a few seconds, and dashboard-login settings never apply to a key.' }
             ],
@@ -177,7 +177,7 @@ window.KaeoHelp = {
                     text: 'curl -sS -X DELETE "$KAEO_URL/api/mappings/42" \\\n  -H "Authorization: Bearer $KAEO_API_KEY"'
                 },
                 {
-                    label: 'Run a discovery scan now instead of waiting for the interval',
+                    label: 'Run a model scan now instead of waiting for the interval',
                     text: 'curl -sS -X POST "$KAEO_URL/api/mappings/discover" \\\n  -H "Authorization: Bearer $KAEO_API_KEY"'
                 }
             ],
@@ -205,7 +205,7 @@ window.KaeoHelp = {
                     ['Model Admin', 'Read Only plus adding, updating, and removing model mappings.'],
                     ['Test Console', 'The Test Console tab, limited to the models that user can access.'],
                     ['Registration Read Only', 'The model registration API in read-only form. No dashboard tabs; intended for a service account API key.'],
-                    ['Registration Read-Write', 'Registration Read Only plus registering, updating, and removing models and running a discovery scan. No dashboard tabs; intended for a service account API key.']
+                    ['Registration Read-Write', 'Registration Read Only plus registering, updating, and removing models and running a model scan. No dashboard tabs; intended for a service account API key.']
                 ]
             },
             note: 'Sys Log, the live stream panes, Settings, Credentials, and Modules stay Admin-only whatever else is granted, because they expose payload text and stored secrets.'
@@ -242,7 +242,7 @@ window.KaeoHelp = {
             items: [
                 { label: 'Proxy', text: 'Listen address and port, plus the multi-instance setting.' },
                 { label: 'Web dashboard', text: 'Enabled, scheme, port, listen address, require login, and the HTTPS certificate credential.' },
-                { label: 'Model auto-discovery', text: 'The master switch, the scan interval, and the offline grace period. Changes apply to the running scan loop without a restart.' },
+                { label: 'Model auto-management', text: 'The master switch, the scan interval, and the offline grace period for taking registered models out of service when their upstream goes down. Changes apply to the running scan loop without a restart. The watcher never adds models.' },
                 { label: 'API documents', text: 'Proxy API explorer serves /scalar and the proxy OpenAPI document; Registration API document serves /api/mappings/openapi.json. Each has its own switch, and the MCP explorer follows the MCP server settings instead \u2014 it has nothing to describe while that server is off.' },
                 { label: 'Applied when', text: 'Save applies what it can immediately; listen-address and web-port changes take effect on the next restart.' }
             ],
