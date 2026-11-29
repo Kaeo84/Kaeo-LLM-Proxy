@@ -74,7 +74,7 @@ window.KaeoHelp = {
             capability: 'Admin',
             summary: 'The Live streams panel at the top of Requests shows SSE streams in flight plus those that finished in the last fifteen minutes.',
             items: [
-                { label: 'Row', text: 'State, start time, kind, method, path, model, upstream and client byte counts, and frame counts. The list shows fifteen rows at a time and scrolls for more.' },
+                { label: 'Row', text: 'State, start time, kind, method, path, model, upstream and client byte counts, and frame counts. State is Connecting (no upstream frame yet), Streaming, Waiting (upstream quiet over 3 s), or Completed for finished streams. The list shows fifteen rows at a time and scrolls for more.' },
                 { label: 'Detail', text: 'Click a row to open a dialog with the captured raw upstream tail beside the bytes forwarded to the client. Close it with the button, the ×, Escape, or a click outside.' }
             ],
             note: 'Admin-only: the panes contain other users\u2019 payload text.'

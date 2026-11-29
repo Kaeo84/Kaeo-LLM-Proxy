@@ -27,6 +27,9 @@ internal enum StreamState
 
     /// <summary>Was streaming, but the upstream has since gone quiet (only keep-alive frames).</summary>
     Waiting,
+
+    /// <summary>The stream ended and was moved to history. Terminal state.</summary>
+    Completed,
 }
 
 /// <summary>
@@ -146,6 +149,12 @@ internal sealed class StreamMonitor
         // Capture a final snapshot for the short in-memory history before the session is gone.
         StreamSnapshot final = session.ToSnapshot();
         final.EndedUtc = DateTime.UtcNow;
+
+        // The snapshot's state was computed for a *live* stream: one that ends within the
+        // quiet-window of its last frame (nearly all of them) would freeze as "Streaming" in
+        // history forever. History entries are terminal by definition.
+        final.State = StreamState.Completed;
+
         AddToHistory(final);
 
         RaiseStreamsChanged();
