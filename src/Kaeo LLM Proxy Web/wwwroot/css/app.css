@@ -365,6 +365,11 @@ td.truncate { max-width: 48ch; overflow: hidden; text-overflow: ellipsis; white-
 #log-table td.log-model { max-width: 18ch; }
 /* Client tags clip at ~16 characters; the full value rides in the title tooltip. */
 #log-table td.log-client { max-width: 16ch; }
+/* The Requests table renders virtually: only the visible slice of rows is in the DOM and spacer
+   rows stand in for the rest so the scrollbar keeps its proportions. Spacers must stay invisible
+   and inert, and the uniform single-line row height is what makes the slice math exact. */
+#log-table tbody tr.log-spacer td { padding: 0; border: 0; }
+#log-table tbody tr.log-spacer:hover { background: transparent; }
 td.num { text-align: right; font-variant-numeric: tabular-nums; }
 
 /* Dashboard: the Recent traffic card and the wide 12-hour Traffic table. Both use a fixed
@@ -421,6 +426,7 @@ table.traffic-table td:first-child { font-weight: 600; }
 }
 .streams-panel > summary:hover { color: var(--fg); }
 .streams-panel .streams-body { display: flex; flex-direction: column; gap: 8px; }
+.streams-panel .streams-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 /* Show at most 15 stream rows, then scroll. Every stream cell is single-line, so a row is exactly
    13px text at 1.45 line-height + 7px vertical padding + the 1px rule (33.85px) under a 32.4px
    header; capping in those units lands on a row boundary instead of slicing one in half. The vh

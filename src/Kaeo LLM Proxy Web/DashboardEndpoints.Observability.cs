@@ -97,6 +97,15 @@ internal static partial class DashboardEndpoints
             view.ForwardedText = snapshot.ForwardedText;
             return Results.Json(view);
         });
+
+        // Drops the in-memory completed-stream history (the panel's "Clear completed" button).
+        // Live streams are untouched and nothing is persisted, so this only affects what the panel
+        // shows until new streams complete.
+        app.MapPost("/api/streams/clear-history", () =>
+        {
+            int cleared = controller.StreamMonitor.ClearHistory();
+            return Results.Json(new { cleared });
+        });
     }
 
     private static StreamView ToStreamView(StreamSnapshot snapshot, bool isLive) => new()

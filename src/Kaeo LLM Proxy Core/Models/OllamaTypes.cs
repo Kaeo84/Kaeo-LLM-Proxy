@@ -561,6 +561,7 @@ internal sealed class LlamaCppTimings
     [JsonPropertyName("cache_n")] public int CacheN { get; set; }
     [JsonPropertyName("prompt_n")] public int PromptN { get; set; }
     [JsonPropertyName("prompt_ms")] public double PromptMs { get; set; }
+    [JsonPropertyName("prompt_per_second")] public double PromptPerSecond { get; set; }
     [JsonPropertyName("predicted_n")] public int PredictedN { get; set; }
     [JsonPropertyName("predicted_ms")] public double PredictedMs { get; set; }
     [JsonPropertyName("predicted_per_token_ms")] public double PredictedPerTokenMs { get; set; }

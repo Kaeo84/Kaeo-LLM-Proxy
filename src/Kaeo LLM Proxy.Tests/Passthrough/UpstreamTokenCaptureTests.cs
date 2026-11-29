@@ -80,6 +80,28 @@ public class UpstreamTokenCaptureTests
     }
 
     [Fact]
+    public void AServerReportedRateWinsOverTheDerivedOne()
+    {
+        // prompt_per_second is the upstream's own per-request measurement — the same number its
+        // console line prints. When the frame carries it, the proxy must show it verbatim instead
+        // of re-deriving a rate from prompt_n / prompt_ms, whose relationship can differ between
+        // llama.cpp builds. The derived math above stays as the fallback for frames without it.
+        const string frame =
+            "data: {\"choices\":[{\"finish_reason\":\"stop\",\"index\":0,\"delta\":{}}]," +
+            "\"created\":1795825321,\"id\":\"chatcmpl-test\",\"object\":\"chat.completion.chunk\"," +
+            "\"timings\":{\"cache_n\":49,\"prompt_n\":4,\"prompt_ms\":283.284,\"prompt_per_second\":480.5," +
+            "\"predicted_n\":8,\"predicted_ms\":90.291,\"predicted_per_second\":88.6}}";
+
+        RequestLog log = OllamaProxyHandler.SniffUpstreamTokenCountsForTest([DeltaFrame, frame, DoneFrame]);
+
+        Assert.Equal(480.5, log.PromptTokensPerSecond, 3);
+        Assert.Equal(88.6, log.CompletionTokensPerSecond, 3);
+        // Token counts still come from the same frame.
+        Assert.Equal(53, log.PromptTokens);
+        Assert.Equal(8, log.CompletionTokens);
+    }
+
+    [Fact]
     public void AReportedUsageObjectWinsOverTimings()
     {
         // An upstream that does answer include_usage must not have its exact numbers replaced by

@@ -263,7 +263,8 @@ internal static class DashboardAuth
         // bytes, so they stay Admin-only rather than following the Requests log grant.
         if (path.Equals("/api/syslog", StringComparison.OrdinalIgnoreCase)
             || path.Equals("/api/streams", StringComparison.OrdinalIgnoreCase)
-            || path.Equals("/api/streams/detail", StringComparison.OrdinalIgnoreCase))
+            || path.Equals("/api/streams/detail", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/api/streams/clear-history", StringComparison.OrdinalIgnoreCase))
         {
             return DashboardCapability.Admin;
         }

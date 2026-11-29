@@ -5,7 +5,6 @@
 
     // ------------------------------------------------------------------ utilities
     var THEME_STORAGE = 'kaeo.dashboard.theme';
-    var MAX_LOG_ROWS = 500;
 
     // Both log views default to manual refresh; the chosen interval is remembered per view so a
     // reload of the page keeps the cadence the user picked.
@@ -520,11 +519,27 @@
     loaders.dashboard = refreshDashboard;
 
     // ------------------------------------------------------------------ requests tab
+    // The table is a window into the server-side log, not a copy of it. Pages come from the
+    // database through a keyset cursor as the user scrolls down (continuous scroll into history),
+    // new entries arrive through the insertion-sequence poll, every filter is evaluated on the
+    // server, and only the visible slice of rows is ever in the DOM (virtual rendering) — so
+    // thousands of loaded rows stay fast and searches reach the full retention window.
+    var LOG_PAGE_SIZE = 200;        // rows per database page
+    var MAX_LOG_ENTRIES = 10000;    // cap on rows held client-side before the oldest are dropped
+    var LOG_OVERSCAN = 12;          // extra rows rendered above and below the viewport
+    var LOG_ROW_HEIGHT = 31;        // px; re-measured from a real row after the first render
+
     // Opaque per-source poll cursor from the server: an insertion sequence, not a timestamp, so
     // a request that finishes late is still delivered even though it started earlier than rows
     // already on screen.
     var logCursors = { proxy: 0, mcp: 0, web: 0, nonproxied: 0 };
     var logLoaded = { proxy: false, mcp: false, web: false, nonproxied: false };
+    var logEntries = [];            // loaded rows, newest first
+    var logEntryKeys = new Set();   // dedupe keys matching logEntries
+    var logBeforeCursor = null;     // PageCursor of the oldest loaded database row
+    var logEndReached = false;      // a short page arrived: no older rows match
+    var logRenderFirst = -1;        // entry-index slice currently in the DOM
+    var logRenderLast = -1;
     var renderedLogSource = null;
     var logGeneration = 0;
     var logsPaused = false;
@@ -547,80 +562,95 @@
         if (!$source.val()) $source.val('proxy');
     }
 
+    function entryTicks(e) {
+        if (e._ticks === undefined) e._ticks = new Date(e.timestamp).getTime();
+        return e._ticks;
+    }
+
+    function entryKey(e) { return entryTicks(e) + '|' + (e.requestId || ''); }
+
+    function logScrollWrap() { return document.querySelector('#log-table').closest('.table-wrap'); }
+
+    // The filter controls map 1:1 onto /api/logs query parameters. The server applies them to
+    // database pages and live poll deltas alike, so a filtered view keeps updating without the
+    // client ever holding rows the filter excludes.
+    function logFilterQuery() {
+        var q = '';
+        [['model', '#log-model'], ['search', '#log-search'], ['status', '#log-status'],
+         ['client', '#log-client'], ['from', '#log-from'], ['to', '#log-to']].forEach(function (pair) {
+            var value = ($(pair[1]).val() || '').trim();
+            if (value) q += '&' + pair[0] + '=' + encodeURIComponent(value);
+        });
+        return q;
+    }
+
+    function hasLogFilters() { return logFilterQuery() !== ''; }
+
     function resetLogsView() {
         var source = currentSource();
         renderedLogSource = source;
         logGeneration++;
         logCursors[source] = 0;
         logLoaded[source] = false;
+        logEntries = [];
+        logEntryKeys = new Set();
+        logBeforeCursor = null;
+        logEndReached = false;
+        logRenderFirst = logRenderLast = -1;
         $('#log-table tbody').empty();
+        var wrap = logScrollWrap();
+        if (wrap) wrap.scrollTop = 0;
         updateLogCount();
-        pollLogs(true);
+        fetchLogs('initial');
     }
 
     function loadRequestsView() {
         var source = currentSource();
         if (renderedLogSource !== source) resetLogsView();
-        else if (logLoaded[source]) pollLogs(false);
-        else pollLogs(true);
+        else fetchLogs(logLoaded[source] ? 'poll' : 'initial');
         loadStreams();
     }
 
     function updateLogCount() {
-        $('#log-count').text($('#log-table tbody tr:not(.hidden)').length + ' rows');
+        var text = logEntries.length + (logEntries.length === 1 ? ' row' : ' rows');
+        if (hasLogFilters()) text += ' (filtered)';
+        if (logEntries.length && !logEndReached) text += ' \u00b7 scroll down for older';
+        $('#log-count').text(text);
     }
 
-    // The client filter hides loaded rows rather than re-querying: the tag is derived from the
-    // User-Agent at serialization time, so no server-side filter exists to ask for. The text
-    // search works the same way — it narrows the visible table, not the database query.
-    function clientFilter() { return $('#log-client').val() || ''; }
-
-    function logSearchFilter() { return ($('#log-search').val() || '').toLowerCase().trim(); }
-
-    function rowMatchesFilters($row) {
-        var wanted = clientFilter();
-        if (wanted && ($row.attr('data-client') || '') !== wanted) return false;
-        var query = logSearchFilter();
-        if (query && $row.text().toLowerCase().indexOf(query) < 0) return false;
-        return true;
-    }
-
-    function applyLogFilters() {
-        $('#log-table tbody tr').each(function () {
-            $(this).toggleClass('hidden', !rowMatchesFilters($(this)));
-        });
-        updateLogCount();
-    }
-
-    function pollLogs(initial) {
+    // mode: 'initial' (newest database page + poll cursor), 'poll' (in-memory delta since that
+    // cursor), 'older' (next database page below the oldest loaded row, via its keyset cursor).
+    function fetchLogs(mode) {
         if (logBusy) return;
         logBusy = true;
         var source = currentSource();
         var generation = logGeneration;
-        // Fresh load omits `after`: the server answers newest-first from the database. Polls send
-        // the cursor and preserve the already-rendered rows.
-        var url = '/api/logs?source=' + encodeURIComponent(source) + '&limit=' + (initial ? MAX_LOG_ROWS : 200);
-        if (!initial) url += '&after=' + logCursors[source];
+        var url = '/api/logs?source=' + encodeURIComponent(source) + logFilterQuery();
+        if (mode === 'poll') url += '&limit=200&after=' + logCursors[source];
+        else if (mode === 'older') url += '&limit=' + LOG_PAGE_SIZE + '&before=' + encodeURIComponent(logBeforeCursor || '');
+        else url += '&limit=' + LOG_PAGE_SIZE;
         api('GET', url, undefined, { silent: true })
             .then(function (data) {
                 if (generation !== logGeneration || source !== currentSource()) return;
                 // 0 is a valid cursor on an instance that has not logged anything yet, so test the
-                // type rather than the truthiness of the value.
-                if (typeof data.nextAfter === 'number') logCursors[source] = data.nextAfter;
-                var $tbody = $('#log-table tbody');
+                // type rather than the truthiness of the value. 'older' pages also carry a
+                // nextAfter, but adopting it would skip entries the poll has not delivered yet.
+                if (mode !== 'older' && typeof data.nextAfter === 'number') logCursors[source] = data.nextAfter;
                 var entries = data.entries || [];
-                if (initial) {
-                    entries.forEach(function (entry) { $tbody.append(logRow(entry)); });
-                    logLoaded[source] = true;
+                if (mode === 'poll') {
+                    mergePolledEntries(entries);
                 } else {
-                    // Polls answer oldest-first. Prepending them in a reverse loop left each batch in
-                    // that same ascending order while stacking every newer batch on top, so the table
-                    // alternated between time blocks instead of reading newest-to-oldest. Merge the
-                    // batch and re-sort by date and time instead of relying on arrival order.
-                    entries.forEach(function (entry) { $tbody.append(logRow(entry)); });
-                    sortLogRows($tbody);
+                    appendPageEntries(entries);
+                    if (mode === 'initial') {
+                        logLoaded[source] = true;
+                        var wrap = logScrollWrap();
+                        if (wrap) wrap.scrollTop = 0;
+                    }
+                    // A short page means the database has no older matching rows.
+                    if (entries.length < LOG_PAGE_SIZE) logEndReached = true;
+                    reanchorBeforeCursor();
+                    renderLogWindow(true);
                 }
-                while ($tbody.children().length > MAX_LOG_ROWS) $tbody.children().last().remove();
                 updateLogCount();
             })
             .catch(function () { /* transient poll failure — next tick retries */ })
@@ -629,8 +659,142 @@
                 var activeSource = currentSource();
                 if (activeTab === 'requests' && !logLoaded[activeSource]
                     && (source !== activeSource || generation !== logGeneration))
-                    pollLogs(true);
+                    fetchLogs('initial');
             });
+    }
+
+    function appendPageEntries(entries) {
+        var added = 0;
+        entries.forEach(function (e) {
+            var key = entryKey(e);
+            if (logEntryKeys.has(key)) return;
+            logEntryKeys.add(key);
+            logEntries.push(e);
+            added++;
+        });
+        if (added) sortLogEntries();
+        return added;
+    }
+
+    // Newest first by timestamp, then request id — the server's own page ordering, applied to the
+    // merged array so polled entries (timestamps are request START times and can sort below rows
+    // loaded earlier) land in the right place instead of scrambling the sequence.
+    function sortLogEntries() {
+        logEntries.sort(function (a, b) {
+            var diff = entryTicks(b) - entryTicks(a);
+            if (diff !== 0) return diff;
+            var left = a.requestId || '', right = b.requestId || '';
+            return left < right ? 1 : left > right ? -1 : 0;
+        });
+    }
+
+    function mergePolledEntries(entries) {
+        var fresh = [];
+        entries.forEach(function (e) {
+            var key = entryKey(e);
+            if (!logEntryKeys.has(key)) { logEntryKeys.add(key); fresh.push(e); }
+        });
+        if (!fresh.length) return;
+
+        // Pin the viewport to the row currently at its top so new arrivals do not slide the table
+        // out from under a reader who scrolled away; at the very top the view follows the newest
+        // row instead, which is what watching live traffic means.
+        var wrap = logScrollWrap();
+        var anchorKey = null;
+        if (wrap && wrap.scrollTop > LOG_ROW_HEIGHT / 2) {
+            var anchor = logEntries[Math.floor(wrap.scrollTop / LOG_ROW_HEIGHT)];
+            if (anchor) anchorKey = entryKey(anchor);
+        }
+
+        logEntries = logEntries.concat(fresh);
+        sortLogEntries();
+        trimLogEntries();
+
+        if (wrap && anchorKey) {
+            for (var i = 0; i < logEntries.length; i++) {
+                if (entryKey(logEntries[i]) === anchorKey) { wrap.scrollTop = i * LOG_ROW_HEIGHT; break; }
+            }
+        }
+        renderLogWindow(true);
+    }
+
+    function trimLogEntries() {
+        if (logEntries.length <= MAX_LOG_ENTRIES) return;
+        var removed = logEntries.splice(MAX_LOG_ENTRIES);
+        removed.forEach(function (e) { logEntryKeys.delete(entryKey(e)); });
+        reanchorBeforeCursor();
+    }
+
+    // The page cursor must stay tied to the oldest loaded database row. Polled entries carry no
+    // cursor (they did not come from a page) and trimming can drop the row the cursor belonged
+    // to, so re-derive it from the tail of the array after every mutation.
+    function reanchorBeforeCursor() {
+        for (var i = logEntries.length - 1; i >= 0; i--) {
+            if (logEntries[i].pageCursor) {
+                logBeforeCursor = logEntries[i].pageCursor;
+                return;
+            }
+        }
+        logBeforeCursor = null;
+        // No paged row is left to continue from; scrolling resumes after the next reload.
+        logEndReached = true;
+    }
+
+    // Renders only the slice of logEntries around the viewport, with spacer rows standing in for
+    // the rest so the scrollbar keeps its proportions. Every data row is exactly one line tall
+    // (nowrap cells, fixed padding), which is what makes the index math exact.
+    function renderLogWindow(force) {
+        var $tbody = $('#log-table tbody');
+        if (!logEntries.length) {
+            logRenderFirst = logRenderLast = -1;
+            $tbody.empty().append($('<tr>').append($('<td colspan="13" class="muted">')
+                .text(hasLogFilters() ? 'No requests match the filters.' : 'No requests logged yet.')));
+            return;
+        }
+        var wrap = logScrollWrap();
+        var scrollTop = wrap ? wrap.scrollTop : 0;
+        var viewHeight = wrap ? wrap.clientHeight : 600;
+        var first = Math.max(0, Math.floor(scrollTop / LOG_ROW_HEIGHT) - LOG_OVERSCAN);
+        var last = Math.min(logEntries.length, Math.ceil((scrollTop + viewHeight) / LOG_ROW_HEIGHT) + LOG_OVERSCAN);
+        if (!force && first === logRenderFirst && last === logRenderLast) return;
+        logRenderFirst = first;
+        logRenderLast = last;
+
+        var frag = document.createDocumentFragment();
+        if (first > 0) frag.appendChild(logSpacerRow(first * LOG_ROW_HEIGHT));
+        for (var i = first; i < last; i++) frag.appendChild(logRow(logEntries[i]));
+        if (last < logEntries.length) frag.appendChild(logSpacerRow((logEntries.length - last) * LOG_ROW_HEIGHT));
+        $tbody.empty().append(frag);
+        measureLogRowHeight();
+    }
+
+    function logSpacerRow(heightPx) {
+        var tr = document.createElement('tr');
+        tr.className = 'log-spacer';
+        var td = document.createElement('td');
+        td.colSpan = 13;
+        td.style.height = heightPx + 'px';
+        tr.appendChild(td);
+        return tr;
+    }
+
+    // Browser zoom or font settings can change the row height; re-measure so the slice math stays
+    // exact and invalidate the rendered window — the next render (scroll, poll, page) picks it up.
+    function measureLogRowHeight() {
+        var row = document.querySelector('#log-table tbody tr:not(.log-spacer)');
+        if (row && row.offsetHeight > 0 && Math.abs(row.offsetHeight - LOG_ROW_HEIGHT) >= 1) {
+            LOG_ROW_HEIGHT = row.offsetHeight;
+            logRenderFirst = logRenderLast = -1;
+        }
+    }
+
+    function maybeLoadOlderLogs() {
+        var wrap = logScrollWrap();
+        if (!wrap || logBusy || logEndReached || !logBeforeCursor) return;
+        if (!logLoaded[currentSource()]) return;
+        // Start the next page two viewports before the end so it lands before the reader hits it.
+        if (wrap.scrollTop + wrap.clientHeight >= wrap.scrollHeight - wrap.clientHeight * 2)
+            fetchLogs('older');
     }
 
     function logRow(e) {
@@ -646,7 +810,7 @@
             .append($('<td class="truncate log-client">').text(clientTag || '—').attr('title', clientTag))
             .append($('<td>').text(e.method))
             .append($('<td>').text(e.ollamaPath))
-            .append($('<td class="truncate log-model">').text(e.model || '—'))
+            .append($('<td class="truncate log-model">').text(e.model || '—').attr('title', e.model || ''))
             .append($('<td>').append($('<span class="pill">')
                 .addClass(e.status === 0 ? 'ok' : e.status === 1 ? 'err' : 'warn')
                 .text(e.statusCode + ' ' + statusName)))
@@ -655,26 +819,8 @@
             .append($('<td class="num">').text(fmt(e.completionTokens)))
             .append($('<td class="num">').text((e.promptTokensPerSecond || 0).toFixed(1)))
             .append($('<td class="num">').text((e.completionTokensPerSecond || 0).toFixed(1)));
-        $row.attr('data-client', clientTag);
-        // Sort keys for sortLogRows: epoch milliseconds, plus the request id the server breaks ties on.
-        $row.attr('data-ticks', String(timestamp.getTime()));
-        $row.attr('data-req', e.requestId || '');
-        if (!rowMatchesFilters($row)) $row.addClass('hidden');
         $row.on('click', function () { logDetail(e); });
-        return $row;
-    }
-
-    // Newest first by date and time, then by request id, matching the server's own ordering so a
-    // polled batch can be merged into already-rendered rows without scrambling the sequence.
-    function sortLogRows($tbody) {
-        var rows = $tbody.children().toArray();
-        rows.sort(function (a, b) {
-            var diff = (+b.getAttribute('data-ticks')) - (+a.getAttribute('data-ticks'));
-            if (diff !== 0) return diff;
-            var left = a.getAttribute('data-req') || '', right = b.getAttribute('data-req') || '';
-            return left < right ? 1 : left > right ? -1 : 0;
-        });
-        $tbody.append(rows);
+        return $row[0];
     }
 
     function logDetail(e) {
@@ -2846,7 +2992,7 @@
         if (activeTab === 'requests' && requestsInterval > 0) {
             if (!logsPaused && now - lastLogPoll >= requestsInterval) {
                 lastLogPoll = now;
-                pollLogs(false);
+                fetchLogs(logLoaded[currentSource()] ? 'poll' : 'initial');
             }
             if (now - lastStreamPoll >= requestsInterval) {
                 lastStreamPoll = now;
@@ -2887,17 +3033,24 @@
         $(document).on('keydown', function (e) { if (e.key === 'Escape' && modalOpen) closeModal(); });
 
         $('#log-source').on('change', resetLogsView);
-        $('#log-client').on('change', applyLogFilters);
-        var logSearchTimer = null;
-        $('#log-search').on('input', function () {
-            clearTimeout(logSearchTimer);
-            logSearchTimer = setTimeout(applyLogFilters, 200);
-        });
+        // Every filter is a server-side query criterion now, so changing one reloads from the
+        // database instead of hiding loaded rows. Text inputs are debounced: each keystroke would
+        // otherwise fire a query.
+        $('#log-client').on('change', resetLogsView);
+        $('#log-status').on('change', resetLogsView);
+        $('#log-from').on('change', resetLogsView);
+        $('#log-to').on('change', resetLogsView);
+        var logFilterTimer = null;
+        function scheduleLogFilterReload() {
+            clearTimeout(logFilterTimer);
+            logFilterTimer = setTimeout(resetLogsView, 400);
+        }
+        $('#log-search').on('input', scheduleLogFilterReload);
+        $('#log-model').on('input', scheduleLogFilterReload);
         $('#btn-pause').on('click', function () {
             logsPaused = !logsPaused;
             $(this).text(logsPaused ? 'Resume' : 'Pause');
         });
-        $('#btn-clear-logs').on('click', function () { $('#log-table tbody').empty(); updateLogCount(); });
 
         // Refresh cadence. Manual (0) means the toolbar buttons are the only trigger.
         $('#log-refresh').val(String(readRefreshSeconds(REFRESH_STORAGE.requests)))
@@ -2906,7 +3059,7 @@
             .on('change', function () { writeRefreshSeconds(REFRESH_STORAGE.syslog, parseInt(this.value, 10) || 0); });
         $('#btn-refresh-logs').on('click', function () {
             var source = currentSource();
-            pollLogs(!logLoaded[source]);
+            fetchLogs(logLoaded[source] ? 'poll' : 'initial');
             loadStreams();
         });
         $('#btn-refresh-syslog').on('click', loadSyslog);
@@ -2920,6 +3073,23 @@
         $('#syslog-search').on('input', function () {
             clearTimeout(syslogSearchTimer);
             syslogSearchTimer = setTimeout(loadSyslog, 300);
+        });
+
+        // Virtual rendering + continuous scroll: re-render the visible slice on scroll (rAF-
+        // throttled) and fetch the next database page as the reader nears the end.
+        var logScrollFrame = null;
+        $(logScrollWrap()).on('scroll', function () {
+            if (logScrollFrame) return;
+            logScrollFrame = requestAnimationFrame(function () {
+                logScrollFrame = null;
+                if (activeTab !== 'requests') return;
+                renderLogWindow(false);
+                maybeLoadOlderLogs();
+            });
+        });
+
+        $('#btn-clear-streams').on('click', function () {
+            api('POST', '/api/streams/clear-history', {}).then(function () { loadStreams(); });
         });
 
         $('#stream-table').on('click', 'tbody tr[data-id]', function () {

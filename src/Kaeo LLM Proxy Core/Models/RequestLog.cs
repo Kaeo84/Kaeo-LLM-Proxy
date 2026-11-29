@@ -59,6 +59,15 @@ internal sealed class RequestLog
     [JsonIgnore]
     public long LogSequence { get; set; }
 
+    /// <summary>
+    /// Opaque keyset cursor for the dashboard's paged log query, set on entries returned by
+    /// <c>AppDatabase.QueryPage</c> so the web client can continue scrolling into history from any
+    /// row. The format is an implementation detail of the database layer. Not persisted; null on
+    /// entries that came from the in-memory queue.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PageCursor { get; set; }
+
     public string Method { get; set; } = string.Empty;
     public string OllamaPath { get; set; } = string.Empty;
     public string UpstreamPath { get; set; } = string.Empty;

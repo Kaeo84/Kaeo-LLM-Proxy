@@ -176,6 +176,26 @@ internal sealed class StreamMonitor
         }
     }
 
+    /// <summary>
+    /// Drops every completed-stream history entry (the dashboard's "Clear completed" action) and
+    /// returns how many were removed. Live streams are untouched — they are still in flight, and
+    /// removing their history early would lose the snapshot their sessions add on completion.
+    /// Nothing is persisted, so this only affects what the panel shows.
+    /// </summary>
+    public int ClearHistory()
+    {
+        int removed;
+        lock (_historyLock)
+        {
+            removed = _history.Count;
+            _history.Clear();
+        }
+
+        if (removed > 0)
+            RaiseStreamsChanged();
+        return removed;
+    }
+
     private void AddToHistory(StreamSnapshot entry)
     {
         DateTime cutoff = DateTime.UtcNow - HistoryWindow;

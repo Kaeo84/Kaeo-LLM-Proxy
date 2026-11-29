@@ -66,15 +66,29 @@
                         <option value="Browser">Browser</option>
                     </select>
                 </label>
-                <label>Search <input id="log-search" type="search" placeholder="text in visible rows"></label>
+                <label>Status
+                    <select id="log-status" class="refresh-select">
+                        <option value="">All</option>
+                        <option value="success">Success</option>
+                        <option value="error">Error</option>
+                        <option value="cancelled">Cancelled</option>
+                    </select>
+                </label>
+                <label>Model <input id="log-model" type="search" placeholder="contains"></label>
+                <label>Search <input id="log-search" type="search" placeholder="path, model, error, requestor…"></label>
+                <label>From <input id="log-from" type="datetime-local"></label>
+                <label>To <input id="log-to" type="datetime-local"></label>
                 <button id="btn-pause" type="button">Pause</button>
-                <button id="btn-clear-logs" type="button">Clear view</button>
                 <span id="log-count" class="muted"></span>
                 <button id="btn-refresh-logs" type="button" class="toolbar-right">Refresh</button>
             </div>
             <details id="streams-panel" class="streams-panel">
                 <summary>Live streams <span id="stream-count" class="muted"></span></summary>
                 <div class="streams-body">
+                    <div class="streams-actions">
+                        <button id="btn-clear-streams" type="button">Clear completed</button>
+                        <span class="muted">Live rows come first, then streams that finished in the last 15 minutes. Click a row to open its captured tails in a dialog.</span>
+                    </div>
                     <div class="table-wrap streams-scroll">
                         <table id="stream-table">
                             <thead>
@@ -86,7 +100,6 @@
                             <tbody></tbody>
                         </table>
                     </div>
-                    <p class="muted">Live rows come first, then streams that finished in the last 15 minutes. Click a row to open its captured tails in a dialog.</p>
                 </div>
             </details>
             <div class="table-wrap table-fill">

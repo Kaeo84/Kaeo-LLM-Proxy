@@ -317,4 +317,191 @@ public class RequestLogQueryTests
         Assert.Equal(250, deleted);
         Assert.Equal(50, database.QueryRecent(500).Count);
     }
+
+    // ── QueryPage: keyset paging + server-side filters for the web Requests view ──
+
+    [Fact]
+    public void QueryPageWalksOlderWithTheRowCursor()
+    {
+        string path = NewDatabasePath();
+        using (AppDatabase setup = Open(path))
+            SeedMinutes(setup, 10);
+
+        using AppDatabase database = Open(path);
+
+        IReadOnlyList<RequestLog> first = database.QueryPage(4);
+        Assert.Equal(["/entry/9", "/entry/8", "/entry/7", "/entry/6"], first.Select(e => e.OllamaPath));
+        Assert.All(first, e => Assert.False(string.IsNullOrEmpty(e.PageCursor)));
+
+        IReadOnlyList<RequestLog> second = database.QueryPage(4, beforeCursor: first[^1].PageCursor);
+        Assert.Equal(["/entry/5", "/entry/4", "/entry/3", "/entry/2"], second.Select(e => e.OllamaPath));
+
+        // A short page tells the caller the history is exhausted.
+        IReadOnlyList<RequestLog> third = database.QueryPage(4, beforeCursor: second[^1].PageCursor);
+        Assert.Equal(["/entry/1", "/entry/0"], third.Select(e => e.OllamaPath));
+    }
+
+    [Fact]
+    public void QueryPageIgnoresAMalformedCursorInsteadOfFailing()
+    {
+        // The cursor round-trips through the browser; a tampered or stale value must degrade to
+        // "no cursor" (the newest page) rather than throw.
+        string path = NewDatabasePath();
+        using (AppDatabase setup = Open(path))
+            SeedMinutes(setup, 3);
+
+        using AppDatabase database = Open(path);
+
+        Assert.Equal(3, database.QueryPage(10, beforeCursor: "not-a-cursor").Count);
+        Assert.Equal(3, database.QueryPage(10, beforeCursor: "99999999999999999999|abc").Count);
+    }
+
+    [Fact]
+    public void QueryPageFiltersByStatusModelSearchAndTimeRange()
+    {
+        string path = NewDatabasePath();
+        DateTime start = new(2026, 9, 24, 12, 0, 0, DateTimeKind.Local);
+        using (AppDatabase setup = Open(path))
+        {
+            setup.Insert(new RequestLog { Timestamp = start, Method = "POST", OllamaPath = "/a", Model = "glm-4.6", StatusCode = 200, Status = RequestStatus.Success });
+            setup.Insert(new RequestLog { Timestamp = start.AddMinutes(1), Method = "POST", OllamaPath = "/b", Model = "llama-3.1", StatusCode = 500, Status = RequestStatus.Error, ErrorMessage = "upstream exploded" });
+            setup.Insert(new RequestLog { Timestamp = start.AddMinutes(2), Method = "POST", OllamaPath = "/c", Model = "glm-4.6-air", StatusCode = 499, Status = RequestStatus.Cancelled });
+        }
+
+        using AppDatabase database = Open(path);
+
+        Assert.Equal(["/b"], database.QueryPage(10, filter: new LogQueryFilter { Status = RequestStatus.Error }).Select(e => e.OllamaPath));
+        Assert.Equal(["/c", "/a"], database.QueryPage(10, filter: new LogQueryFilter { Model = "glm" }).Select(e => e.OllamaPath));
+        Assert.Equal(["/b"], database.QueryPage(10, filter: new LogQueryFilter { Search = "exploded" }).Select(e => e.OllamaPath));
+
+        // LIKE wildcards in a search term are escaped: a literal percent matches nothing here
+        // instead of acting as a wildcard over every row.
+        Assert.Empty(database.QueryPage(10, filter: new LogQueryFilter { Search = "%" }));
+
+        LogQueryFilter window = new()
+        {
+            FromUtc = start.AddMinutes(1).ToUniversalTime(),
+            ToUtc = start.AddMinutes(1).ToUniversalTime(),
+        };
+        Assert.Equal(["/b"], database.QueryPage(10, filter: window).Select(e => e.OllamaPath));
+    }
+
+    [Fact]
+    public void QueryPageFiltersByClientTagWithClassifyPrecedence()
+    {
+        string path = NewDatabasePath();
+        DateTime start = new(2026, 9, 24, 12, 0, 0, DateTimeKind.Local);
+        using (AppDatabase setup = Open(path))
+        {
+            setup.Insert(new RequestLog { Timestamp = start, Method = "GET", OllamaPath = "/vsext", StatusCode = 200, Status = RequestStatus.Success, UserAgent = "Kaeo-VSExt/1.4 (github copilot)" });
+            setup.Insert(new RequestLog { Timestamp = start.AddMinutes(1), Method = "GET", OllamaPath = "/copilot", StatusCode = 200, Status = RequestStatus.Success, UserAgent = "GitHubCopilot/2.0" });
+            setup.Insert(new RequestLog { Timestamp = start.AddMinutes(2), Method = "GET", OllamaPath = "/curl", StatusCode = 200, Status = RequestStatus.Success, UserAgent = "curl/8.4.0" });
+            setup.Insert(new RequestLog { Timestamp = start.AddMinutes(3), Method = "GET", OllamaPath = "/none", StatusCode = 200, Status = RequestStatus.Success });
+        }
+
+        using AppDatabase database = Open(path);
+
+        // The VS-extension row also contains "github" and "copilot"; Classify's precedence must
+        // hold in SQL too, or the row would leak into the Copilot filter.
+        Assert.Equal(["/vsext"], database.QueryPage(10, filter: new LogQueryFilter { Client = "VS extension" }).Select(e => e.OllamaPath));
+        Assert.Equal(["/copilot"], database.QueryPage(10, filter: new LogQueryFilter { Client = "Copilot" }).Select(e => e.OllamaPath));
+        Assert.Equal(["/curl"], database.QueryPage(10, filter: new LogQueryFilter { Client = "curl" }).Select(e => e.OllamaPath));
+
+        // An unknown tag builds no SQL fragment (SqlCondition refuses it), so it cannot inject
+        // anything and simply stops being a criterion — matching what the endpoint's
+        // canonicalisation does with a stale or hand-typed value.
+        Assert.Equal(4, database.QueryPage(10, filter: new LogQueryFilter { Client = "'; DROP TABLE requests; --" }).Count);
+    }
+
+    [Fact]
+    public void QueryPageSearchMatchesTheRequestorAliasThroughResolvedUserIds()
+    {
+        // Requestor is derived from the user's email at read time, so the endpoint resolves the
+        // search term to user ids first; the query matches those ids against user_id.
+        string path = NewDatabasePath();
+        DateTime start = new(2026, 9, 24, 12, 0, 0, DateTimeKind.Local);
+        using (AppDatabase setup = Open(path))
+        {
+            setup.Insert(new RequestLog { Timestamp = start, Method = "GET", OllamaPath = "/bob", StatusCode = 200, Status = RequestStatus.Success, UserId = 7 });
+            setup.Insert(new RequestLog { Timestamp = start.AddMinutes(1), Method = "GET", OllamaPath = "/alice", StatusCode = 200, Status = RequestStatus.Success, UserId = 8 });
+            setup.Insert(new RequestLog { Timestamp = start.AddMinutes(2), Method = "GET", OllamaPath = "/open", StatusCode = 200, Status = RequestStatus.Success });
+        }
+
+        using AppDatabase database = Open(path);
+        LogQueryFilter filter = new() { Search = "bob", RequestorUserIds = [7] };
+
+        Assert.Equal(["/bob"], database.QueryPage(10, filter: filter).Select(e => e.OllamaPath));
+    }
+
+    [Fact]
+    public void QueryPageIsScopedToUserAndSource()
+    {
+        string path = NewDatabasePath();
+        DateTime start = new(2026, 9, 24, 12, 0, 0, DateTimeKind.Local);
+        using (AppDatabase setup = Open(path))
+        {
+            setup.Insert(new RequestLog { Timestamp = start, Method = "GET", OllamaPath = "/mine", StatusCode = 200, Status = RequestStatus.Success, UserId = 7 });
+            setup.Insert(new RequestLog { Timestamp = start.AddMinutes(1), Method = "GET", OllamaPath = "/theirs", StatusCode = 200, Status = RequestStatus.Success, UserId = 8 });
+            setup.Insert(
+                new RequestLog { Timestamp = start.AddMinutes(2), Method = "POST", OllamaPath = "/mcp/tool", StatusCode = 200, Status = RequestStatus.Success },
+                ex: null,
+                source: LogSource.Mcp);
+        }
+
+        using AppDatabase database = Open(path);
+
+        Assert.Equal("/mine", Assert.Single(database.QueryPage(10, LogSource.Proxy, userId: 7)).OllamaPath);
+        Assert.Equal("/mcp/tool", Assert.Single(database.QueryPage(10, LogSource.Mcp)).OllamaPath);
+    }
+
+    [Fact]
+    public void QueryPageAndTheInMemoryPredicateAgreeOnEveryCriterion()
+    {
+        // One filter object drives both the SQL page query and the live-queue poll. A row that
+        // matches in one mode must match in the other, or the table would visibly gain or lose
+        // rows as entries cross from the in-memory queue into the database.
+        string path = NewDatabasePath();
+        DateTime start = new(2026, 9, 24, 12, 0, 0, DateTimeKind.Local);
+        List<RequestLog> seeded =
+        [
+            new() { Timestamp = start, Method = "POST", OllamaPath = "/api/chat", Model = "glm-4.6", StatusCode = 200, Status = RequestStatus.Success, UserAgent = "Kaeo-VSExt/1.4", UserId = 7 },
+            new() { Timestamp = start.AddMinutes(1), Method = "POST", OllamaPath = "/v1/chat", Model = "llama-3.1", StatusCode = 500, Status = RequestStatus.Error, ErrorMessage = "upstream exploded", UserAgent = "curl/8.4.0" },
+            new() { Timestamp = start.AddMinutes(2), Method = "GET", OllamaPath = "/api/tags", StatusCode = 499, Status = RequestStatus.Cancelled, UserAgent = "GitHubCopilot/2.0", UserId = 8 },
+            new() { Timestamp = start.AddMinutes(3), Method = "POST", OllamaPath = "/api/generate", Model = "glm-4.6-air", StatusCode = 200, Status = RequestStatus.Success, UserAgent = "python-requests/2.31", ClientAddress = "10.0.0.5" },
+        ];
+        using (AppDatabase setup = Open(path))
+        {
+            foreach (RequestLog log in seeded)
+                setup.Insert(log);
+        }
+
+        using AppDatabase database = Open(path);
+        LogQueryFilter[] filters =
+        [
+            new() { Search = "glm" },
+            new() { Search = "exploded" },
+            new() { Search = "10.0.0.5" },
+            new() { Search = "api/" },
+            new() { Search = "bob", RequestorUserIds = [7] },
+            new() { Model = "4.6" },
+            new() { Status = RequestStatus.Error },
+            new() { Status = RequestStatus.Cancelled },
+            new() { Client = "VS extension" },
+            new() { Client = "curl" },
+            new() { Client = "Browser" },
+            new() { FromUtc = start.AddMinutes(1).ToUniversalTime(), ToUtc = start.AddMinutes(2).ToUniversalTime() },
+            new() { Search = "llama", Status = RequestStatus.Error, Client = "curl" },
+        ];
+
+        foreach (LogQueryFilter filter in filters)
+        {
+            // Path + ticks identifies a row: two seeded entries share a path prefix but no pair
+            // shares both keys.
+            HashSet<string> fromSql = [.. database.QueryPage(50, filter: filter).Select(Key)];
+            HashSet<string> inMemory = [.. seeded.Where(filter.Matches).Select(Key)];
+            Assert.Equal(inMemory, fromSql);
+        }
+
+        static string Key(RequestLog e) => e.OllamaPath + '@' + e.Timestamp.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
 }

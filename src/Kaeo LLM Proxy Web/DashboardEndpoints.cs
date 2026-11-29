@@ -251,14 +251,19 @@ internal static partial class DashboardEndpoints
         // Two modes sharing an insertion-sequence cursor (RequestLog has no numeric id, and its
         // Timestamp is stamped when the request STARTED, so it cannot page a log that is appended
         // when the request FINISHED):
-        //  - `after` omitted: fresh load - the newest `limit` entries straight from the database
+        //  - `after` omitted: a database page - the newest `limit` entries matching the filters
         //    (the full retention window, not just the in-memory queue), newest first, with the
-        //    current sequence as the cursor for the polls that follow.
+        //    current sequence as the cursor for the polls that follow. With `before` (a row's
+        //    PageCursor) the page continues into older history instead, which is how the web GUI's
+        //    infinite scroll walks the log without OFFSET paging.
         //  - `after` supplied: incremental poll of the in-memory window - entries added after that
         //    sequence, in arrival order.
+        // The filter parameters (search/model/status/client/from/to) are evaluated server-side in
+        // BOTH modes - see LogQueryFilter - so scrolling into history and live polling agree on
+        // what a filter means, and the client never has to hold the whole log to search it.
         // Only Admin sessions see every user's traffic; every other role is limited to requests
         // attributed to the signed-in user (via API key), matching what Read Only has always shown.
-        app.MapGet("/api/logs", (HttpContext context, string? source, long? after, int? limit) =>
+        app.MapGet("/api/logs", (HttpContext context, string? source, long? after, int? limit, string? before, string? search, string? model, string? status, string? client, string? from, string? to) =>
         {
             bool fullVisibility = DashboardAuth.IsAdmin(context);
             int? callerId = int.TryParse(context.User.FindFirstValue(ClaimTypes.NameIdentifier), out int parsedId)
@@ -270,6 +275,8 @@ internal static partial class DashboardEndpoints
 
             int take = Math.Clamp(limit ?? 100, 1, 1000);
             StatisticsService stats = StatsForSource(controller, source);
+            Dictionary<int, string> aliases = BuildRequestorAliases(controller.Database.LoadProxyUsers());
+            LogQueryFilter filter = BuildLogFilter(search, model, status, client, from, to, aliases);
 
             if (after is null)
             {
@@ -281,8 +288,7 @@ internal static partial class DashboardEndpoints
                 long highWater = stats.CurrentLogSequence;
                 try
                 {
-                    IReadOnlyList<RequestLog> recent = controller.Database.QueryRecent(take, LogSourceFor(source), filterUserId);
-                    Dictionary<int, string> aliases = BuildRequestorAliases(controller.Database.LoadProxyUsers());
+                    IReadOnlyList<RequestLog> recent = controller.Database.QueryPage(take, LogSourceFor(source), filterUserId, filter, before);
                     foreach (RequestLog entry in recent)
                         AttachDerivedFields(entry, aliases);
                     return Results.Json(new { entries = recent, nextAfter = highWater });
@@ -296,14 +302,13 @@ internal static partial class DashboardEndpoints
 
             long cursor = after.Value;
             List<RequestLog> entries = stats.GetRecentLogs()
-                .Where(e => e.LogSequence > cursor && (filterUserId is null || e.UserId == filterUserId))
+                .Where(e => e.LogSequence > cursor && (filterUserId is null || e.UserId == filterUserId) && filter.Matches(e))
                 .OrderBy(e => e.LogSequence)
                 .Take(take)
                 .ToList();
 
-            Dictionary<int, string> requestorAliases = BuildRequestorAliases(controller.Database.LoadProxyUsers());
             foreach (RequestLog entry in entries)
-                AttachDerivedFields(entry, requestorAliases);
+                AttachDerivedFields(entry, aliases);
 
             long next = entries.Count > 0 ? entries[^1].LogSequence : cursor;
             return Results.Json(new { entries, nextAfter = next });
@@ -346,6 +351,59 @@ internal static partial class DashboardEndpoints
         "web" => LogSource.Web,
         _ => LogSource.Proxy,
     };
+
+    /// <summary>
+    /// Translates the /api/logs filter parameters into a <see cref="LogQueryFilter"/>. Unknown
+    /// status or client values are ignored rather than rejected, so a stale bookmarked URL still
+    /// loads. The search term is additionally resolved against the requestor aliases: the Requestor
+    /// column is derived from user emails at read time, so the database matches it through the
+    /// pre-resolved user-id list instead of a column.
+    /// </summary>
+    private static LogQueryFilter BuildLogFilter(
+        string? search,
+        string? model,
+        string? status,
+        string? client,
+        string? from,
+        string? to,
+        IReadOnlyDictionary<int, string> aliases)
+    {
+        string? term = string.IsNullOrWhiteSpace(search) ? null : search.Trim();
+        return new LogQueryFilter
+        {
+            Search = term,
+            RequestorUserIds = term is null
+                ? []
+                : [.. aliases.Where(kv => kv.Value.Contains(term, StringComparison.OrdinalIgnoreCase)).Select(kv => kv.Key)],
+            Model = string.IsNullOrWhiteSpace(model) ? null : model.Trim(),
+            Status = status?.Trim().ToLowerInvariant() switch
+            {
+                "success" => RequestStatus.Success,
+                "error" => RequestStatus.Error,
+                "cancelled" => RequestStatus.Cancelled,
+                _ => null,
+            },
+            // Canonicalised against the known tag list: an unrecognised value becomes null (no
+            // client criterion) instead of flowing into a SQL fragment or an equality check.
+            Client = ClientTag.Canonical(client),
+            FromUtc = ParseFilterDateTime(from),
+            ToUtc = ParseFilterDateTime(to),
+        };
+    }
+
+    private static DateTime? ParseFilterDateTime(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+        if (!DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTime parsed))
+            return null;
+
+        // datetime-local inputs carry no zone; the dashboard displays server-local time, so an
+        // unspecified kind is read as local.
+        if (parsed.Kind == DateTimeKind.Unspecified)
+            parsed = DateTime.SpecifyKind(parsed, DateTimeKind.Local);
+        return parsed.ToUniversalTime();
+    }
 
     /// <summary>User id → the local part of their email address (the reference shown in the
     /// Requests view). Users without an email are omitted, so their entries show blank.</summary>

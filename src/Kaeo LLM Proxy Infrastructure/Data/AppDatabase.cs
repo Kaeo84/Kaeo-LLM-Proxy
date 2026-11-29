@@ -1011,6 +1011,159 @@ internal sealed class AppDatabase : IDisposable
     }
 
     /// <summary>
+    /// Returns one page of log entries for the dashboard's scrolling Requests view, newest first,
+    /// filtered server-side. Paging is keyset-based on <c>(timestamp_utc, id)</c> rather than
+    /// OFFSET: the caller passes the <see cref="RequestLog.PageCursor"/> of the last row it has and
+    /// receives the next older page, which stays correct while new rows are being inserted. Every
+    /// returned entry carries its own <see cref="RequestLog.PageCursor"/>; a page shorter than
+    /// <paramref name="count"/> means the history is exhausted.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The filter is translated to SQL so the database does the work — a search over the full
+    /// retention window must not pull every row across the boundary. The client-tag criterion
+    /// becomes the whitelisted <c>user_agent</c> predicate from <see cref="ClientTag.SqlCondition"/>
+    /// (never caller text), and the requestor criterion matches the pre-resolved user-id list
+    /// because the Requestor label is derived from emails at read time, not stored.
+    /// </para>
+    /// <para>
+    /// <c>timestamp_utc</c> is stored in round-trip "O" format, which is fixed-width, so string
+    /// comparison is time comparison and the existing timestamp index serves both the keyset range
+    /// and the ordering.
+    /// </para>
+    /// </remarks>
+    public IReadOnlyList<RequestLog> QueryPage(
+        int count,
+        LogSource source = LogSource.Proxy,
+        int? userId = null,
+        LogQueryFilter? filter = null,
+        string? beforeCursor = null)
+    {
+        filter ??= LogQueryFilter.None;
+
+        DateTime? beforeUtc = null;
+        long? beforeId = null;
+        if (!string.IsNullOrWhiteSpace(beforeCursor)
+            && TryParsePageCursor(beforeCursor, out DateTime cursorUtc, out long cursorId))
+        {
+            beforeUtc = cursorUtc;
+            beforeId = cursorId;
+        }
+
+        // Whitelisted fragment or empty — arbitrary caller text never reaches the command.
+        string? clientCondition = ClientTag.SqlCondition(filter.Client);
+        string clientClause = clientCondition is null ? string.Empty : $"AND {clientCondition}";
+        string requestorIds = filter.RequestorUserIds.Count > 0
+            ? string.Join(',', filter.RequestorUserIds)
+            : string.Empty;
+
+        lock (_lock)
+        {
+            using SqliteConnection connection = OpenConnection();
+            using SqliteCommand command = connection.CreateCommand();
+            command.CommandText =
+                $$"""
+                SELECT
+                    timestamp_utc,
+                    method,
+                    ollama_path,
+                    upstream_path,
+                    model,
+                    streaming,
+                    status,
+                    error_message,
+                    status_code,
+                    duration_ms,
+                    prompt_tokens,
+                    completion_tokens,
+                    tokens_per_second,
+                    exception_id,
+                    request_bytes,
+                    response_bytes,
+                    total_tokens,
+                    cached_prompt_tokens,
+                    reasoning_tokens,
+                    draft_n,
+                    draft_n_accepted,
+                    original_model,
+                    user_id,
+                    user_agent,
+                    prompt_tokens_per_second,
+                    completion_tokens_per_second,
+                    id
+                FROM {{RequestTable(source)}}
+                WHERE ($userId IS NULL OR user_id = $userId)
+                    AND ($beforeTs IS NULL OR timestamp_utc < $beforeTs OR (timestamp_utc = $beforeTs AND id < $beforeId))
+                    AND ($from IS NULL OR timestamp_utc >= $from)
+                    AND ($to IS NULL OR timestamp_utc <= $to)
+                    AND ($status IS NULL OR status = $status)
+                    AND ($model IS NULL OR model LIKE $model ESCAPE '\' OR original_model LIKE $model ESCAPE '\')
+                    AND ($search IS NULL
+                        OR method LIKE $search ESCAPE '\'
+                        OR ollama_path LIKE $search ESCAPE '\'
+                        OR upstream_path LIKE $search ESCAPE '\'
+                        OR model LIKE $search ESCAPE '\'
+                        OR original_model LIKE $search ESCAPE '\'
+                        OR error_message LIKE $search ESCAPE '\'
+                        OR stop_reason LIKE $search ESCAPE '\'
+                        OR user_agent LIKE $search ESCAPE '\'
+                        OR client_address LIKE $search ESCAPE '\'
+                        OR ($requestorIds <> '' AND instr(',' || $requestorIds || ',', ',' || COALESCE(user_id, -1) || ',') > 0))
+                    {{clientClause}}
+                ORDER BY timestamp_utc DESC, id DESC
+                LIMIT $count;
+                """;
+            command.Parameters.AddWithValue("$count", count);
+            command.Parameters.AddWithValue("$userId", userId.HasValue ? userId.Value : DBNull.Value);
+            command.Parameters.AddWithValue("$beforeTs", beforeUtc is DateTime beforeTs ? ToUtcText(beforeTs) : DBNull.Value);
+            command.Parameters.AddWithValue("$beforeId", beforeId.HasValue ? beforeId.Value : DBNull.Value);
+            command.Parameters.AddWithValue("$from", filter.FromUtc is DateTime from ? ToUtcText(from) : DBNull.Value);
+            command.Parameters.AddWithValue("$to", filter.ToUtc is DateTime to ? ToUtcText(to) : DBNull.Value);
+            command.Parameters.AddWithValue("$status", filter.Status is RequestStatus status ? (int)status : DBNull.Value);
+            command.Parameters.AddWithValue("$model", filter.Model is null ? DBNull.Value : $"%{EscapeLike(filter.Model)}%");
+            command.Parameters.AddWithValue("$search", filter.Search is null ? DBNull.Value : $"%{EscapeLike(filter.Search)}%");
+            command.Parameters.AddWithValue("$requestorIds", requestorIds);
+
+            using SqliteDataReader reader = command.ExecuteReader();
+            List<RequestLog> entries = [];
+            while (reader.Read())
+            {
+                RequestLog entry = ReadRequestLogSummary(reader);
+                entry.PageCursor = MakePageCursor(ReadUtc(reader, 0), reader.GetInt64(26));
+                entries.Add(entry);
+            }
+
+            return entries;
+        }
+    }
+
+    /// <summary>
+    /// Formats a keyset cursor from a row's UTC timestamp and autoincrement id. The format is
+    /// private to this class; clients treat <see cref="RequestLog.PageCursor"/> as opaque.
+    /// </summary>
+    private static string MakePageCursor(DateTime timestampUtc, long id) =>
+        string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{timestampUtc.Ticks}|{id}");
+
+    private static bool TryParsePageCursor(string cursor, out DateTime timestampUtc, out long id)
+    {
+        timestampUtc = default;
+        id = 0;
+
+        int separator = cursor.IndexOf('|');
+        if (separator <= 0)
+            return false;
+        if (!long.TryParse(cursor.AsSpan(0, separator), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long ticks))
+            return false;
+        if (!long.TryParse(cursor.AsSpan(separator + 1), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out id))
+            return false;
+        if (ticks < DateTime.MinValue.Ticks || ticks > DateTime.MaxValue.Ticks)
+            return false;
+
+        timestampUtc = new DateTime(ticks, DateTimeKind.Utc);
+        return true;
+    }
+
+    /// <summary>
     /// Aggregates token-bearing proxy requests into (local day, model, user) rows for the
     /// dashboard Usage view. The range is UTC inclusive/exclusive; days are server-local calendar
     /// days so the grouping matches the timestamps shown in the GUI. Rows where no tokens were

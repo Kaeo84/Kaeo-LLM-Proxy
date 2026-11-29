@@ -24,6 +24,53 @@ internal static class ClientTag
     /// <summary>The label reported for GitHub Copilot's chat clients.</summary>
     public const string Copilot = "Copilot";
 
+    /// <summary>Every label <see cref="Classify"/> can return, in classification precedence order.</summary>
+    public static IReadOnlyList<string> KnownTags { get; } =
+        [VisualStudioExtension, Copilot, "Ollama", "OpenAI SDK", "Python", "curl", "Browser"];
+
+    /// <summary>
+    /// Returns the canonical label matching <paramref name="tag"/> case-insensitively, or null when
+    /// it names no known client. Lets a caller-supplied value (a query parameter, a saved filter)
+    /// be validated before it is compared against <see cref="Classify"/> output or used to build a
+    /// database predicate.
+    /// </summary>
+    public static string? Canonical(string? tag) =>
+        KnownTags.FirstOrDefault(t => string.Equals(t, tag, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Returns a SQL predicate over <c>user_agent</c> that selects exactly the rows
+    /// <see cref="Classify"/> would label <paramref name="tag"/>, or null when the tag is unknown
+    /// (callers must then skip the criterion rather than build a fragment from arbitrary text).
+    /// </summary>
+    /// <remarks>
+    /// The NOT LIKE chain mirrors <see cref="Classify"/>'s precedence: a user agent matching an
+    /// earlier rule belongs to that client, not to a later one whose token it also contains. SQLite's
+    /// LIKE is case-insensitive for ASCII, which covers the ASCII tokens matched here, and a NULL
+    /// user_agent fails every LIKE — correctly excluded, since <see cref="Classify"/> returns null
+    /// for it. The fragments are built from the constants below only, never from caller text.
+    /// </remarks>
+    public static string? SqlCondition(string? tag)
+    {
+        const string notVsExt = "user_agent NOT LIKE '%kaeo-vsext%' AND user_agent NOT LIKE '%kaeo vsext%'";
+        const string notCopilot = "user_agent NOT LIKE '%copilot%' AND user_agent NOT LIKE '%github%'";
+        const string notOllama = "user_agent NOT LIKE '%ollama%'";
+        const string notOpenAi = "user_agent NOT LIKE '%openai%'";
+        const string notPython = "user_agent NOT LIKE '%python%'";
+        const string notCurl = "user_agent NOT LIKE '%curl%'";
+
+        return Canonical(tag) switch
+        {
+            VisualStudioExtension => "(user_agent LIKE '%kaeo-vsext%' OR user_agent LIKE '%kaeo vsext%')",
+            Copilot => $"({notVsExt} AND (user_agent LIKE '%copilot%' OR user_agent LIKE '%github%'))",
+            "Ollama" => $"({notVsExt} AND {notCopilot} AND user_agent LIKE '%ollama%')",
+            "OpenAI SDK" => $"({notVsExt} AND {notCopilot} AND {notOllama} AND user_agent LIKE '%openai%')",
+            "Python" => $"({notVsExt} AND {notCopilot} AND {notOllama} AND {notOpenAi} AND user_agent LIKE '%python%')",
+            "curl" => $"({notVsExt} AND {notCopilot} AND {notOllama} AND {notOpenAi} AND {notPython} AND user_agent LIKE '%curl%')",
+            "Browser" => $"({notVsExt} AND {notCopilot} AND {notOllama} AND {notOpenAi} AND {notPython} AND {notCurl} AND user_agent LIKE '%mozilla%')",
+            _ => null,
+        };
+    }
+
     /// <summary>
     /// Returns a short label for <paramref name="userAgent"/>, or null when the header is absent or
     /// names no client this build recognises.

@@ -65,4 +65,30 @@ public sealed class StreamMonitorHistoryTests
         StreamSnapshot history = Assert.Single(monitor.RecentHistory());
         Assert.Equal(StreamState.Completed, history.State);
     }
+
+    [Fact]
+    public void ClearHistoryDropsCompletedStreamsAndLeavesLiveOnesAlone()
+    {
+        StreamMonitor monitor = new();
+
+        using StreamMonitorSession live = monitor.Begin(NewLog("req-live"), StreamKind.Sse);
+        using (monitor.Begin(NewLog("req-done"), StreamKind.Ollama))
+        {
+        }
+
+        Assert.Single(monitor.RecentHistory());
+
+        Assert.Equal(1, monitor.ClearHistory());
+        Assert.Empty(monitor.RecentHistory());
+
+        // The in-flight stream is not history: clearing must not touch it.
+        Assert.Equal("req-live", Assert.Single(monitor.Snapshot()).RequestId);
+
+        // A second clear with nothing buffered is a no-op, not an error.
+        Assert.Equal(0, monitor.ClearHistory());
+
+        // A stream that completes afterwards re-enters the emptied history as usual.
+        live.Dispose();
+        Assert.Equal("req-live", Assert.Single(monitor.RecentHistory()).RequestId);
+    }
 }

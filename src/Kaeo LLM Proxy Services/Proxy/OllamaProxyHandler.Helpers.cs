@@ -1335,7 +1335,11 @@ partial class OllamaProxyHandler
         // absurd rates (a 93k-token prompt that processed 700 new tokens in 0.7 s read as 128k
         // tok/s). predicted_ms covers generation. These are the true per-phase figures; the
         // finally block estimates completion speed only when the upstream reports no timings.
-        if (timings.PromptMs > 0 && timings.PromptN > 0)
+        // The server's own prompt_per_second wins when present so the table matches the upstream
+        // verbatim even in builds whose prompt_ms semantics differ from prompt_n / prompt_ms.
+        if (timings.PromptPerSecond > 0)
+            log.PromptTokensPerSecond = timings.PromptPerSecond;
+        else if (timings.PromptMs > 0 && timings.PromptN > 0)
             log.PromptTokensPerSecond = timings.PromptN / (timings.PromptMs / 1000.0);
         if (timings.PredictedPerSecond > 0)
             log.CompletionTokensPerSecond = timings.PredictedPerSecond;

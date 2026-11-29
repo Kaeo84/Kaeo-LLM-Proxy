@@ -56,15 +56,15 @@ window.KaeoHelp = {
             id: 'requests',
             title: 'Requests and request details',
             capability: 'ViewLogs',
-            summary: 'Newest-first rows read from the request-log database, not just the small in-memory window, then topped up as new entries arrive.',
+            summary: 'Newest-first rows read from the request-log database, not just the small in-memory window, then topped up as new entries arrive. Scrolling down pages further back through history, and only the visible slice of rows is rendered, so deep history stays fast.',
             items: [
                 { label: 'Source', text: 'Proxy, MCP, Non-proxied, or Web. Only Admin sees anything but Proxy, because the other sources are not attributed to API-key users.' },
                 { label: 'Refresh', text: 'Manual by default, or 5 / 10 / 30 / 60 seconds. Manual means the Refresh button is the only trigger.' },
                 { label: 'Pause', text: 'Freezes the table so rows stop sliding while you read. Pause only stops the timer; Refresh still works, and the button reads Resume while it is held.' },
-                { label: 'Client', text: 'Hides loaded rows whose detected client app does not match. The filter survives refreshes because it is applied to the rows, not the query.' },
+                { label: 'Filters', text: 'Client, Status, Model, Search, and the From/To range are query criteria evaluated on the server against the whole retention window — not just the rows already loaded. Search matches method, paths, model names, error text, stop reason, user agent, client address, and requestor.' },
+                { label: 'Scrolling', text: 'The view loads 200 rows at a time; scroll near the bottom to fetch the next older page. The row counter drops its “scroll down for older” hint once the end of the matching history is reached.' },
                 { label: 'Row', text: 'Date, time, requestor, client, method, path, model, status, duration, prompt and completion tokens, and prompt/completion tokens per second.' },
-                { label: 'Details', text: 'Click a row. The table carries summaries only; bodies, headers, and proxy notes are fetched on demand as the modal opens.' },
-                { label: 'Clear view', text: 'Empties the table without deleting anything. Refresh loads the history again.' }
+                { label: 'Details', text: 'Click a row. The table carries summaries only; bodies, headers, and proxy notes are fetched on demand as the modal opens.' }
             ],
             note: 'Requestor is the part of the user\u2019s email before @, and blank when the request carried no key. The path (web test console) marks a run from the Test Console tab.'
         },
@@ -75,7 +75,8 @@ window.KaeoHelp = {
             summary: 'The Live streams panel at the top of Requests shows SSE streams in flight plus those that finished in the last fifteen minutes.',
             items: [
                 { label: 'Row', text: 'State, start time, kind, method, path, model, upstream and client byte counts, and frame counts. State is Connecting (no upstream frame yet), Streaming, Waiting (upstream quiet over 3 s), or Completed for finished streams. The list shows fifteen rows at a time and scrolls for more.' },
-                { label: 'Detail', text: 'Click a row to open a dialog with the captured raw upstream tail beside the bytes forwarded to the client. Close it with the button, the ×, Escape, or a click outside.' }
+                { label: 'Detail', text: 'Click a row to open a dialog with the captured raw upstream tail beside the bytes forwarded to the client. Close it with the button, the ×, Escape, or a click outside.' },
+                { label: 'Clear completed', text: 'Drops the finished streams from the panel immediately instead of waiting for the fifteen-minute window to expire. Live streams are untouched, and nothing is deleted from the request log.' }
             ],
             note: 'Admin-only: the panes contain other users\u2019 payload text.'
         },
