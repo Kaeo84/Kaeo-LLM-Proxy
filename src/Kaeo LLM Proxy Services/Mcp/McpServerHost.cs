@@ -82,7 +82,6 @@ internal sealed class McpServerHost : IAsyncDisposable
         (JsonTypeInfo<JsonRpcError>)McpJsonUtilities.DefaultOptions.GetTypeInfo(typeof(JsonRpcError));
 
     private readonly McpServerSettings _settings;
-    private readonly ISecretProvider _secrets;
     private readonly Func<McpSessionInfo, McpSessionOptions> _serverOptionsFactory;
     private readonly StatisticsService _statistics;
     private readonly ProxyAccessService? _access;
@@ -133,13 +132,11 @@ internal sealed class McpServerHost : IAsyncDisposable
     /// </summary>
     public McpServerHost(
         McpServerSettings settings,
-        ISecretProvider secrets,
         Func<McpSessionInfo, McpSessionOptions> serverOptionsFactory,
         StatisticsService statistics,
         ProxyAccessService? access = null)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
-        _secrets = secrets ?? throw new ArgumentNullException(nameof(secrets));
         _serverOptionsFactory = serverOptionsFactory ?? throw new ArgumentNullException(nameof(serverOptionsFactory));
         _statistics = statistics ?? throw new ArgumentNullException(nameof(statistics));
         _access = access;
@@ -209,22 +206,24 @@ internal sealed class McpServerHost : IAsyncDisposable
                 if (_access is not null)
                 {
                     Log.Information(
-                        "MCP requests require a bearer token: the configured shared credential or a proxy API key granted MCP access " +
-                        "(Admin keys always pass).");
+                        "MCP requests require a bearer token: a proxy API key granted MCP access " +
+                        "(Admin keys always pass). Module visibility follows each user's MCP module list.");
                 }
 
-        // Requests are only anonymous when there is nothing to authenticate against (no shared
-        // credential and no key store). Warn prominently when such a server is exposed.
+        // Requests are only anonymous when there is nothing to authenticate against (no key
+        // store). Warn prominently when such a server is exposed.
         bool loopbackBind = listenerHost is not ("+" or "[::]")
             && (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)
                 || host is "127.0.0.1" or "::1" or "[::1]"
                 || (IPAddress.TryParse(host.Trim('[', ']'), out IPAddress? bindAddress) && IPAddress.IsLoopback(bindAddress)));
         _loopbackBind = loopbackBind;
-        if (!loopbackBind && string.IsNullOrWhiteSpace(_settings.AuthCredentialName) && _access is null)
+        if (!loopbackBind && _access is null)
         {
             Log.Warning(
                 "MCP server is listening on non-loopback address {Host}:{Port} with authentication DISABLED. " +
-                "Any host that can reach this port can execute MCP tools. Configure an auth credential in the MCP settings.",
+                "Any host that can reach this port can execute MCP tools. MCP access is governed by user " +
+                "permissions and each API key's MCP grant; without a key store there is nothing to " +
+                "authenticate against.",
                 host, _settings.ListenPort);
         }
 
@@ -1139,15 +1138,16 @@ internal sealed class McpServerHost : IAsyncDisposable
     // ── Auth & responses ────────────────────────────────────────────────────
 
     /// <summary>
-    /// Accepts the configured shared bearer credential or an API key with MCP access. The shared
-    /// credential retains full access; Read Only API keys require an explicit MCP grant.
+    /// Accepts a proxy API key granted MCP access (Admin keys always pass). MCP is a product of
+    /// this proxy, so authorization follows the same user-permission model as the dashboard:
+    /// each key's MCP grant decides access and its module list scopes the visible tools.
     /// </summary>
     private bool IsAuthorized(HttpListenerRequest request, out string? error, out int failureStatus)
         => IsAuthorized(request, out error, out failureStatus, out _);
 
     /// <summary>
-    /// The same check, also reporting the authenticated API-key principal (null for the shared
-    /// credential and for the open server) so the caller's per-module MCP grant can be applied.
+    /// The same check, also reporting the authenticated API-key principal (null for the open
+    /// server) so the caller's per-module MCP grant can be applied.
     /// </summary>
     private bool IsAuthorized(HttpListenerRequest request, out string? error, out int failureStatus, out ProxyAccessPrincipal? principal)
     {
@@ -1155,50 +1155,24 @@ internal sealed class McpServerHost : IAsyncDisposable
         failureStatus = 401;
         principal = null;
 
-        string? credentialName = _settings.AuthCredentialName;
-        bool hasCredential = !string.IsNullOrWhiteSpace(credentialName);
-        string? expected = hasCredential ? _secrets.ResolveSecret(credentialName!) : null;
-
-        if (hasCredential && string.IsNullOrWhiteSpace(expected))
-        {
-            // L5: keep the configured credential name server-side; the caller gets a generic message
-            // so an unauthenticated client cannot enumerate which credential is misconfigured.
-            Log.Warning("MCP authentication credential '{CredentialName}' could not be resolved; rejecting request", credentialName);
-            error = "MCP authentication is misconfigured on the server.";
-            return false;
-        }
-
         string? header = request.Headers["Authorization"];
         if (string.IsNullOrEmpty(header) || !header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
         {
-            // No credential and no key store to check against: nothing can be authenticated, so the
-            // server stays open exactly as it was before key-based MCP access existed.
-            if (!hasCredential && _access is null)
+            // No key store to check against: nothing can be authenticated, so the server stays
+            // open exactly as it was before key-based MCP access existed.
+            if (_access is null)
                 return true;
 
             Log.Warning("MCP request rejected: no bearer token was supplied");
             error = "A bearer token is required. Send 'Authorization: Bearer <token>' using a proxy API key "
-                + "with MCP access enabled (Admin keys always work) or the configured shared credential.";
+                + "with MCP access enabled (Admin keys always work).";
             return false;
         }
 
         string token = header["Bearer ".Length..].Trim();
 
-        if (!string.IsNullOrWhiteSpace(expected) && CryptographicOperations.FixedTimeEquals(
-                Encoding.UTF8.GetBytes(token), Encoding.UTF8.GetBytes(expected)))
-        {
-            return true;
-        }
-
         if (_access is null)
-        {
-            if (!hasCredential)
-                return true;
-
-            Log.Warning("MCP request rejected: the supplied bearer token is not valid");
-            error = "The supplied bearer token is not valid.";
-            return false;
-        }
+            return true;
 
         ProxyAccessPrincipal? resolved = _access.Authenticate(token);
         if (resolved is null)

@@ -33,13 +33,22 @@ internal sealed class McpServerSettingsRepository(AppDatabase database)
     {
         Dictionary<string, string> values = LoadKeyValueTable();
 
+        // Legacy shared-credential row: MCP access is now governed purely by user permissions
+        // and per-key MCP grants, so a stored value is inert. Warn so an admin who configured it
+        // before the change is not left believing it still protects the endpoint.
+        string? legacyAuth = ReadOptionalString(values, ServerAuthCredentialKey);
+        if (!string.IsNullOrWhiteSpace(legacyAuth))
+            Log.Warning(
+                "MCP server setting '{Key}' is no longer supported and is ignored; MCP access is governed by " +
+                "user permissions and each API key's MCP grant. The stored value is cleared on the next save.",
+                ServerAuthCredentialKey);
+
         return new McpServerSettings
         {
             Enabled = ReadBool(values, ServerEnabledKey, false),
             ListenAddress = SanitizeListenAddress(ReadString(values, ServerListenAddressKey, "localhost")),
             ListenPort = ClampPort(ReadInt(values, ServerListenPortKey, McpServerSettings.DefaultPort)),
             EnableApiExplorer = ReadBool(values, ServerApiExplorerKey, false),
-            AuthCredentialName = ReadOptionalString(values, ServerAuthCredentialKey),
             CollectRequestDetails = ReadBool(values, ServerCollectRequestKey, defaultRequestDefault),
             CollectResponseDetails = ReadBool(values, ServerCollectResponseKey, defaultResponseDefault),
         };
@@ -57,7 +66,9 @@ internal sealed class McpServerSettingsRepository(AppDatabase database)
             (ServerListenAddressKey, SanitizeListenAddress(settings.ListenAddress ?? "localhost")),
             (ServerListenPortKey, ClampPort(settings.ListenPort).ToString()),
             (ServerApiExplorerKey, settings.EnableApiExplorer ? "1" : "0"),
-            (ServerAuthCredentialKey, settings.AuthCredentialName ?? string.Empty),
+            // Legacy shared-credential key: always written empty so an obsolete value left by an
+            // older build is cleared the first time settings are saved.
+            (ServerAuthCredentialKey, string.Empty),
             (ServerCollectRequestKey, settings.CollectRequestDetails ? "1" : "0"),
             (ServerCollectResponseKey, settings.CollectResponseDetails ? "1" : "0"),
         ];

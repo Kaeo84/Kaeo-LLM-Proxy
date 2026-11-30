@@ -69,7 +69,20 @@ internal sealed class SettingsUpdate
 
     public WebDashboardUpdate? WebDashboard { get; set; }
     public ProxySecurityUpdate? ProxySecurity { get; set; }
-    public McpUpdate? Mcp { get; set; }
+    public LoggingUpdate? Logging { get; set; }
+}
+
+/// <summary>
+/// Logging retention limits carried by the Settings tab, mirroring the Windows GUI's Logging
+/// group. Both take effect immediately on the in-memory statistics services as well as on disk.
+/// </summary>
+internal sealed class LoggingUpdate
+{
+    /// <summary>Hours of request history to retain in the database; 0 keeps everything.</summary>
+    public int? LogRetentionHours { get; set; }
+
+    /// <summary>How many of the most recent log entries keep their captured request/response bodies.</summary>
+    public int? MaxLogEntriesWithBodies { get; set; }
 }
 
 /// <summary>
@@ -87,17 +100,6 @@ internal sealed class UpstreamFetchWrite
 }
 
 /// <summary>
-/// Partial MCP-server settings update carried by the Settings tab. The MCP tab's own
-/// <see cref="McpSettingsUpdate"/> covers the full surface; this exists so the "require an API
-/// key for MCP" choice lives under Proxy access security, beside the proxy's own key requirement.
-/// </summary>
-internal sealed class McpUpdate
-{
-    /// <summary>Credential whose secret MCP clients must present. Empty string clears it.</summary>
-    public string? AuthCredentialName { get; set; }
-}
-
-/// <summary>
 /// Partial MCP-server settings update for PUT /api/mcp/settings. Only non-null fields are
 /// applied; the server's run state is preserved across the change.
 /// </summary>
@@ -107,9 +109,6 @@ internal sealed class McpSettingsUpdate
     public string? ListenAddress { get; set; }
     public int? ListenPort { get; set; }
     public bool? EnableApiExplorer { get; set; }
-
-    /// <summary>Credential whose secret MCP clients must present. Empty string clears it.</summary>
-    public string? AuthCredentialName { get; set; }
 
     public bool? CollectRequestDetails { get; set; }
     public bool? CollectResponseDetails { get; set; }

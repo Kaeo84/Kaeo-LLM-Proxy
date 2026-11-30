@@ -2407,8 +2407,8 @@
                 { path: 'hideHeartbeatLogs', label: 'Hide heartbeat logs', type: 'bool' },
                 { path: 'useIrTranslation', label: 'Use IR translation', type: 'bool', hint: 'Translate requests through the proxy\u2019s intermediate representation before forwarding them upstream.' },
                 { path: 'collectNonProxiedCategories', label: 'Non-proxied traffic to log', type: 'categorySet', hint: 'Which non-proxied request categories are captured: health probes, version/explorer hits, CORS preflight, local stubs, and rejected requests.' },
-                { path: 'logging.logRetentionHours', label: 'Log retention (hours)', type: 'number', readonly: true },
-                { path: 'logging.maxLogEntriesWithBodies', label: 'Max entries with bodies', type: 'number', readonly: true }
+                { path: 'logging.logRetentionHours', label: 'Log retention (hours)', type: 'number', hint: '0 or more. Hours of request history kept in the database; 0 keeps everything. Applies immediately.' },
+                { path: 'logging.maxLogEntriesWithBodies', label: 'Max entries with bodies', type: 'number', hint: '0 or more, capped at Max in-memory log entries. How many of the newest entries keep their captured request/response bodies. Applies immediately.' }
             ]
         },
         {
@@ -2446,7 +2446,7 @@
         {
             title: 'Proxy access security', fields: [
                 { path: 'proxySecurity.requireApiKey', label: 'Require API key on proxy requests', type: 'bool', hint: 'Every model request must present a valid user API key (Users tab). Health and version probes stay public.' },
-                { path: 'mcp.authCredentialName', label: 'MCP server shared credential', type: 'credentials', hint: 'When set, every MCP client must present this stored credential as its API key. Blank = no shared credential (proxy API keys with the MCP grant still work). Changing it restarts a running MCP server.' }
+                { path: 'mcpAccess', label: 'MCP server access', type: 'note', hint: 'Always required: every MCP client must present a proxy API key whose user has "Allow MCP server access" (Users tab). Admin users always pass; each user\'s module list scopes the tools their session sees. There is no shared credential — MCP is permissioned per user, like the rest of the proxy.' }
             ]
         },
         {
@@ -2467,6 +2467,13 @@
             var $group = $('<fieldset class="group">').append($('<legend>').text(group.title));
             var $grid = $('<div class="field-grid">');
             group.fields.forEach(function (f) {
+                if (f.type === 'note') {
+                    // Informational row with no input, so Save never submits it.
+                    var $noteField = $('<div class="field span-2">').append($('<label>').text(f.label));
+                    if (f.hint) $noteField.append($('<span class="hint">').text(f.hint));
+                    $grid.append($noteField);
+                    return;
+                }
                 var value = getPath(view, f.path);
                 var $input;
                 if (f.type === 'bool') {
@@ -2600,7 +2607,6 @@
             var s = m.settings || {};
             $card.append(kv('Enabled', s.enabled ? 'yes' : 'no'))
                 .append(kv('API explorer', s.enableApiExplorer ? 'yes' : 'no'))
-                .append(kv('Auth credential', s.authCredentialName || 'none'))
                 .append(kv('Collect request details', s.collectRequestDetails ? 'yes' : 'no'))
                 .append(kv('Collect response details', s.collectResponseDetails ? 'yes' : 'no'));
             // The explorer is a separate listener, so the tab links to it here as well as on the
@@ -2621,8 +2627,9 @@
             }
             $view.append($('<div class="cards">').append($card));
             $view.append($('<p class="muted">').text(
-                'Clients authenticate with the configured shared credential or with a proxy API key that has '
-                + '"Allow MCP server access" enabled. Admin users always have access; Read Only keys need the grant.'));
+                'Clients authenticate with a proxy API key whose user has "Allow MCP server access" enabled '
+                + '(Users tab). Admin users always have access; Read Only keys need the grant, and each '
+                + 'user\'s module list scopes the tools their session sees.'));
 
             $view.append($('<h2>').text('Tool modules'));
             var $tools = $('<div class="cards">');
@@ -2656,16 +2663,13 @@
         var $port = field('Listen port', $('<input type="number" min="1" max="65535">').val(m.listenPort || 8388));
         var $explorer = field('API explorer (Scalar GUI + OpenAPI spec)', $('<input type="checkbox">').prop('checked', !!s.enableApiExplorer),
             'Disabled by default. Only served while the MCP server is running.');
-        var $auth = field('Auth credential', $('<input type="text" list="mcp-credential-names">').val(s.authCredentialName || ''),
-            'Shared credential every MCP client must present (the "MCP requires API key" setting). Blank = no shared credential; proxy API keys with the MCP grant still work.');
         var $collectReq = field('Collect request details', $('<input type="checkbox">').prop('checked', !!s.collectRequestDetails),
             'Store request payloads with MCP traffic logs.');
         var $collectRes = field('Collect response details', $('<input type="checkbox">').prop('checked', !!s.collectResponseDetails),
             'Store response payloads with MCP traffic logs.');
-        $body.append($('<datalist id="mcp-credential-names">'));
-        api('GET', '/api/credentials', undefined, { silent: true }).then(function (creds) {
-            (creds || []).forEach(function (c) { $('<option>').val(c.name).appendTo('#mcp-credential-names'); });
-        }).catch(function () { /* datalist is a convenience only */ });
+        $body.append($('<p class="hint">').text(
+            'Access is permissioned per user: MCP clients present a proxy API key whose user has '
+            + '"Allow MCP server access" enabled (Users tab).'));
 
         function save() {
             var port = parseInt($port.val(), 10);
@@ -2675,7 +2679,6 @@
                 listenAddress: $address.val().trim(),
                 listenPort: port,
                 enableApiExplorer: $explorer.prop('checked'),
-                authCredentialName: $auth.val().trim() || null,
                 collectRequestDetails: $collectReq.prop('checked'),
                 collectResponseDetails: $collectRes.prop('checked')
             }).then(function () {

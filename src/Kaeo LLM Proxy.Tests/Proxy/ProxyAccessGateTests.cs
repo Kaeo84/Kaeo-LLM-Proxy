@@ -70,7 +70,7 @@ public sealed class ProxyAccessGateTests : IAsyncDisposable
         _moduleHost = new ModuleHost(_database, _settings);
         _stats = new StatisticsService(_settings.MaxLogEntries, _database, _settings.Logging.LogRetentionHours);
         _access = new ProxyAccessService(_database);
-        _mcpServer = new McpServerService(_database, _settings, _moduleHost, _stats, _access);
+        _mcpServer = new McpServerService(_database, _moduleHost, _stats, _access);
         _handler = new OllamaProxyHandler(_settings, _stats, _moduleHost, _mcpServer, access: _access);
         _proxy = new ProxyServer(_handler);
 

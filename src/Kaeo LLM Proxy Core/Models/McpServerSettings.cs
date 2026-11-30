@@ -25,12 +25,6 @@ internal sealed class McpServerSettings
     public bool EnableApiExplorer { get; set; }
 
     /// <summary>
-    /// Name of a credential store entry whose secret is required as a bearer token.
-    /// Null/empty disables authentication.
-    /// </summary>
-    public string? AuthCredentialName { get; set; }
-
-    /// <summary>
     /// When true, the raw JSON-RPC request body is captured in the MCP log entry.
     /// </summary>
     public bool CollectRequestDetails { get; set; } =

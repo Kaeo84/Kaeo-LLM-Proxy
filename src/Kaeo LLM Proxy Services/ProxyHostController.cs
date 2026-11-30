@@ -103,7 +103,7 @@ internal sealed class ProxyHostController : IAsyncDisposable, IDisposable
         ModuleHost.BindActivityLog(new McpActivityLogAdapter(McpStats));
 
         Access = new ProxyAccessService(Database);
-        McpServer = new McpServerService(Database, Settings, ModuleHost, McpStats, Access);
+        McpServer = new McpServerService(Database, ModuleHost, McpStats, Access);
         WebDashboard = new WebDashboardService(Settings);
         PerfService = new PerformanceService(Settings.EnablePerformanceSampling);
         StreamMonitor = new StreamMonitor();

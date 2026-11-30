@@ -19,25 +19,11 @@ internal static partial class DashboardEndpoints
             if (error is not null)
                 return Results.BadRequest(new { error });
 
-            bool mcpAuthChanged = false;
             lock (Sync)
             {
                 ApplySettings(settings, update, controller);
                 settings.Save();
-
-                // The MCP auth credential lives on the MCP settings tab of the Windows GUI but
-                // under Proxy access security here, so it is persisted through the MCP repository.
-                if (update.Mcp?.AuthCredentialName is { } authName)
-                {
-                    McpServerSettings mcp = controller.McpServer.LoadSettings();
-                    string? normalized = string.IsNullOrWhiteSpace(authName) ? null : authName.Trim();
-                    if (!string.Equals(mcp.AuthCredentialName, normalized, StringComparison.Ordinal))
-                    {
-                        mcp.AuthCredentialName = normalized;
-                        controller.McpServer.SaveSettings(mcp);
-                        mcpAuthChanged = true;
-                    }
-                }
+                ApplyLoggingLimitsToServices(settings, controller);
 
                 // Runtime settings (auto-start, capture toggles, AllowMultipleInstances, ...) live
                 // in the database, not settings.jsonc — persist them too so they survive restarts.
@@ -52,11 +38,6 @@ internal static partial class DashboardEndpoints
                     Log.Warning(ex, "Could not persist runtime settings to the database; changes apply for this session only");
                 }
             }
-
-            // A running MCP server authenticates from the snapshot taken at start, so an auth
-            // credential change only takes effect after a restart.
-            if (mcpAuthChanged && controller.McpServer.IsRunning)
-                await controller.McpServer.RestartAsync();
 
             return Results.Json(BuildSettingsView(settings, controller));
         });
@@ -123,12 +104,6 @@ internal static partial class DashboardEndpoints
             {
                 requireApiKey = s.ProxySecurity.RequireApiKey,
             },
-            // The MCP-side "require an API key" choice: clients must present this credential's
-            // secret (or a proxy key with the MCP grant). Surfaced under Proxy access security.
-            mcp = new
-            {
-                authCredentialName = controller.McpServer.LoadSettings().AuthCredentialName,
-            },
             // Read-only convenience for the model editor's instruction-set picker. Names and
             // descriptions only — the injected instruction text never leaves the app.
             instructionSets = s.InstructionSets
@@ -179,16 +154,12 @@ internal static partial class DashboardEndpoints
                     return $"CollectNonProxiedCategories contains an unknown category '{name}'.";
             }
         }
-        if (!string.IsNullOrWhiteSpace(u.Mcp?.AuthCredentialName))
+        if (u.Logging is { } lg)
         {
-            string name = u.Mcp!.AuthCredentialName!.Trim();
-            bool exists;
-            lock (settings.CredentialsSyncRoot)
-            {
-                exists = settings.Credentials.Any(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
-            }
-            if (!exists)
-                return $"Mcp.AuthCredentialName '{name}' does not match a stored credential.";
+            if (lg.LogRetentionHours is < 0)
+                return "Logging.LogRetentionHours must be 0 or more (0 keeps history forever).";
+            if (lg.MaxLogEntriesWithBodies is < 0)
+                return "Logging.MaxLogEntriesWithBodies must be 0 or more.";
         }
         if (u.WebDashboard is { } wd)
         {
@@ -276,5 +247,30 @@ internal static partial class DashboardEndpoints
 
         if (u.ProxySecurity is { } ps && ps.RequireApiKey is { } prak)
             s.ProxySecurity.RequireApiKey = prak;
+
+        if (u.Logging is { } lg)
+        {
+            if (lg.LogRetentionHours is { } lrh) s.Logging.LogRetentionHours = lrh;
+            if (lg.MaxLogEntriesWithBodies is { } mleb) s.Logging.MaxLogEntriesWithBodies = mleb;
+        }
+    }
+
+    /// <summary>
+    /// Pushes the (post-<see cref="AppSettings.Normalize"/>) logging limits into the four in-memory
+    /// statistics services, mirroring the Windows GUI's Logging save path so a change is honored
+    /// immediately rather than after a restart. Called after Save() so the services receive the
+    /// same clamped values that were persisted.
+    /// </summary>
+    private static void ApplyLoggingLimitsToServices(AppSettings s, ProxyHostController controller)
+    {
+        controller.Stats.UpdateRetentionHours(s.Logging.LogRetentionHours);
+        controller.McpStats.UpdateRetentionHours(s.Logging.LogRetentionHours);
+        controller.NonProxiedStats.UpdateRetentionHours(s.Logging.LogRetentionHours);
+        controller.WebStats.UpdateRetentionHours(s.Logging.LogRetentionHours);
+
+        controller.Stats.UpdateMaxEntriesWithBodies(s.Logging.MaxLogEntriesWithBodies);
+        controller.McpStats.UpdateMaxEntriesWithBodies(s.Logging.MaxLogEntriesWithBodies);
+        controller.NonProxiedStats.UpdateMaxEntriesWithBodies(s.Logging.MaxLogEntriesWithBodies);
+        controller.WebStats.UpdateMaxEntriesWithBodies(s.Logging.MaxLogEntriesWithBodies);
     }
 }

@@ -519,7 +519,6 @@ internal static partial class DashboardEndpoints
                     listenAddress = s.ListenAddress,
                     listenPort = s.ListenPort,
                     enableApiExplorer = s.EnableApiExplorer,
-                    authCredentialName = s.AuthCredentialName,
                     collectRequestDetails = s.CollectRequestDetails,
                     collectResponseDetails = s.CollectResponseDetails,
                 },
@@ -551,11 +550,11 @@ internal static partial class DashboardEndpoints
             return Results.Json(McpState(controller));
         });
 
-        // Persisted MCP settings (enable, listen endpoint, API explorer, auth credential, body
-        // capture). The run state is preserved across the change: a running server restarts to
-        // pick up the new settings, a stopped server only starts when it is enabled. This
-        // deliberately does not call ApplySettingsAsync, which would stop a server that was
-        // force-started while its persisted Enabled flag is off.
+        // Persisted MCP settings (enable, listen endpoint, API explorer, body capture). The run
+        // state is preserved across the change: a running server restarts to pick up the new
+        // settings, a stopped server only starts when it is enabled. This deliberately does not
+        // call ApplySettingsAsync, which would stop a server that was force-started while its
+        // persisted Enabled flag is off.
         app.MapPut("/api/mcp/settings", async (HttpContext context, McpSettingsUpdate update) =>
         {
             if (update.ListenPort is { } port && (port < McpServerSettings.MinPort || port > McpServerSettings.MaxPort))
@@ -579,7 +578,6 @@ internal static partial class DashboardEndpoints
                 }
                 if (update.ListenPort is { } validPort) s.ListenPort = validPort;
                 if (update.EnableApiExplorer is { } explorer) s.EnableApiExplorer = explorer;
-                if (update.AuthCredentialName is { } auth) s.AuthCredentialName = string.IsNullOrWhiteSpace(auth) ? null : auth.Trim();
                 if (update.CollectRequestDetails is { } requestDetails) s.CollectRequestDetails = requestDetails;
                 if (update.CollectResponseDetails is { } responseDetails) s.CollectResponseDetails = responseDetails;
                 mcp.SaveSettings(s);

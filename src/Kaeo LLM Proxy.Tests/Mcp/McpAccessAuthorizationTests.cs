@@ -15,10 +15,10 @@ using Xunit;
 namespace Kaeo.LlmProxy.Tests;
 
 /// <summary>
-/// HTTP-level tests for MCP authentication: the configured shared credential keeps full access,
-/// proxy API keys are accepted as bearer tokens, an ungranted Read Only key is refused with 403,
-/// Admin keys bypass the per-key MCP grant, and a narrowed module grant is enforced again on
-/// every tool call so a revoked module stops working without a reconnect.
+/// HTTP-level tests for MCP authentication: proxy API keys are accepted as bearer tokens, an
+/// ungranted Read Only key is refused with 403, Admin keys bypass the per-key MCP grant, and a
+/// narrowed module grant is enforced again on every tool call so a revoked module stops working
+/// without a reconnect. MCP access follows user permissions; there is no shared credential.
 /// </summary>
 [Collection("AppLogger")]
 public sealed class McpAccessAuthorizationTests : IAsyncLifetime
@@ -46,12 +46,10 @@ public sealed class McpAccessAuthorizationTests : IAsyncLifetime
             Enabled = true,
             ListenAddress = "localhost",
             ListenPort = GetFreePort(),
-            AuthCredentialName = null,
         };
 
         _host = new McpServerHost(
             mcpSettings,
-            new FakeSecrets(),
             static _ => BuildSessionOptions(),
             _stats,
             _access);
@@ -258,13 +256,6 @@ public sealed class McpAccessAuthorizationTests : IAsyncLifetime
         int port = ((IPEndPoint)probe.LocalEndpoint).Port;
         probe.Stop();
         return port;
-    }
-
-    private sealed class FakeSecrets : ISecretProvider
-    {
-        public IReadOnlyList<string> ListCredentialNames() => [];
-        public string? ResolveSecret(string credentialName) => null;
-        public CredentialMaterial? ResolveCredential(string credentialName) => null;
     }
 
     public async Task DisposeAsync()

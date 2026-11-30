@@ -2489,8 +2489,9 @@ partial class MainForm
         _lblMcpAccessHint.ForeColor = SystemColors.GrayText;
         _lblMcpAccessHint.Margin = new Padding(0, 8, 0, 0);
         _lblMcpAccessHint.Name = "_lblMcpAccessHint";
-        _lblMcpAccessHint.Text = "Clients authenticate with the configured shared credential or with a proxy API key "
-            + "granted MCP access in the Users tab. Admin users always have access; Read Only keys need the grant.";
+        _lblMcpAccessHint.Text = "Clients authenticate with a proxy API key granted MCP access in the Users tab. "
+            + "Admin users always have access; Read Only keys need the grant, and each user's module list "
+            + "scopes the tools their session sees.";
 
         _lblMcpListenAddress.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         _lblMcpListenAddress.AutoSize = true;

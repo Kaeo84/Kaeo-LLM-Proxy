@@ -370,10 +370,6 @@ internal partial class MainForm : Form
 
     private void SaveMcpSettingsFromForm()
     {
-        // The MCP tab has no auth UI; carry the persisted credential name through so saving
-        // any other MCP option never silently disables bearer authentication.
-        string? authCredentialName = _mcpServer.LoadSettings().AuthCredentialName;
-
         McpServerSettings settings = new()
         {
             Enabled = _chkMcpEnabled.Checked,
@@ -382,7 +378,6 @@ internal partial class MainForm : Form
             EnableApiExplorer = _chkMcpApiExplorer.Checked,
             CollectRequestDetails = _chkMcpCollectRequest.Checked,
             CollectResponseDetails = _chkMcpCollectResponse.Checked,
-            AuthCredentialName = authCredentialName,
         };
 
         _mcpServer.SaveSettings(settings);
