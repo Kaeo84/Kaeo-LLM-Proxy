@@ -1256,7 +1256,7 @@ internal sealed class AppDatabase : IDisposable
                         $$"""
                         SELECT
                             COUNT(*),
-                            SUM(CASE WHEN status = {{(int)RequestStatus.Error}} THEN 1 ELSE 0 END),
+                            COALESCE(SUM(CASE WHEN status = {{(int)RequestStatus.Error}} THEN 1 ELSE 0 END), 0),
                             COALESCE(SUM(prompt_tokens), 0),
                             COALESCE(SUM(completion_tokens), 0),
                             COALESCE(SUM(CASE WHEN total_tokens > 0 THEN total_tokens ELSE prompt_tokens + completion_tokens END), 0),

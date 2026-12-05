@@ -1362,6 +1362,29 @@ public sealed class WebDashboardEndpointTests
     }
 
     [Fact]
+    public async Task Traffic_EmptyDatabase_ReturnsZeroedRows_InsteadOfFailing()
+    {
+        // Regression: SUM() over an empty table is NULL, which used to throw when the error
+        // count was read without COALESCE — crashing /api/traffic on a fresh database.
+        await using Bundle b = await CreateBundleAsync();
+
+        using JsonDocument doc = JsonDocument.Parse(await b.Client.GetStringAsync("/api/traffic"));
+        JsonElement[] sources = doc.RootElement.GetProperty("sources").EnumerateArray().ToArray();
+
+        Assert.Equal(4, sources.Length);
+        foreach (JsonElement source in sources)
+        {
+            // The web source may already hold the sign-in request; the point is that every
+            // aggregate reads back as a number instead of throwing on a NULL SUM.
+            Assert.True(source.GetProperty("requests").GetInt32() >= 0);
+            Assert.Equal(0, source.GetProperty("errors").GetInt32());
+            Assert.Equal(0, source.GetProperty("promptTokens").GetInt64());
+            Assert.Equal(0, source.GetProperty("completionTokens").GetInt64());
+            Assert.Equal(0, source.GetProperty("totalTokens").GetInt64());
+        }
+    }
+
+    [Fact]
     public async Task Mappings_WebSave_ClearsDiscoveryBookkeeping_SoAManualEditWins()
     {
         await using Bundle b = await CreateBundleAsync();
