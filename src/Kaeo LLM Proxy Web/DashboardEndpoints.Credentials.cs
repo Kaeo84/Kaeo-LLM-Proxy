@@ -43,6 +43,10 @@ internal static partial class DashboardEndpoints
                     Certificate = write.Certificate ?? existing?.Certificate,
                 });
                 controller.Database.SaveCredentials(list);
+
+                // The handler resolves upstream API keys from its private settings clone; republish
+                // so a new or edited credential is used by the running proxy without a restart.
+                controller.Handler.UpdateSettings(controller.Settings);
             }
             return Results.Ok();
         });
@@ -56,6 +60,10 @@ internal static partial class DashboardEndpoints
                 if (removed == 0)
                     return Results.NotFound(new { error = $"Credential '{name}' not found." });
                 controller.Database.SaveCredentials(list);
+
+                // Republish the settings clone so the running proxy stops using the removed
+                // credential's key immediately instead of at the next restart.
+                controller.Handler.UpdateSettings(controller.Settings);
             }
             return Results.Ok();
         });

@@ -1118,6 +1118,61 @@ public sealed class WebDashboardEndpointTests
         Assert.Contains(b.Database.LoadModelMappings(), m => m.ProxyName == "web-added");
     }
 
+    /// <summary>
+    /// Regression: the handler serves every request from a private clone of the settings, so a
+    /// mapping added, hidden, or removed through the dashboard API must be republished to the
+    /// running handler immediately. The model list on the proxy port must reflect the change
+    /// without a restart — the bug this guards against left the proxy routing with the list it
+    /// had at startup until the process was restarted.
+    /// </summary>
+    [Fact]
+    public async Task Mappings_WebMutation_TakesEffectOnTheRunningProxy_WithoutRestart()
+    {
+        await using Bundle b = await CreateBundleAsync();
+        b.Controller.StartProxy();
+        string proxyBase = $"http://localhost:{b.Controller.Settings.ListenPort}";
+        using HttpClient proxy = new();
+
+        // Baseline: nothing configured yet.
+        Assert.Empty(await ListProxyModelsAsync(proxy, proxyBase));
+
+        HttpResponseMessage created = await b.Client.PostAsJsonAsync("/api/mappings", new ModelMapping
+        {
+            ProxyName = "on-the-fly",
+            ModelName = "upstream-model",
+            UpstreamUrl = "http://localhost:1",
+        });
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
+
+        // The new model must appear on the already-running proxy without a restart.
+        Assert.Contains("on-the-fly", await ListProxyModelsAsync(proxy, proxyBase));
+
+        // Hiding it must take it off the list endpoints too.
+        ModelMapping stored = b.Controller.Settings.ModelMappings.Single(m => m.ProxyName == "on-the-fly");
+        HttpResponseMessage hidden = await b.Client.PutAsJsonAsync($"/api/mappings/{stored.Id}", new ModelMapping
+        {
+            ProxyName = "on-the-fly",
+            ModelName = "upstream-model",
+            UpstreamUrl = "http://localhost:1",
+            Hidden = true,
+        });
+        Assert.Equal(HttpStatusCode.OK, hidden.StatusCode);
+        Assert.DoesNotContain("on-the-fly", await ListProxyModelsAsync(proxy, proxyBase));
+
+        // Removing it must clear it from the running proxy as well.
+        HttpResponseMessage deleted = await b.Client.DeleteAsync($"/api/mappings/{stored.Id}");
+        Assert.Equal(HttpStatusCode.OK, deleted.StatusCode);
+        Assert.Empty(await ListProxyModelsAsync(proxy, proxyBase));
+    }
+
+    private static async Task<List<string>> ListProxyModelsAsync(HttpClient proxy, string proxyBase)
+    {
+        using HttpResponseMessage response = await proxy.GetAsync($"{proxyBase}/v1/models");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using JsonDocument doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return [.. doc.RootElement.GetProperty("data").EnumerateArray().Select(m => m.GetProperty("id").GetString()!)];
+    }
+
     [Fact]
     public async Task MappingsDiscovery_ReportsTheSettingsAndTheLastScan()
     {

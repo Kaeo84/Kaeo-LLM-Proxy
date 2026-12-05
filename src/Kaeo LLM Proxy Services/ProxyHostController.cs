@@ -109,6 +109,14 @@ internal sealed class ProxyHostController : IAsyncDisposable, IDisposable
         StreamMonitor = new StreamMonitor();
         Handler = new OllamaProxyHandler(Settings, Stats, ModuleHost, McpServer, NonProxiedStats, streamMonitor: StreamMonitor, access: Access);
         Handler.StartHeartbeatMonitors();
+
+        // The handler serves requests from a private clone of the settings (see
+        // OllamaProxyHandler.UpdateSettings), so every in-process rewrite of the mapping table —
+        // the web dashboard's CRUD endpoints and the auto-discovery service — must republish the
+        // live settings here. Without this the running proxy keeps routing with the list it had
+        // at startup until the process restarts.
+        Database.ModelMappingsSaved += OnModelMappingsSaved;
+
         Server = new ProxyServer(Handler);
 
         // Retired models need their heartbeat monitors (re)built, which is exactly what
@@ -169,6 +177,31 @@ internal sealed class ProxyHostController : IAsyncDisposable, IDisposable
         StartModules();
         await StartMcpServerAsync();
         StartModelDiscovery();
+    }
+
+    /// <summary>
+    /// Republishes the live settings into the handler's private clone after the mapping table was
+    /// rewritten in-process (web dashboard CRUD, auto-discovery). The handler serves every request
+    /// from that clone, so without this a mapping added, removed, enabled, disabled, or hidden
+    /// anywhere but the Windows GUI would not take effect until the proxy restarts. The clone is
+    /// taken under the same sync root the writers hold; the lock is reentrant for callers that
+    /// already hold it (the dashboard endpoints save inside the lock).
+    /// </summary>
+    private void OnModelMappingsSaved()
+    {
+        try
+        {
+            lock (AppSettings.ModelMappingsSyncRoot)
+            {
+                Handler.UpdateSettings(Settings);
+            }
+        }
+        catch (Exception ex)
+        {
+            // Never let a republish failure break the save that raised the event; the change is
+            // already persisted and the next save (or restart) will republish it.
+            Log.Warning(ex, "Failed to apply model mapping changes to the running proxy");
+        }
     }
 
     /// <summary>
@@ -299,6 +332,7 @@ internal sealed class ProxyHostController : IAsyncDisposable, IDisposable
             return;
         _disposed = true;
 
+        Database.ModelMappingsSaved -= OnModelMappingsSaved;
         Server.Dispose();
         Handler.Dispose();
         ModelDiscovery.Dispose();

@@ -25,6 +25,11 @@ internal static partial class DashboardEndpoints
                 settings.Save();
                 ApplyLoggingLimitsToServices(settings, controller);
 
+                // The handler serves requests from a private clone of the settings, so republish
+                // here too: heartbeat interval, compaction, keep-alive, and the other handler-side
+                // knobs must take effect without a restart, exactly like the Windows GUI's save.
+                controller.Handler.UpdateSettings(settings);
+
                 // Runtime settings (auto-start, capture toggles, AllowMultipleInstances, ...) live
                 // in the database, not settings.jsonc — persist them too so they survive restarts.
                 // A concurrent instance may briefly hold the file: degrade gracefully (the change
