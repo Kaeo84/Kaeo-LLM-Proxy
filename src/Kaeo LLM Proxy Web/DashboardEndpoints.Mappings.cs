@@ -73,8 +73,9 @@ internal static partial class DashboardEndpoints
         // than thrown, so the dialog can show what the upstream actually said.
         app.MapPost("/api/mappings/fetch-models", async (UpstreamFetchWrite write, HttpContext context) =>
         {
-            if (string.IsNullOrWhiteSpace(write.UpstreamUrl))
-                return Results.BadRequest(new { error = "Upstream URL is required." });
+            string? urlError = ValidateUpstreamUrl(write.UpstreamUrl);
+            if (urlError is not null)
+                return Results.BadRequest(new { error = urlError });
 
             string? apiKey = ResolveCredentialSecret(controller, write.CredentialName);
             UpstreamModelMetadata.FetchResult result = await UpstreamModelMetadata.FetchModelsAsync(
@@ -102,8 +103,9 @@ internal static partial class DashboardEndpoints
         // "Model info" for the Edit Model dialog: the raw metadata JSON for one upstream model.
         app.MapPost("/api/mappings/model-info", async (UpstreamFetchWrite write, HttpContext context) =>
         {
-            if (string.IsNullOrWhiteSpace(write.UpstreamUrl))
-                return Results.BadRequest(new { error = "Upstream URL is required." });
+            string? urlError = ValidateUpstreamUrl(write.UpstreamUrl);
+            if (urlError is not null)
+                return Results.BadRequest(new { error = urlError });
             if (string.IsNullOrWhiteSpace(write.ModelId))
                 return Results.BadRequest(new { error = "Model id is required." });
 
@@ -343,6 +345,22 @@ internal static partial class DashboardEndpoints
         mapping.AutoMissingSinceUtc = null;
         mapping.AutoDisabledUtc = null;
         mapping.AutoDisabledReason = null;
+    }
+
+    /// <summary>
+    /// Validates an upstream URL before probing it, mirroring the Windows dialog's pre-flight check
+    /// (Uri.TryCreate with UriKind.Absolute). Returns null when the URL is usable, or a friendly
+    /// error message otherwise. Without this, a URL missing its scheme (e.g. "host:8080") reaches
+    /// <c>new Uri()</c> inside the probe and surfaces as an unhelpful 500 instead of a clear 400.
+    /// </summary>
+    private static string? ValidateUpstreamUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+            return "Upstream URL is required.";
+        if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out Uri? uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            return "Upstream URL must be an absolute http(s) URL, e.g. http://192.168.1.10:8080.";
+        return null;
     }
 
     /// <summary>

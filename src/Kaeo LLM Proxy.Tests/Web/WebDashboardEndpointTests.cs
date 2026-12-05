@@ -1173,6 +1173,84 @@ public sealed class WebDashboardEndpointTests
         return [.. doc.RootElement.GetProperty("data").EnumerateArray().Select(m => m.GetProperty("id").GetString()!)];
     }
 
+    /// <summary>
+    /// The model-info probe must query the URL carried in the request body — the dialog's current
+    /// form value — and not any stored mapping. A brand-new URL that has never been saved has to
+    /// work on the first click, before the mapping exists.
+    /// </summary>
+    [Fact]
+    public async Task ModelInfo_ProbesTheUrlFromTheRequest_NotAStoredMapping()
+    {
+        int upstreamPort = GetFreePort();
+        using var upstream = new HttpListener();
+        upstream.Prefixes.Add($"http://localhost:{upstreamPort}/");
+        upstream.Start();
+        using CancellationTokenSource cts = new();
+        _ = Task.Run(async () =>
+        {
+            while (!cts.IsCancellationRequested)
+            {
+                HttpListenerContext ctx;
+                try { ctx = await upstream.GetContextAsync().WaitAsync(cts.Token); }
+                catch { break; }
+
+                byte[] bytes = System.Text.Encoding.UTF8.GetBytes(
+                    """{"id":"probe-model","object":"model","context_length":8192}""");
+                ctx.Response.ContentType = "application/json";
+                ctx.Response.ContentLength64 = bytes.Length;
+                await ctx.Response.OutputStream.WriteAsync(bytes);
+                ctx.Response.Close();
+            }
+        });
+
+        try
+        {
+            await using Bundle b = await CreateBundleAsync();
+
+            // A URL no mapping has ever referenced: the probe must still use it verbatim.
+            HttpResponseMessage response = await b.Client.PostAsJsonAsync("/api/mappings/model-info", new
+            {
+                upstreamUrl = $"http://localhost:{upstreamPort}",
+                credentialName = (string?)null,
+                modelId = "probe-model",
+            });
+
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            using JsonDocument doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            Assert.Contains("probe-model", doc.RootElement.GetProperty("body").GetString());
+            Assert.Equal(8192, doc.RootElement.GetProperty("contextWindow").GetInt32());
+        }
+        finally
+        {
+            cts.Cancel();
+            upstream.Stop();
+            upstream.Close();
+        }
+    }
+
+    [Fact]
+    public async Task ModelInfo_MalformedUrl_ReturnsBadRequest_WithClearMessage()
+    {
+        await using Bundle b = await CreateBundleAsync();
+
+        // Two shapes of a scheme-less URL, both of which used to fail unhelpfully:
+        // "192.168.1.5:8080" threw UriFormatException (an unhandled 500) and "localhost:8080"
+        // parsed as scheme "localhost" and came back as an empty HTTP 0. Both are now a clear 400.
+        foreach (string badUrl in new[] { "192.168.1.5:8080", "localhost:8080" })
+        {
+            HttpResponseMessage response = await b.Client.PostAsJsonAsync("/api/mappings/model-info", new
+            {
+                upstreamUrl = badUrl,
+                credentialName = (string?)null,
+                modelId = "some-model",
+            });
+
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            using JsonDocument doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            Assert.Contains("absolute http(s) URL", doc.RootElement.GetProperty("error").GetString());
+        }
+    }
+
     [Fact]
     public async Task MappingsDiscovery_ReportsTheSettingsAndTheLastScan()
     {

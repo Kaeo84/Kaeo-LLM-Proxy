@@ -1298,6 +1298,15 @@
         $probeRow.append($probeActions).append($('<span class="hint">')
             .text('Fetch models fills the model-name suggestions; Model info shows the upstream metadata JSON. Both use the URL and credential above.'));
         $identity.append($probeRow);
+        // Fetched models are also shown as clickable chips. The model-name datalist filters its
+        // options by whatever text is already in the input, so a name left over from a previous
+        // edit can hide the entire fetched list and make "Fetch models" look broken; the chips keep
+        // every fetched model visible and one click away regardless of what is typed.
+        var $fetchedModels = $('<div class="field span-2 fetched-models hidden">')
+            .append($('<label>').text('Fetched from upstream — click to use'));
+        var $fetchedChips = $('<div class="chips">');
+        $fetchedModels.append($fetchedChips);
+        $identity.append($fetchedModels);
         var $modelInfo = $('<details class="span-2 model-info">').append($('<summary>').text('Model info (last fetch)')).append($('<pre>'));
         $identity.append($('<div class="field span-2">').append($modelInfo));
 
@@ -1413,8 +1422,21 @@
                     }
                     var $list = $('#upstream-model-names').empty();
                     models.forEach(function (m) { $('<option>').val(m).appendTo($list); });
+                    // Mirror the Windows dialog: keep the typed name when the upstream serves it,
+                    // otherwise select the first fetched model so "Model info" works right away.
+                    var current = $modelName.val().trim();
+                    if (!current || models.indexOf(current) === -1) $modelName.val(models[0]);
+                    // Show the fetched list as clickable chips (the datalist alone is filtered by
+                    // the input's current text, which can hide every option).
+                    $fetchedChips.empty();
+                    models.forEach(function (m) {
+                        $('<button type="button" class="chip">').text(m).on('click', function () {
+                            $modelName.val(m);
+                        }).appendTo($fetchedChips);
+                    });
+                    $fetchedModels.removeClass('hidden');
                     applyContextWindow(res.contextWindow);
-                    toast(models.length + ' model' + (models.length === 1 ? '' : 's') + ' fetched — see the model-name suggestions.');
+                    toast(models.length + ' model' + (models.length === 1 ? '' : 's') + ' fetched — click one below the buttons or pick from the model-name suggestions.');
                 })
                 .catch(function (err) { modalError(err.message); })
                 .then(function () { $fetchBtn.prop('disabled', false); });
@@ -1422,11 +1444,15 @@
 
         function fetchModelInfo() {
             if (!$url.val().trim()) { modalError('Upstream URL is required.'); return; }
-            if (!$modelName.val().trim()) { modalError('Upstream model name is required.'); return; }
+            if (!$modelName.val().trim()) { modalError('Select a model first — use "Fetch models" to list what the upstream serves, or type the model name.'); return; }
             $infoBtn.prop('disabled', true);
             api('POST', '/api/mappings/model-info', probeBody($modelName.val().trim()))
                 .then(function (res) {
-                    $modelInfo.find('pre').text(prettyJson(res.body) + '\n\nHTTP ' + res.statusCode);
+                    var text = prettyJson(res.body);
+                    // An empty body with no status means the probe never reached the upstream
+                    // (unreachable host or timeout); say so instead of showing a bare "HTTP 0".
+                    if (!text && !res.statusCode) text = 'Upstream unreachable or timed out — check the URL and that the server is running.';
+                    $modelInfo.find('pre').text(text + '\n\nHTTP ' + res.statusCode);
                     $modelInfo.prop('open', true);
                     applyContextWindow(res.contextWindow);
                 })

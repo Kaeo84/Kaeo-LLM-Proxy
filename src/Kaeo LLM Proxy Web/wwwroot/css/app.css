@@ -411,6 +411,21 @@ table.traffic-table td:first-child { font-weight: 600; }
     white-space: pre-wrap;
     word-break: break-word;
 }
+/* Fetched upstream models shown as clickable chips. The model-name datalist filters its options
+   by whatever text is already in the input, so a name left over from a previous edit can hide the
+   entire fetched list and make "Fetch models" look broken; the chips keep every fetched model
+   visible and one click away regardless of what is typed. */
+.fetched-models .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.fetched-models .chip {
+    padding: 3px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--bg-inset);
+    color: var(--fg);
+    font-size: 12px;
+    cursor: pointer;
+}
+.fetched-models .chip:hover { border-color: var(--accent); color: var(--accent); }
 @media (max-width: 720px) {
     .field-grid.cols-2 { grid-template-columns: minmax(0, 1fr); }
 }
