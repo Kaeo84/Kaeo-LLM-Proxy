@@ -64,6 +64,7 @@ internal static partial class DashboardEndpoints
         MapWebDashboard(app, controller);
         MapLogs(app, controller);
         MapObservability(app, controller);
+        MapHeartbeat(app, controller);
         MapUsage(app, controller);
         MapStats(app, controller);
         MapTraffic(app, controller);

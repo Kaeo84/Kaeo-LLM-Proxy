@@ -1293,6 +1293,75 @@ public sealed class WebDashboardEndpointTests
     }
 
     [Fact]
+    public async Task Heartbeat_ReturnsPerModelRows_WithIntervalAndDiscoveryState()
+    {
+        await using Bundle b = await CreateBundleAsync(configureSettings: s =>
+        {
+            s.HeartbeatIntervalSeconds = 42;
+            s.EnableModelAutoDiscovery = false;
+        });
+
+        HttpResponseMessage created = await b.Client.PostAsJsonAsync("/api/mappings", new ModelMapping
+        {
+            ProxyName = "hb-model",
+            ModelName = "upstream-hb",
+            UpstreamUrl = "http://localhost:1",
+            EnableHeartbeats = true,
+            EnableSseKeepAlive = true,
+        });
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
+
+        // Record one successful probe and one keep-alive frame under the upstream model name; the
+        // endpoint must merge the snapshot onto the mapping's row (which reports the proxy name).
+        b.Controller.Stats.RecordHeartbeatProbeSuccess("upstream-hb");
+        b.Controller.Stats.IncrementSseKeepAlive("upstream-hb");
+
+        using JsonDocument doc = JsonDocument.Parse(await b.Client.GetStringAsync("/api/heartbeat"));
+        JsonElement root = doc.RootElement;
+
+        Assert.Equal(42, root.GetProperty("heartbeatIntervalSeconds").GetInt32());
+        Assert.Equal(5, root.GetProperty("minIntervalSeconds").GetInt32());
+        Assert.Equal(3600, root.GetProperty("maxIntervalSeconds").GetInt32());
+        Assert.False(root.GetProperty("discovery").GetProperty("enabled").GetBoolean());
+
+        JsonElement row = Assert.Single(root.GetProperty("rows").EnumerateArray());
+        Assert.Equal("hb-model", row.GetProperty("model").GetString());
+        Assert.True(row.GetProperty("pingEnabled").GetBoolean());
+        Assert.True(row.GetProperty("keepAliveEnabled").GetBoolean());
+        Assert.Equal(1, row.GetProperty("pings").GetInt64());
+        Assert.Equal(0, row.GetProperty("pingFailures").GetInt64());
+        Assert.Equal(1, row.GetProperty("keepAlivesSent").GetInt64());
+        Assert.True(row.TryGetProperty("lastPingUtc", out _));
+        Assert.True(row.TryGetProperty("lastKeepAliveUtc", out _));
+    }
+
+    [Fact]
+    public async Task Heartbeat_Reset_ClearsTheCounters()
+    {
+        await using Bundle b = await CreateBundleAsync();
+
+        // An unmapped name that still reported counters shows up as its own active row, exactly
+        // like the Windows tab's leftover-snapshot rows.
+        b.Controller.Stats.RecordHeartbeatProbeSuccess("ghost-model");
+        b.Controller.Stats.IncrementSseKeepAlive("ghost-model");
+
+        using (JsonDocument before = JsonDocument.Parse(await b.Client.GetStringAsync("/api/heartbeat")))
+        {
+            JsonElement row = Assert.Single(before.RootElement.GetProperty("rows").EnumerateArray());
+            Assert.Equal("ghost-model", row.GetProperty("model").GetString());
+            Assert.Equal(1, row.GetProperty("pings").GetInt64());
+            Assert.Equal(1, row.GetProperty("keepAlivesSent").GetInt64());
+        }
+
+        HttpResponseMessage reset = await b.Client.PostAsync("/api/heartbeat/reset", content: null);
+        Assert.Equal(HttpStatusCode.OK, reset.StatusCode);
+
+        using JsonDocument after = JsonDocument.Parse(await b.Client.GetStringAsync("/api/heartbeat"));
+        // The counters are gone, and with no mappings left the row list is empty.
+        Assert.Empty(after.RootElement.GetProperty("rows").EnumerateArray());
+    }
+
+    [Fact]
     public async Task Mappings_WebSave_ClearsDiscoveryBookkeeping_SoAManualEditWins()
     {
         await using Bundle b = await CreateBundleAsync();

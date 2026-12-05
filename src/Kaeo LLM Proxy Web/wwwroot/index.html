@@ -34,6 +34,31 @@
             <div id="status-cards" class="cards"></div>
             <h2>Traffic <span class="muted heading-note">(last 12 hours)</span></h2>
             <div id="stats-tables"></div>
+
+            <div class="heartbeat-head">
+                <h2>Heartbeats</h2>
+                <div class="heartbeat-controls">
+                    <label>Auto-update
+                        <select id="heartbeat-refresh" class="refresh-select">
+                            <option value="0">Manual</option>
+                            <option value="5">5s</option>
+                            <option value="10">10s</option>
+                            <option value="30">30s</option>
+                            <option value="60">60s</option>
+                        </select>
+                    </label>
+                    <button id="btn-refresh-heartbeats" type="button">Update</button>
+                    <button id="btn-reset-heartbeats" type="button">Reset counters</button>
+                </div>
+            </div>
+            <div id="heartbeat-interval-wrap" class="heartbeat-settings">
+                <label>Heartbeat interval (seconds)
+                    <input id="heartbeat-interval-input" type="number" min="5" max="3600" step="1">
+                </label>
+                <button id="btn-save-heartbeat-interval" type="button">Save</button>
+                <span id="heartbeat-discovery-status" class="muted"></span>
+            </div>
+            <div id="heartbeat-grids"></div>
         </section>
 
         <section id="tab-requests" class="tab">

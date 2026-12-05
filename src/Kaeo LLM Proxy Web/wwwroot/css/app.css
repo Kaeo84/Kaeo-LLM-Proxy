@@ -390,6 +390,22 @@ table.traffic-table td:first-child { width: 13%; }
 table.traffic-table td:first-child { font-weight: 600; }
 .heading-note { font-size: 12px; font-weight: 400; text-transform: none; letter-spacing: 0; }
 
+/* ---- heartbeat section (dashboard) ---- */
+/* Mirrors the Windows Heartbeats tab: a heading with its own controls, an interval row, then the
+   two counter grids stacked. Themed entirely through the CSS variables so it follows the scheme. */
+.heartbeat-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.heartbeat-head h2 { margin: 20px 0 8px; }
+.heartbeat-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.heartbeat-controls label { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.heartbeat-settings { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 10px; }
+.heartbeat-settings label { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.heartbeat-settings input { width: 90px; }
+#heartbeat-grids h3 { font-size: 13px; margin: 14px 0 6px; }
+#heartbeat-grids .table-wrap { margin-bottom: 4px; }
+/* Disabled rows recede; a model that has only ever failed is the one that needs attention. */
+#heartbeat-grids tr.muted-row td { color: var(--fg-muted); }
+#heartbeat-grids tr.error-row td { color: var(--err); }
+
 /* Wide editor dialogs (Edit model, MCP settings): two-column field grid inside sections,
    checkbox rows for flag enums, and a scrollable pre for the Model info JSON. */
 .mapping-dialog fieldset.group { margin: 0 0 12px; }

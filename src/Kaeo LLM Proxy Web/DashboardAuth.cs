@@ -215,10 +215,12 @@ internal static class DashboardAuth
             return DashboardCapability.ManageSettings;
 
         // Model and MCP lifecycle controls share one capability: they are the same "press the
-        // buttons on the dashboard" trust level.
+        // buttons on the dashboard" trust level. Resetting the heartbeat counters is the same
+        // kind of operational control, so writes under /api/heartbeat join this group.
         if (path.StartsWith("/api/proxy/", StringComparison.OrdinalIgnoreCase)
             || path.StartsWith("/api/webdashboard/", StringComparison.OrdinalIgnoreCase)
-            || (path.StartsWith("/api/mcp/", StringComparison.OrdinalIgnoreCase) && write))
+            || (path.StartsWith("/api/mcp/", StringComparison.OrdinalIgnoreCase) && write)
+            || (path.StartsWith("/api/heartbeat/", StringComparison.OrdinalIgnoreCase) && write))
         {
             return DashboardCapability.DashboardControl;
         }
@@ -278,6 +280,7 @@ internal static class DashboardAuth
         if (path.Equals("/api/status", StringComparison.OrdinalIgnoreCase)
             || path.Equals("/api/stats", StringComparison.OrdinalIgnoreCase)
             || path.Equals("/api/traffic", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/api/heartbeat", StringComparison.OrdinalIgnoreCase)
             || path.Equals("/api/mcp", StringComparison.OrdinalIgnoreCase))
         {
             return DashboardCapability.ViewDashboard;

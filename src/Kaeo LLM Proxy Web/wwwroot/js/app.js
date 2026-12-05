@@ -6,9 +6,13 @@
     // ------------------------------------------------------------------ utilities
     var THEME_STORAGE = 'kaeo.dashboard.theme';
 
-    // Both log views default to manual refresh; the chosen interval is remembered per view so a
-    // reload of the page keeps the cadence the user picked.
-    var REFRESH_STORAGE = { requests: 'kaeo.dashboard.refresh.requests', syslog: 'kaeo.dashboard.refresh.syslog' };
+    // The log views and the dashboard's heartbeat section default to manual refresh; the chosen
+    // interval is remembered per view so a reload of the page keeps the cadence the user picked.
+    var REFRESH_STORAGE = {
+        requests: 'kaeo.dashboard.refresh.requests',
+        syslog: 'kaeo.dashboard.refresh.syslog',
+        heartbeat: 'kaeo.dashboard.refresh.heartbeat'
+    };
 
     function readRefreshSeconds(key) {
         try {
@@ -263,6 +267,11 @@
         $('#btn-add-mapping, #btn-remove-mapping, #btn-duplicate-mapping, #btn-configure-mapping, ' +
             '#btn-toggle-mapping, #btn-discover-models').toggle(can('ManageModels'));
 
+        // The heartbeat interval is a settings write and the counter reset is a control action, so
+        // each stays hidden unless the caller's roles carry the matching capability.
+        $('#heartbeat-interval-wrap').toggle(can('ManageSettings'));
+        $('#btn-reset-heartbeats').toggle(can('DashboardControl'));
+
         if (allowed.length && allowed.indexOf(activeTab) < 0) {
             var next = allowed.indexOf('requests') >= 0 ? 'requests' : allowed[0];
             location.hash = '#' + next;
@@ -516,7 +525,124 @@
         $wrap.append($('<div class="table-wrap">').append($table.append($tbody)));
     }
 
-    loaders.dashboard = refreshDashboard;
+    // ------------------------------------------------------------------ heartbeat section
+    // The dashboard's Heartbeats block mirrors the Windows Heartbeats tab: per-model liveness
+    // pings and SSE keep-alive counters, the ping interval, and the auto-discovery status line.
+    // It has its own Update button and auto-update cadence, independent of the 3-second status
+    // poll, because the counters only move when a probe or a keep-alive frame runs.
+    function loadHeartbeats() {
+        return api('GET', '/api/heartbeat', undefined, { silent: true })
+            .then(renderHeartbeats)
+            .catch(function () { /* the connection pill already reports a dead API */ });
+    }
+
+    function fmtHeartbeatTime(value) {
+        if (!value) return '—';
+        var d = new Date(value);
+        return isNaN(d.getTime()) ? '—' : d.toLocaleString();
+    }
+
+    // Newest-first ordering with a model-name tiebreak, matching the Windows grids.
+    function heartbeatSortDesc(field) {
+        return function (a, b) {
+            var at = a[field] ? Date.parse(a[field]) : 0;
+            var bt = b[field] ? Date.parse(b[field]) : 0;
+            if (at !== bt) return bt - at;
+            return String(a.model).localeCompare(String(b.model), undefined, { sensitivity: 'base' });
+        };
+    }
+
+    function renderHeartbeats(data) {
+        data = data || {};
+
+        // The interval box is an input, so auto-update must not clobber a half-typed value.
+        var $interval = $('#heartbeat-interval-input');
+        if (document.activeElement !== $interval[0]) {
+            $interval.val(data.heartbeatIntervalSeconds)
+                .attr('min', data.minIntervalSeconds || 5)
+                .attr('max', data.maxIntervalSeconds || 3600);
+        }
+
+        var discovery = data.discovery || {};
+        var statusText;
+        if (!discovery.enabled) {
+            statusText = 'Auto-discovery is off.';
+        } else if (!discovery.lastScanUtc) {
+            statusText = 'Auto-discovery has not scanned yet.';
+        } else {
+            statusText = 'Last scan ' + new Date(discovery.lastScanUtc).toLocaleString() + ': ' +
+                describeDiscovery(discovery.lastResult) + '.';
+        }
+        $('#heartbeat-discovery-status').text(statusText).attr('title',
+            discovery.lastResult && discovery.lastResult.messages ? discovery.lastResult.messages.join('\n') : '');
+
+        var rows = data.rows || [];
+        var $wrap = $('#heartbeat-grids').empty();
+
+        // Heartbeat pings grid — "is the model up?"
+        var $pings = $('<table>').append($('<thead>').append($('<tr>')
+            .append('<th>Model</th><th>Enabled</th><th>Last status</th><th class="num">Pings</th>'
+                + '<th class="num">Failures</th><th>Last ping</th><th>Last error</th>')));
+        var $pingsBody = $('<tbody>');
+        rows.slice().sort(heartbeatSortDesc('lastPingUtc')).forEach(function (row) {
+            // Mirrors the Windows colouring: a model that has only ever failed is the one that
+            // needs attention, so it gets the error colour; a disabled model stays greyed out.
+            var failing = row.pingFailures > 0 && !row.pings;
+            $pingsBody.append($('<tr>')
+                .toggleClass('muted-row', !row.pingEnabled)
+                .toggleClass('error-row', !!failing)
+                .append($('<td>').text(row.model))
+                .append($('<td>').text(row.pingEnabled ? 'Yes' : 'No'))
+                .append($('<td>').text(row.lastStatus || '—'))
+                .append($('<td class="num">').text(fmt(row.pings)))
+                .append($('<td class="num">').text(fmt(row.pingFailures)))
+                .append($('<td>').text(fmtHeartbeatTime(row.lastPingUtc)))
+                .append($('<td class="truncate">').attr('title', row.lastError || '').text(row.lastError || '—')));
+        });
+        $wrap.append($('<h3>').text('Heartbeat pings (is the model up?)'))
+            .append($('<div class="table-wrap">').append($pings.append($pingsBody)));
+
+        // SSE keep-alive grid — frames sent to hold streaming chat sessions open.
+        var $ka = $('<table>').append($('<thead>').append($('<tr>')
+            .append('<th>Model</th><th>Enabled</th><th class="num">Keep-alives sent</th><th>Last keep-alive</th>')));
+        var $kaBody = $('<tbody>');
+        rows.slice().sort(heartbeatSortDesc('lastKeepAliveUtc')).forEach(function (row) {
+            $kaBody.append($('<tr>')
+                .toggleClass('muted-row', !row.keepAliveEnabled)
+                .append($('<td>').text(row.model))
+                .append($('<td>').text(row.keepAliveEnabled ? 'Yes' : 'No'))
+                .append($('<td class="num">').text(fmt(row.keepAlivesSent)))
+                .append($('<td>').text(fmtHeartbeatTime(row.lastKeepAliveUtc))));
+        });
+        $wrap.append($('<h3>').text('SSE keep-alives (streaming sessions held open)'))
+            .append($('<div class="table-wrap">').append($ka.append($kaBody)));
+
+        if (!rows.length) {
+            $wrap.append($('<p class="muted">').text('No models are configured yet, so there is nothing to heartbeat.'));
+        }
+    }
+
+    function saveHeartbeatInterval() {
+        var input = document.getElementById('heartbeat-interval-input');
+        var value = parseInt(input.value, 10);
+        var min = parseInt(input.min, 10) || 5;
+        var max = parseInt(input.max, 10) || 3600;
+        if (!isFinite(value) || value < min || value > max) {
+            toast('Heartbeat interval must be a number between ' + min + ' and ' + max + ' seconds.', true);
+            return;
+        }
+        api('PUT', '/api/settings', { heartbeatIntervalSeconds: value }).then(function () {
+            toast('Heartbeat interval saved.');
+            loadHeartbeats();
+        }).catch(function () { /* api() already surfaced the error */ });
+    }
+
+    // The heartbeat section loads once when the tab is activated; after that its own auto-update
+    // dropdown (or the Update button) drives further refreshes.
+    loaders.dashboard = function () {
+        refreshDashboard();
+        loadHeartbeats();
+    };
 
     // ------------------------------------------------------------------ requests tab
     // The table is a window into the server-side log, not a copy of it. Pages come from the
@@ -3006,6 +3132,7 @@
     var lastLogPoll = 0;
     var lastStreamPoll = 0;
     var lastSyslogPoll = 0;
+    var lastHeartbeatPoll = 0;
 
     // Manual is the default for both log views, so nothing is fetched until the user asks for it
     // or picks an interval. The status card keeps its own fixed 3-second cadence.
@@ -3033,6 +3160,14 @@
         if (activeTab === 'syslog' && syslogInterval > 0 && now - lastSyslogPoll >= syslogInterval) {
             lastSyslogPoll = now;
             loadSyslog();
+        }
+
+        // The heartbeat section keeps its own cadence (its dropdown), separate from the fixed
+        // 3-second status poll above.
+        var heartbeatInterval = readRefreshSeconds(REFRESH_STORAGE.heartbeat) * 1000;
+        if (activeTab === 'dashboard' && heartbeatInterval > 0 && now - lastHeartbeatPoll >= heartbeatInterval) {
+            lastHeartbeatPoll = now;
+            loadHeartbeats();
         }
     }, 500);
 
@@ -3103,6 +3238,18 @@
             clearTimeout(syslogSearchTimer);
             syslogSearchTimer = setTimeout(loadSyslog, 300);
         });
+
+        // Heartbeat section controls. The auto-update cadence is remembered per view like the logs.
+        $('#heartbeat-refresh').val(String(readRefreshSeconds(REFRESH_STORAGE.heartbeat)))
+            .on('change', function () { writeRefreshSeconds(REFRESH_STORAGE.heartbeat, parseInt(this.value, 10) || 0); });
+        $('#btn-refresh-heartbeats').on('click', loadHeartbeats);
+        $('#btn-reset-heartbeats').on('click', function () {
+            api('POST', '/api/heartbeat/reset', {}).then(function () {
+                toast('Heartbeat counters reset.');
+                loadHeartbeats();
+            });
+        });
+        $('#btn-save-heartbeat-interval').on('click', saveHeartbeatInterval);
 
         // Virtual rendering + continuous scroll: re-render the visible slice on scroll (rAF-
         // throttled) and fetch the next database page as the reader nears the end.
