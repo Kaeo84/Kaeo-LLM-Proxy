@@ -18,6 +18,18 @@ internal sealed class ModuleToggle
 }
 
 /// <summary>
+/// Instruction set create/update payload for the Instructions tab. Name and Instructions are
+/// required; Description is optional. On update the route's {name} identifies the set and the
+/// payload's Name may rename it.
+/// </summary>
+internal sealed class InstructionSetWrite
+{
+    public string Name { get; set; } = "";
+    public string? Description { get; set; }
+    public string Instructions { get; set; } = "";
+}
+
+/// <summary>
 /// Partial settings update. Only non-null fields are applied; everything else is left untouched.
 /// Deliberately excludes passphrase, credentials, and other secret material.
 /// </summary>

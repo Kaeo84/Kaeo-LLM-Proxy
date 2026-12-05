@@ -191,6 +191,7 @@
         syslog: 'Admin',
         usage: 'ViewUsage',
         models: ['ManageModels', 'ViewModels', 'ViewOwnModels'],
+        instructions: 'ManageSettings',
         credentials: 'ManageSettings',
         users: 'ManageUsers',
         settings: 'ManageSettings',
@@ -1910,6 +1911,86 @@
 
     loaders.credentials = loadCredentials;
 
+    // ------------------------------------------------------------------ instructions tab
+    function loadInstructions() {
+        api('GET', '/api/instructions').then(function (list) {
+            var $tbody = $('#instruction-table tbody').empty();
+            if (!list.length) {
+                $tbody.append($('<tr>').append($('<td colspan="3" class="muted">').text('No instruction sets configured.')));
+                return;
+            }
+            list.forEach(function (s) {
+                var $preview = $('<button type="button">').text('Preview').on('click', function () {
+                    openModal('Instruction set: ' + s.name,
+                        $('<div class="field">')
+                            .append($('<label>').text('Instructions'))
+                            .append($('<pre class="tc-response">').text(s.instructions || '(empty)')),
+                        [{ label: 'Close' }], true);
+                });
+                var $edit = $('<button type="button">').text('Edit').on('click', function () { instructionDialog(s); });
+                var $del = $('<button type="button" class="danger">').text('Delete').on('click', function () {
+                    confirmDialog('Delete instruction set',
+                        'Delete instruction set "' + s.name + '"? Models referencing it will lose the instruction set.',
+                        function () {
+                            api('DELETE', '/api/instructions/' + encodeURIComponent(s.name)).then(function (res) {
+                                toast('Instruction set deleted.' + (res && res.clearedMappings ? ' Cleared from ' + res.clearedMappings + ' model(s).' : ''));
+                                loadInstructions();
+                            });
+                        });
+                });
+                $tbody.append($('<tr>')
+                    .append($('<td>').text(s.name))
+                    .append($('<td>').text(s.description || '\u2014'))
+                    .append($('<td>').append($preview).append(' ').append($edit).append(' ').append($del)));
+            });
+        });
+    }
+
+    // Mirrors the Windows InstructionSetDialog: name and instructions are required, description is
+    // optional, and renaming a set follows every model that referenced the old name (the server
+    // rewrites those references, so the Models tab shows the new name on its next load).
+    function instructionDialog(existing) {
+        var $body = $('<div>');
+        function field(label, $input, hint) {
+            var $f = $('<div class="field">').append($('<label>').text(label)).append($input);
+            if (hint) $f.append($('<span class="hint">').text(hint));
+            $body.append($f);
+            return $input;
+        }
+        var editing = !!existing;
+        var $name = field('Name', $('<input type="text">').val(editing ? existing.name : ''),
+            editing ? 'Renaming updates every model that references this set.' : null);
+        var $description = field('Description', $('<input type="text">').val(editing ? (existing.description || '') : ''));
+        var $instructions = field('Instructions', $('<textarea rows="12" spellcheck="false">').val(editing ? existing.instructions : ''));
+
+        function save() {
+            var name = $name.val().trim();
+            if (!name) { modalError('Name is required.'); return; }
+            var instructions = $instructions.val().trim();
+            if (!instructions) { modalError('Instructions text is required.'); return; }
+            var payload = {
+                name: name,
+                description: $description.val().trim() || null,
+                instructions: instructions
+            };
+            var request = editing
+                ? api('PUT', '/api/instructions/' + encodeURIComponent(existing.name), payload)
+                : api('POST', '/api/instructions', payload);
+            request.then(function () {
+                closeModal();
+                toast(editing ? 'Instruction set updated.' : 'Instruction set added.');
+                loadInstructions();
+            }).catch(function (err) { modalError(err.message); });
+        }
+
+        openModal(editing ? 'Edit instruction set' : 'Add instruction set', $body, [
+            { label: 'Cancel' },
+            { label: 'Save', cls: 'primary', onClick: save }
+        ], true);
+    }
+
+    loaders.instructions = loadInstructions;
+
     // ------------------------------------------------------------------ modules (rendered inside the MCP tab)
     function loadModules() {
         api('GET', '/api/modules').then(function (list) {
@@ -3389,6 +3470,8 @@
             selectMapping(Number($(this).attr('data-id')));
             configureSelectedMapping();
         });
+        $('#btn-add-instruction').on('click', function () { instructionDialog(); });
+        $('#btn-refresh-instructions').on('click', loadInstructions);
         $('#btn-add-credential').on('click', function () { credentialDialog(); });
         $('#btn-refresh-credentials').on('click', loadCredentials);
         $('#btn-refresh-modules').on('click', loadModules);

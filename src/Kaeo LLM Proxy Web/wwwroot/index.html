@@ -15,6 +15,7 @@
             <a href="#syslog" data-tab="syslog">Sys Log</a>
             <a href="#usage" data-tab="usage">Usage</a>
             <a href="#models" data-tab="models">Models</a>
+            <a href="#instructions" data-tab="instructions">Instructions</a>
             <a href="#credentials" data-tab="credentials">Credentials</a>
             <a href="#users" data-tab="users">Users</a>
             <a href="#testconsole" data-tab="testconsole">Test Console</a>
@@ -242,6 +243,22 @@
                             <th>Enabled</th><th>Proxy name</th><th>Upstream model</th><th>Instruction set</th>
                             <th>Type</th><th>Credential</th><th>Hidden</th><th>Auto</th>
                         </tr>
+                    </thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+        </section>
+
+        <section id="tab-instructions" class="tab">
+            <div class="toolbar">
+                <button id="btn-add-instruction" type="button" class="primary">Add instruction set</button>
+                <button id="btn-refresh-instructions" type="button">Refresh</button>
+                <span class="muted">Instruction sets are injected into requests for the models that select them. Changes apply immediately &mdash; no restart needed.</span>
+            </div>
+            <div class="table-wrap table-fill">
+                <table id="instruction-table">
+                    <thead>
+                        <tr><th>Name</th><th>Description</th><th></th></tr>
                     </thead>
                     <tbody></tbody>
                 </table>
