@@ -3540,6 +3540,8 @@ internal partial class MainForm : Form
         {
             _database.SaveInstructionSets(_settings.InstructionSets);
             _settings.Save();
+            // Republish so the running proxy picks the change up immediately, without a restart.
+            _handler.UpdateSettings(_settings);
             return true;
         }, () => _settings.InstructionSets.Remove(newSet));
         RefreshInstructionsList();
@@ -3592,6 +3594,8 @@ internal partial class MainForm : Form
             _settings.Save();
             _database.SaveInstructionSets(_settings.InstructionSets);
             _database.SaveModelMappings(_settings.ModelMappings);
+            // Republish so the running proxy picks the edit (or rename) up immediately.
+            _handler.UpdateSettings(_settings);
             return true;
         }, () =>
         {
@@ -3668,6 +3672,8 @@ internal partial class MainForm : Form
             _database.SaveInstructionSets(_settings.InstructionSets);
             _database.SaveModelMappings(_settings.ModelMappings);
             _settings.Save();
+            // Republish so the running proxy stops injecting the removed set immediately.
+            _handler.UpdateSettings(_settings);
             return true;
         }, () =>
         {

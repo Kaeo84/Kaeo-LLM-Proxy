@@ -204,6 +204,149 @@ public sealed class WebInstructionsEndpointTests
         Assert.Equal(HttpStatusCode.Unauthorized, (await b.Anonymous.DeleteAsync("/api/instructions/X")).StatusCode);
     }
 
+    /// <summary>
+    /// The end-to-end guarantee: an instruction set created and assigned to a model while the proxy
+    /// is already running must be injected into the upstream-bound request without a restart. The
+    /// assertion is on the bytes the stub upstream actually receives, not on in-memory state.
+    /// </summary>
+    [Fact]
+    public async Task Instructions_AssignedToAModel_AreInjectedIntoUpstreamRequestsWithoutRestart()
+    {
+        await using Bundle b = await CreateBundleAsync();
+        using BodyCapturingUpstream upstream = BodyCapturingUpstream.StartOnFreePort();
+
+        // Start the proxy first: everything below happens while it is already serving.
+        b.Controller.StartProxy();
+        string proxyBase = $"http://localhost:{b.Controller.Settings.ListenPort}";
+
+        HttpResponseMessage createdSet = await b.Client.PostAsJsonAsync("/api/instructions", new
+        {
+            name = "Pirate",
+            instructions = "Always answer like a pirate.",
+        });
+        Assert.Equal(HttpStatusCode.OK, createdSet.StatusCode);
+
+        HttpResponseMessage createdMapping = await b.Client.PostAsJsonAsync("/api/mappings", new ModelMapping
+        {
+            ProxyName = "matey",
+            ModelName = "upstream-model",
+            UpstreamUrl = upstream.Url,
+            InstructionSetName = "Pirate",
+        });
+        Assert.Equal(HttpStatusCode.OK, createdMapping.StatusCode);
+
+        using HttpClient proxyClient = new();
+        HttpResponseMessage response = await proxyClient.PostAsJsonAsync($"{proxyBase}/v1/chat/completions", new
+        {
+            model = "matey",
+            messages = new object[] { new { role = "user", content = "Ahoy?" } },
+        });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        string? upstreamBody = upstream.LastChatCompletionsBody;
+        Assert.NotNull(upstreamBody);
+        Assert.Contains("Always answer like a pirate.", upstreamBody);
+
+        // Editing the text must reach the next request too, still without a restart.
+        HttpResponseMessage edited = await b.Client.PutAsJsonAsync("/api/instructions/Pirate", new
+        {
+            name = "Pirate",
+            instructions = "Always answer in rhyming pirate verse.",
+        });
+        Assert.Equal(HttpStatusCode.OK, edited.StatusCode);
+
+        HttpResponseMessage second = await proxyClient.PostAsJsonAsync($"{proxyBase}/v1/chat/completions", new
+        {
+            model = "matey",
+            messages = new object[] { new { role = "user", content = "Ahoy?" } },
+        });
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        Assert.Contains("Always answer in rhyming pirate verse.", upstream.LastChatCompletionsBody);
+    }
+
+    /// <summary>
+    /// Minimal OpenAI-compatible upstream that records the body of each /chat/completions call and
+    /// answers with a fixed completion, so a test can assert on what the proxy actually sent.
+    /// </summary>
+    private sealed class BodyCapturingUpstream : IDisposable
+    {
+        private readonly HttpListener _listener;
+        private readonly CancellationTokenSource _cts = new();
+
+        public string Url { get; }
+
+        /// <summary>Body of the most recent /chat/completions call, or null when none arrived yet.</summary>
+        public volatile string? LastChatCompletionsBody;
+
+        private BodyCapturingUpstream(int port)
+        {
+            Url = $"http://localhost:{port}/";
+            _listener = new HttpListener();
+            _listener.Prefixes.Add(Url);
+            _listener.Start();
+            _ = Task.Run(() => AcceptLoopAsync(_cts.Token));
+        }
+
+        public static BodyCapturingUpstream StartOnFreePort()
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                int port = GetFreePort();
+                try { return new BodyCapturingUpstream(port); }
+                catch (HttpListenerException) when (attempt < 4) { }
+            }
+        }
+
+        private async Task AcceptLoopAsync(CancellationToken ct)
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                HttpListenerContext context;
+                try { context = await _listener.GetContextAsync().WaitAsync(ct); }
+                catch (OperationCanceledException) { break; }
+                catch (HttpListenerException) { break; }
+                catch (ObjectDisposedException) { break; }
+
+                _ = HandleAsync(context);
+            }
+        }
+
+        private async Task HandleAsync(HttpListenerContext context)
+        {
+            try
+            {
+                using StreamReader reader = new(context.Request.InputStream, System.Text.Encoding.UTF8);
+                string body = await reader.ReadToEndAsync();
+                if (context.Request.RawUrl!.Contains("/chat/completions", StringComparison.OrdinalIgnoreCase))
+                    LastChatCompletionsBody = body;
+
+                const string completion = """
+                    {"id":"chatcmpl-1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"Arr!"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}
+                    """;
+                byte[] bytes = System.Text.Encoding.UTF8.GetBytes(completion);
+                context.Response.StatusCode = 200;
+                context.Response.ContentType = "application/json";
+                context.Response.ContentLength64 = bytes.Length;
+                await context.Response.OutputStream.WriteAsync(bytes);
+            }
+            catch (Exception)
+            {
+                // A torn-down listener may see the connection cut mid-request; nothing to assert.
+            }
+            finally
+            {
+                context.Response.Close();
+            }
+        }
+
+        public void Dispose()
+        {
+            _cts.Cancel();
+            _listener.Close();
+            _cts.Dispose();
+        }
+    }
+
     private static async Task<Bundle> CreateBundleAsync()
     {
         string dbDirectory = Path.Combine(Path.GetTempPath(), $"kaeo-instructions-{Guid.NewGuid():N}");
