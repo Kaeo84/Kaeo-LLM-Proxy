@@ -1,15 +1,14 @@
 using System.Text.Json;
 using Kaeo.LlmProxy.Core.Models;
-using Kaeo.LlmProxy.Infrastructure;
 
-namespace Kaeo.LlmProxy;
+namespace Kaeo.LlmProxy.Infrastructure;
 
 /// <summary>
 /// Best-effort, data-only capability detection for an upstream model. It queries upstream
 /// metadata endpoints (GET /v1/models/{id}, falling back to GET /v1/models) and infers
 /// capability tokens from explicit metadata fields plus conservative name heuristics. It never
 /// invokes the model (no chat/embedding/generation requests). Results are advisory: the user
-/// reviews and adjusts them in the Model Mapping dialog.
+/// reviews and adjusts them in the Model Mapping dialog or the web dashboard's model editor.
 /// </summary>
 internal static class CapabilityDetector
 {
@@ -88,9 +87,9 @@ internal static class CapabilityDetector
     }
 
     /// <summary>
-    /// Fetches the raw JSON of the model object from the upstream. Tries the single-model
-    /// endpoint first, then falls back to the list endpoint (Ollama and others do not support
-    /// GET /v1/models/{id}). Throws when neither yields the model.
+    /// Fetches the raw JSON of the model object from the upstream. Throws when the upstream
+    /// serves neither the single-model nor the list endpoint for it, so the caller can note
+    /// that detection fell back to name heuristics.
     /// </summary>
     private static async Task<string> FetchModelJsonAsync(
         string upstreamUrl, string modelId, string? apiKey, CancellationToken cancellationToken)

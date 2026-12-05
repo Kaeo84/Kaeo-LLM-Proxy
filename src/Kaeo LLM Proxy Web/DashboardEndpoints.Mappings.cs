@@ -128,6 +128,31 @@ internal static partial class DashboardEndpoints
             });
         });
 
+        // "Auto-Detect" for the Edit Model dialog: best-effort capability detection for one
+        // upstream model, mirroring the Windows dialog's button. Data-only probes (model
+        // metadata endpoints plus name heuristics); the model is never invoked.
+        app.MapPost("/api/mappings/detect-capabilities", async (UpstreamFetchWrite write, HttpContext context) =>
+        {
+            string? urlError = ValidateUpstreamUrl(write.UpstreamUrl);
+            if (urlError is not null)
+                return Results.BadRequest(new { error = urlError });
+            if (string.IsNullOrWhiteSpace(write.ModelId))
+                return Results.BadRequest(new { error = "Model id is required." });
+
+            string? apiKey = ResolveCredentialSecret(controller, write.CredentialName);
+            CapabilityDetectionResult result = await CapabilityDetector.DetectAsync(
+                write.UpstreamUrl.Trim(),
+                write.ModelId.Trim(),
+                apiKey,
+                context.RequestAborted);
+
+            return Results.Json(new
+            {
+                capabilities = result.Capabilities,
+                summary = result.Summary,
+            });
+        });
+
         app.MapPost("/api/mappings", (ModelMapping mapping) =>
         {
             lock (AppSettings.ModelMappingsSyncRoot)

@@ -442,6 +442,23 @@ table.traffic-table td:first-child { font-weight: 600; }
     cursor: pointer;
 }
 .fetched-models .chip:hover { border-color: var(--accent); color: var(--accent); }
+
+/* Capability table in the model editor, mirroring the Windows dialog's Model Capabilities grid:
+   a toolbar (Auto-Detect / Set Defaults / Add / Remove) with a status line above a small
+   Capability + Enabled table. */
+.cap-toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+.cap-toolbar button { padding: 4px 12px; font-size: 12px; }
+.cap-status { flex: 1 1 220px; min-width: 0; }
+.cap-status.error { color: var(--err); }
+.cap-table { width: 100%; border-collapse: collapse; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.cap-table th, .cap-table td { padding: 4px 8px; border-bottom: 1px solid var(--border); white-space: normal; }
+.cap-table th { background: var(--bg-inset); font-size: 12px; text-align: left; }
+.cap-table tbody tr:last-child td { border-bottom: none; }
+.cap-table tbody tr { cursor: pointer; }
+.cap-table tbody tr:hover { background: var(--row-hover); }
+.cap-table tbody tr.selected { background: var(--row-hover); outline: 1px solid var(--accent); outline-offset: -1px; }
+.cap-table .cap-enabled-col { width: 70px; text-align: center; }
+.cap-table input[type="text"] { width: 100%; }
 @media (max-width: 720px) {
     .field-grid.cols-2 { grid-template-columns: minmax(0, 1fr); }
 }

@@ -1448,8 +1448,100 @@
 
         // ── Request shaping ──
         var $shaping = section('Request shaping');
-        var $instructionSet = field($shaping, 'Instruction set', $('<input type="text" list="instruction-set-names">').val(base.instructionSetName || ''), 'Optional named instruction set prepended to this model\'s requests.');
-        var $capabilities = field($shaping, 'Capabilities (comma-separated)', $('<input type="text">').val(listToText(base.capabilities)), 'Capability tokens advertised for this model, e.g. "tools, vision".');
+        // A dropdown with an explicit "None" entry (like the Windows dialog) instead of a blank
+        // text box, so "no instruction set" reads as a deliberate choice rather than a GUI fail.
+        var $instructionSet = selectField($shaping, 'Instruction set', [['', 'None']], base.instructionSetName, '', 'Optional named instruction set prepended to this model\'s requests.');
+
+        // Capability table mirroring the Windows dialog: Auto-Detect / Set Defaults / Add /
+        // Remove over a small Capability + Enabled grid, instead of a comma-separated text box.
+        var CAPABILITY_TOKENS = ['text', 'chat', 'reasoning', 'vision', 'audio', 'function_calling', 'embeddings', 'code', 'image_generation'];
+        var CAPABILITY_DEFAULTS = ['text', 'chat', 'function_calling'];
+        var CAP_STATUS_DEFAULT = 'Auto-Detect from the model, Add a known capability from the dropdown, or type a custom one. Tick Enabled to advertise it.';
+
+        var $capField = $('<div class="field span-2">').append($('<label>').text('Capabilities'));
+        var $capStatus = $('<span class="hint cap-status">').text(CAP_STATUS_DEFAULT);
+        var $capDetectBtn = $('<button type="button">').text('Auto-Detect');
+        var $capDefaultsBtn = $('<button type="button">').text('Set Defaults');
+        var $capAddBtn = $('<button type="button">').text('Add');
+        var $capRemoveBtn = $('<button type="button">').text('Remove');
+        var $capToolbar = $('<div class="cap-toolbar">').append($capDetectBtn).append($capDefaultsBtn).append($capAddBtn).append($capRemoveBtn).append($capStatus);
+        var $capTable = $('<table class="cap-table"><thead><tr><th>Capability</th><th class="cap-enabled-col">Enabled</th></tr></thead><tbody></tbody></table>');
+        var $capBody = $capTable.find('tbody');
+        $capField.append($capToolbar).append($capTable)
+            .append($('<span class="hint">').text('Capability tokens advertised for this model. Only ticked rows are saved.'));
+        $shaping.append($capField);
+
+        function setCapStatus(text, isError) {
+            $capStatus.text(text || CAP_STATUS_DEFAULT).toggleClass('error', !!isError);
+        }
+        function capAddRow(token, enabled) {
+            var $input = $('<input type="text" list="capability-tokens">').val(token || '');
+            var $cb = $('<input type="checkbox">').prop('checked', enabled !== false);
+            var $row = $('<tr>').append($('<td>').append($input)).append($('<td class="cap-enabled-col">').append($cb));
+            $row.on('click', function () {
+                $capBody.children('tr').removeClass('selected');
+                $row.addClass('selected');
+            });
+            $capBody.append($row);
+            return $row;
+        }
+        function capSetRows(tokens) {
+            $capBody.empty();
+            (tokens || []).forEach(function (t) { capAddRow(t, true); });
+        }
+        function capCollect() {
+            var tokens = [];
+            $capBody.children('tr').each(function () {
+                var $row = $(this);
+                if (!$row.find('input[type="checkbox"]').prop('checked')) return;
+                var token = $row.find('input[type="text"]').val().trim();
+                if (token) tokens.push(token);
+            });
+            return tokens;
+        }
+        // Mirrors ModelCapabilities.Normalize: known tokens first in canonical order (canonical
+        // casing), then custom tokens in row order, deduped case-insensitively.
+        function capNormalize(tokens) {
+            var seen = {};
+            var ordered = [];
+            CAPABILITY_TOKENS.forEach(function (canonical) {
+                var key = canonical.toLowerCase();
+                tokens.forEach(function (t) {
+                    if (!seen[key] && t.toLowerCase() === key) { seen[key] = true; ordered.push(canonical); }
+                });
+            });
+            tokens.forEach(function (t) {
+                var key = t.toLowerCase();
+                if (!seen[key]) { seen[key] = true; ordered.push(t); }
+            });
+            return ordered;
+        }
+
+        $capDetectBtn.on('click', function () {
+            if (!$url.val().trim()) { modalError('Upstream URL is required to auto-detect capabilities.'); return; }
+            if (!$modelName.val().trim()) { modalError('Select a model first — use "Fetch models" to list what the upstream serves, or type the model name.'); return; }
+            $capDetectBtn.prop('disabled', true);
+            setCapStatus('Detecting capabilities…');
+            api('POST', '/api/mappings/detect-capabilities', probeBody($modelName.val().trim()))
+                .then(function (res) {
+                    capSetRows(res.capabilities || []);
+                    setCapStatus(res.summary || '');
+                })
+                .catch(function (err) { setCapStatus('Error: ' + err.message, true); })
+                .then(function () { $capDetectBtn.prop('disabled', false); });
+        });
+        $capDefaultsBtn.on('click', function () {
+            capSetRows(CAPABILITY_DEFAULTS);
+            setCapStatus('Set defaults: ' + CAPABILITY_DEFAULTS.join(', ') + '.');
+        });
+        $capAddBtn.on('click', function () { capAddRow('', true); });
+        $capRemoveBtn.on('click', function () {
+            var $selected = $capBody.children('tr.selected');
+            if ($selected.length) $selected.remove();
+            else $capBody.children('tr').last().remove();
+        });
+
+        (base.capabilities || []).forEach(function (t) { capAddRow(t, true); });
         var $enableApiTranslation = boolField($shaping, 'Enable API translation', base.enableApiTranslation, true, 'Translate between client wire formats (OpenAI ↔ Ollama ↔ Anthropic) and the upstream.');
         var $forwardClientAuthorization = boolField($shaping, 'Forward client authorization', base.forwardClientAuthorization, false, 'Pass the client\'s own Authorization header upstream instead of the stored credential.');
         var $enableCopilotCompatibility = boolField($shaping, 'Copilot compatibility', base.enableCopilotCompatibility, true, 'Apply GitHub Copilot-specific request compatibility fixes.');
@@ -1511,16 +1603,22 @@
         var $advanced = $('<textarea rows="12">').val(JSON.stringify(base, null, 2));
         $body.append($('<details>').append($('<summary>').text('All settings (JSON) — advanced fields preserved on save')).append($advanced));
         $body.append($('<datalist id="credential-names">'));
-        $body.append($('<datalist id="instruction-set-names">'));
         $body.append($('<datalist id="upstream-model-names">'));
+        var $capTokenList = $('<datalist id="capability-tokens">');
+        CAPABILITY_TOKENS.forEach(function (t) { $('<option>').val(t).appendTo($capTokenList); });
+        $body.append($capTokenList);
         api('GET', '/api/credentials', undefined, { silent: true }).then(function (creds) {
             (creds || []).forEach(function (c) { $('<option>').val(c.name).appendTo('#credential-names'); });
         }).catch(function () { /* datalist is a convenience only */ });
         api('GET', '/api/settings', undefined, { silent: true }).then(function (settings) {
             ((settings && settings.instructionSets) || []).forEach(function (set) {
-                $('<option>').val(set.name).text(set.description || '').appendTo('#instruction-set-names');
+                var exists = $instructionSet.children('option').filter(function () { return this.value === set.name; }).length > 0;
+                if (!exists) $('<option>').val(set.name).text(set.name).appendTo($instructionSet);
             });
-        }).catch(function () { /* datalist is a convenience only */ });
+            // Re-apply the stored name now that the options exist. A name that is no longer in
+            // the settings falls back to None, exactly like the Windows dialog's dropdown.
+            $instructionSet.val(base.instructionSetName || '');
+        }).catch(function () { /* the dropdown keeps just None */ });
 
         function probeBody(modelId) {
             return {
@@ -1611,8 +1709,8 @@
             merged.hidden = $hidden.prop('checked');
             merged.autoManaged = $autoManaged.prop('checked');
 
-            merged.instructionSetName = $instructionSet.val().trim() || null;
-            merged.capabilities = textToList($capabilities.val());
+            merged.instructionSetName = $instructionSet.val() || null;
+            merged.capabilities = capNormalize(capCollect());
             merged.enableApiTranslation = $enableApiTranslation.prop('checked');
             merged.forwardClientAuthorization = $forwardClientAuthorization.prop('checked');
             merged.enableCopilotCompatibility = $enableCopilotCompatibility.prop('checked');

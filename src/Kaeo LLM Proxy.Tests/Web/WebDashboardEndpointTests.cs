@@ -1252,6 +1252,49 @@ public sealed class WebDashboardEndpointTests
     }
 
     [Fact]
+    public async Task DetectCapabilities_FallsBackToNameHeuristics_WhenUpstreamIsUnreachable()
+    {
+        await using Bundle b = await CreateBundleAsync();
+
+        // Port 1 is never listening, so the metadata probe fails and detection must fall back to
+        // name heuristics — "vision-model" still detects as vision, with the fetch note in the summary.
+        HttpResponseMessage response = await b.Client.PostAsJsonAsync("/api/mappings/detect-capabilities", new
+        {
+            upstreamUrl = "http://127.0.0.1:1",
+            credentialName = (string?)null,
+            modelId = "vision-model",
+        });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using JsonDocument doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        JsonElement caps = doc.RootElement.GetProperty("capabilities");
+        Assert.Equal("vision", Assert.Single(caps.EnumerateArray()).GetString());
+        Assert.Contains("heuristics", doc.RootElement.GetProperty("summary").GetString());
+    }
+
+    [Fact]
+    public async Task DetectCapabilities_RejectsBadInput()
+    {
+        await using Bundle b = await CreateBundleAsync();
+
+        HttpResponseMessage badUrl = await b.Client.PostAsJsonAsync("/api/mappings/detect-capabilities", new
+        {
+            upstreamUrl = "localhost:8080",
+            credentialName = (string?)null,
+            modelId = "some-model",
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, badUrl.StatusCode);
+
+        HttpResponseMessage noModel = await b.Client.PostAsJsonAsync("/api/mappings/detect-capabilities", new
+        {
+            upstreamUrl = "http://127.0.0.1:1",
+            credentialName = (string?)null,
+            modelId = (string?)null,
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, noModel.StatusCode);
+    }
+
+    [Fact]
     public async Task MappingsDiscovery_ReportsTheSettingsAndTheLastScan()
     {
         await using Bundle b = await CreateBundleAsync(configureSettings: s =>
