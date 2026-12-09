@@ -1031,7 +1031,7 @@
                 ? liveCount + ' live, ' + historyCount + ' recent'
                 : 'none');
             if (!streamCache.length) {
-                $tbody.append($('<tr>').append($('<td colspan="9" class="muted">')
+                $tbody.append($('<tr>').append($('<td colspan="10" class="muted">')
                     .text('No streams in flight and none finished in the last 15 minutes.')));
                 return;
             }
@@ -1041,6 +1041,7 @@
                     .toggleClass('selected', s.requestId === selectedStreamId)
                     .append($('<td>').append($('<span class="pill">').addClass(streamStateClass(s.state)).text(s.state)))
                     .append($('<td>').text(new Date(s.startedUtc).toLocaleTimeString()))
+                    .append($('<td>').text(s.requestor || ''))
                     .append($('<td>').text(s.kind))
                     .append($('<td>').text(s.method))
                     .append($('<td>').text(s.path))

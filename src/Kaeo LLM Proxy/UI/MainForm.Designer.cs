@@ -750,14 +750,17 @@ partial class MainForm
         _tlpDashWeb.Name = "_tlpDashWeb";
         _tlpDashWeb.SetColumnSpan(_flpDashWebButtons, 2);
 
-        // _flpDashWebButtons
+        // _flpDashWebButtons — auto-sized to the button content, mirroring the MCP strip. Docking
+        // this panel Fill inside the auto-sized table cell let the buttons wrap to a second row
+        // that the row height never accounted for, clipping all but the first button.
         _flpDashWebButtons.AutoSize = true;
-        _flpDashWebButtons.AutoSizeMode = AutoSizeMode.GrowOnly;
+        _flpDashWebButtons.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        _flpDashWebButtons.FlowDirection = FlowDirection.LeftToRight;
+        _flpDashWebButtons.WrapContents = false;
         _flpDashWebButtons.Controls.Add(_btnDashWebStart);
         _flpDashWebButtons.Controls.Add(_btnDashWebStop);
         _flpDashWebButtons.Controls.Add(_btnDashWebRestart);
-        _flpDashWebButtons.Dock = DockStyle.Fill;
-        _flpDashWebButtons.Margin = new Padding(2, 6, 2, 0);
+        _flpDashWebButtons.Margin = new Padding(4, 8, 4, 4);
         _flpDashWebButtons.Name = "_flpDashWebButtons";
 
         _lblDashWebStatusCaption.Anchor = AnchorStyles.Left | AnchorStyles.Right;

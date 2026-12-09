@@ -69,10 +69,12 @@ internal static partial class DashboardEndpoints
         app.MapGet("/api/streams", () =>
         {
             StreamMonitor monitor = controller.StreamMonitor;
+            // Same requestor resolution the Requests table uses: user id → email local part.
+            Dictionary<int, string> aliases = BuildRequestorAliases(controller.Database.LoadProxyUsers());
             return Results.Json(new
             {
-                live = monitor.Snapshot().Select(s => ToStreamView(s, isLive: true)).ToList(),
-                history = monitor.RecentHistory().Select(s => ToStreamView(s, isLive: false)).ToList(),
+                live = monitor.Snapshot().Select(s => ToStreamView(s, isLive: true, aliases)).ToList(),
+                history = monitor.RecentHistory().Select(s => ToStreamView(s, isLive: false, aliases)).ToList(),
             });
         });
 
@@ -92,7 +94,8 @@ internal static partial class DashboardEndpoints
                 return Results.Json(new { error = "That stream is no longer available." },
                     statusCode: StatusCodes.Status404NotFound);
 
-            StreamView view = ToStreamView(snapshot, live is not null);
+            StreamView view = ToStreamView(snapshot, live is not null,
+                BuildRequestorAliases(controller.Database.LoadProxyUsers()));
             view.RawUpstreamText = snapshot.RawUpstreamText;
             view.ForwardedText = snapshot.ForwardedText;
             return Results.Json(view);
@@ -108,7 +111,8 @@ internal static partial class DashboardEndpoints
         });
     }
 
-    private static StreamView ToStreamView(StreamSnapshot snapshot, bool isLive) => new()
+    private static StreamView ToStreamView(StreamSnapshot snapshot, bool isLive,
+        IReadOnlyDictionary<int, string> requestorAliases) => new()
     {
         RequestId = snapshot.RequestId,
         Kind = snapshot.Kind.ToString(),
@@ -116,6 +120,10 @@ internal static partial class DashboardEndpoints
         Method = snapshot.Method,
         Path = snapshot.Path,
         Model = snapshot.Model,
+        UserId = snapshot.UserId,
+        Requestor = snapshot.UserId is int userId && requestorAliases.TryGetValue(userId, out string? alias)
+            ? alias
+            : null,
         StartedUtc = snapshot.StartedUtc,
         LastUpstreamActivityUtc = snapshot.LastUpstreamActivityUtc,
         LastClientActivityUtc = snapshot.LastClientActivityUtc,

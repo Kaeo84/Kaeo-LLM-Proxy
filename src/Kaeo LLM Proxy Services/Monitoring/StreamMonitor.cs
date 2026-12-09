@@ -44,6 +44,13 @@ internal sealed class StreamSnapshot
     public string Method { get; set; } = string.Empty;
     public string Path { get; set; } = string.Empty;
     public string Model { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The user who owns the API key that authenticated the stream's request, mirroring
+    /// <see cref="RequestLog.UserId"/>. Null when the stream is unattributed. The dashboard
+    /// resolves it to a display name at read time, the same way the Requests table does.
+    /// </summary>
+    public int? UserId { get; set; }
     public DateTime StartedUtc { get; set; }
     public DateTime LastUpstreamActivityUtc { get; set; }
     public DateTime LastClientActivityUtc { get; set; }
@@ -273,6 +280,7 @@ internal sealed class StreamMonitorSession : IDisposable
         Method = log.Method ?? string.Empty;
         Path = log.OllamaPath ?? string.Empty;
         Model = string.IsNullOrEmpty(log.OriginalModel) ? log.Model ?? string.Empty : log.OriginalModel;
+        UserId = log.UserId;
 
         StartedUtc = DateTime.UtcNow;
         _lastUpstreamActivityUtc = StartedUtc;
@@ -284,6 +292,7 @@ internal sealed class StreamMonitorSession : IDisposable
     public string Method { get; }
     public string Path { get; }
     public string Model { get; }
+    public int? UserId { get; }
     public DateTime StartedUtc { get; }
 
     /// <summary>Records an upstream frame whose raw text is known (SSE rewrite and NDJSON paths).</summary>
@@ -376,6 +385,7 @@ internal sealed class StreamMonitorSession : IDisposable
                 Method = Method,
                 Path = Path,
                 Model = Model,
+                UserId = UserId,
                 StartedUtc = StartedUtc,
                 LastUpstreamActivityUtc = _lastUpstreamActivityUtc,
                 LastClientActivityUtc = _lastClientActivityUtc,

@@ -230,6 +230,17 @@ internal sealed class StreamView
     public string Method { get; set; } = string.Empty;
     public string Path { get; set; } = string.Empty;
     public string Model { get; set; } = string.Empty;
+
+    /// <summary>The user who owns the API key that authenticated the stream, when attributed.</summary>
+    public int? UserId { get; set; }
+
+    /// <summary>
+    /// Display name for the stream's owner: the local part of the owner's email address, matching
+    /// the Requestor column of the Requests table. Null when the stream is unattributed or the
+    /// owner has no email. Resolved at read time, never stored.
+    /// </summary>
+    public string? Requestor { get; set; }
+
     public DateTime StartedUtc { get; set; }
     public DateTime LastUpstreamActivityUtc { get; set; }
     public DateTime LastClientActivityUtc { get; set; }
