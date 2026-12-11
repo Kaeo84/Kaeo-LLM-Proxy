@@ -1508,6 +1508,22 @@ partial class OllamaProxyHandler
                 terminator?.Feed(chunkText);
             }
 
+            // The upstream's own [DONE] is about to be forwarded. A usage chunk the client asked for
+            // must precede it, so synthesize the frame here when the upstream never reported usage
+            // itself. The sniffer has already fed every line up to here, so the timings-derived
+            // totals are current.
+            if (terminator is not null && chunkText is not null && chunkText.Contains("[DONE]", StringComparison.Ordinal))
+            {
+                (int promptTokens, int completionTokens) = tokenCounts?.Invoke() ?? (0, 0);
+                string? usageFrame = terminator.BuildPendingUsageFrame(promptTokens, completionTokens);
+                if (usageFrame is not null)
+                {
+                    await destination.WriteAsync(Encoding.UTF8.GetBytes(usageFrame), ct);
+                    await destination.FlushAsync(ct);
+                    session?.OnForwarded(usageFrame);
+                }
+            }
+
             session?.OnUpstreamChunk(chunkText ?? string.Empty, bytesRead);
 
             await destination.WriteAsync(buffer.AsMemory(0, bytesRead), ct);
@@ -1658,6 +1674,24 @@ partial class OllamaProxyHandler
             // A blank line terminates the current SSE event: translate and emit it now.
             if (line.Length == 0)
             {
+                // The upstream's own [DONE] is about to be forwarded. A usage chunk the client asked for
+                // must precede it, so synthesize the frame here when the upstream never reported usage
+                // itself. The sniffer has already fed every line up to here, so the timings-derived
+                // totals are current.
+                if (eventLines.Count == 1
+                    && OpenAiStreamTerminator.IsDoneLine(eventLines[0])
+                    && terminator is not null)
+                {
+                    (int promptTokens, int completionTokens) = tokenCounts?.Invoke() ?? (0, 0);
+                    string? usageFrame = terminator.BuildPendingUsageFrame(promptTokens, completionTokens);
+                    if (usageFrame is not null)
+                    {
+                        await destination.WriteAsync(Encoding.UTF8.GetBytes(usageFrame), ct);
+                        await destination.FlushAsync(ct);
+                        session?.OnForwarded(usageFrame);
+                    }
+                }
+
                 await EmitSseEventAsync(eventLines, rewriter, destination, session, ct);
                 eventLines.Clear();
                 continue;

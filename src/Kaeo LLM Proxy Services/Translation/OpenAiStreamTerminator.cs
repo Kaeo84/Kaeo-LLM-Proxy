@@ -53,6 +53,7 @@ internal sealed class OpenAiStreamTerminator
     private string? _chunkId;
     private long? _created;
     private bool _identityCaptured;
+    private bool _usageEmitted;
 
     /// <summary>True once a <c>data: [DONE]</c> frame has been observed on the stream.</summary>
     public bool DoneSeen { get; private set; }
@@ -80,6 +81,36 @@ internal sealed class OpenAiStreamTerminator
     {
         _model = model ?? string.Empty;
         _includeUsage = includeUsage;
+    }
+
+    /// <summary>
+    /// Whether an inbound line is the <c>data: [DONE]</c> terminator. Shared with the copy loop so
+    /// the [DONE] frame is recognised identically on both sides of the forward.
+    /// </summary>
+    internal static bool IsDoneLine(string? line)
+    {
+        string trimmed = line?.TrimStart() ?? string.Empty;
+        if (!trimmed.StartsWith(DataPrefix, StringComparison.Ordinal))
+            return false;
+
+        string data = trimmed[DataPrefix.Length..].Trim();
+        return string.Equals(data, DonePayload, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Returns the synthesized usage chunk frame when one is still owed and has not been emitted,
+    /// marking it delivered; null otherwise. The copy loop calls this just before forwarding the
+    /// upstream's own <c>data: [DONE]</c>, because a usage chunk appended after [DONE] is
+    /// protocol-invalid and the client discards it — the frame the <c>include_usage</c> contract
+    /// expects is an empty-choices chunk immediately before the terminator.
+    /// </summary>
+    public string? BuildPendingUsageFrame(int promptTokens, int completionTokens)
+    {
+        if (!_includeUsage || UsageSeen || _usageEmitted)
+            return null;
+
+        _usageEmitted = true;
+        return $"data: {BuildUsageChunk(promptTokens, completionTokens)}\n\n";
     }
 
     /// <summary>
@@ -192,7 +223,7 @@ internal sealed class OpenAiStreamTerminator
         // chunk is only synthesizable while the terminator is still pending.
         if (!DoneSeen)
         {
-            if (_includeUsage && !UsageSeen)
+            if (_includeUsage && !UsageSeen && !_usageEmitted)
                 frames.Add($"data: {BuildUsageChunk(promptTokens, completionTokens)}\n\n");
 
             frames.Add($"data: {DonePayload}\n\n");

@@ -163,4 +163,64 @@ public class OpenAiStreamTerminatorTests
         Assert.Equal(0, usage["completion_tokens"]!.GetValue<int>());
         Assert.Equal(0, usage["total_tokens"]!.GetValue<int>());
     }
+
+    [Fact]
+    public void WhenDoneArrivedButUsageNeverReportedThenBuildPendingUsageFrameSynthesizesChunk()
+    {
+        OpenAiStreamTerminator terminator = new("test-model", includeUsage: true);
+
+        terminator.ObserveLine("data: [DONE]");
+
+        string? frame = terminator.BuildPendingUsageFrame(promptTokens: 11, completionTokens: 22);
+
+        Assert.NotNull(frame);
+        JsonObject usageChunk = ParseFrame(frame!);
+        JsonObject usage = Assert.IsType<JsonObject>(usageChunk["usage"]);
+        Assert.Equal(11, usage["prompt_tokens"]!.GetValue<int>());
+        Assert.Equal(22, usage["completion_tokens"]!.GetValue<int>());
+        Assert.Equal(33, usage["total_tokens"]!.GetValue<int>());
+
+        // A second call must not re-emit the frame.
+        Assert.Null(terminator.BuildPendingUsageFrame(promptTokens: 11, completionTokens: 22));
+    }
+
+    [Fact]
+    public void WhenDoneArrivedAndUsageNeverReportedThenBuildTerminalFramesDoesNotDuplicateChunk()
+    {
+        OpenAiStreamTerminator terminator = new("test-model", includeUsage: true);
+
+        terminator.ObserveLine("data: [DONE]");
+
+        string? frame = terminator.BuildPendingUsageFrame(promptTokens: 11, completionTokens: 22);
+        Assert.NotNull(frame);
+
+        // BuildTerminalFrames must not re-emit the chunk or a [DONE] after the injected frame.
+        Assert.Empty(terminator.BuildTerminalFrames(promptTokens: 11, completionTokens: 22));
+    }
+
+    [Fact]
+    public void WhenUsageWasAlreadyReportedThenBuildPendingUsageFrameReturnsNull()
+    {
+        OpenAiStreamTerminator terminator = new("test-model", includeUsage: true);
+
+        terminator.ObserveLine(UpstreamUsageFrame);
+
+        Assert.True(terminator.UsageSeen);
+        Assert.Null(terminator.BuildPendingUsageFrame(promptTokens: 3, completionTokens: 4));
+    }
+
+    [Fact]
+    public void IsDoneLineRecognizesDoneFrameVariants()
+    {
+        Assert.True(OpenAiStreamTerminator.IsDoneLine("data: [DONE]"));
+        Assert.True(OpenAiStreamTerminator.IsDoneLine("data:[DONE]"));
+        Assert.True(OpenAiStreamTerminator.IsDoneLine("data: [DONE] "));
+        Assert.True(OpenAiStreamTerminator.IsDoneLine("data: [DONE]\n"));
+        Assert.True(OpenAiStreamTerminator.IsDoneLine("  data: [DONE]"));
+        Assert.False(OpenAiStreamTerminator.IsDoneLine("data: [DONE] extra"));
+        Assert.True(OpenAiStreamTerminator.IsDoneLine("data: [DONE]\n\n"));
+        Assert.False(OpenAiStreamTerminator.IsDoneLine(": kaeo-keep-alive"));
+        Assert.False(OpenAiStreamTerminator.IsDoneLine(string.Empty));
+        Assert.False(OpenAiStreamTerminator.IsDoneLine(null));
+    }
 }
