@@ -2145,7 +2145,7 @@ internal sealed class ModelMappingDialog : Form
             log.ResponseBytes = Encoding.UTF8.GetByteCount(result.ResponseBody);
             if (_settings?.CollectResponseDetails == true)
             {
-                log.ResponseBody = mapping?.RedactResponseBodies ?? true
+                log.ResponseBody = mapping?.RedactResponseBodies ?? false
                     ? OllamaProxyHandler.RedactedBodyText
                     : mapping?.RedactSensitiveJsonFields ?? true
                         ? OllamaProxyHandler.RedactSensitiveJsonFields(result.ResponseBody)

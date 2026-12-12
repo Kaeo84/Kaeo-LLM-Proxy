@@ -200,6 +200,8 @@ internal partial class MainForm : Form
         _chkDebugMode.CheckedChanged += (_, _) => SaveGeneralSettings();
         _chkIrTranslation.CheckedChanged += (_, _) => SaveGeneralSettings();
         _chkIncludeUsage.CheckedChanged += (_, _) => SaveGeneralSettings();
+        _txtTeamCityVersion.Validated += (_, _) => SaveGeneralSettings();
+        _txtOctopusVersion.Validated += (_, _) => SaveGeneralSettings();
         _chkCollectLocalStubs.CheckedChanged += (_, _) => SaveGeneralSettings();
         _chkCollectRejectedRequests.CheckedChanged += (_, _) => SaveGeneralSettings();
         _chkCollectHealthProbes.CheckedChanged += (_, _) => SaveGeneralSettings();
@@ -2424,6 +2426,8 @@ internal partial class MainForm : Form
         _chkDebugMode.Checked = _settings.DebugMode;
         _chkIrTranslation.Checked = _settings.UseIrTranslation;
         _chkIncludeUsage.Checked = _settings.EnableIncludeUsage;
+        _txtTeamCityVersion.Text = _settings.TeamCityVersion ?? string.Empty;
+        _txtOctopusVersion.Text = _settings.OctopusVersion ?? string.Empty;
         HashSet<NonProxiedCategory> capture = _settings.CollectNonProxiedCategories;
         _chkCollectLocalStubs.Checked = capture.Contains(NonProxiedCategory.LocalStubs);
         _chkCollectRejectedRequests.Checked = capture.Contains(NonProxiedCategory.RejectedRequests);
@@ -2816,6 +2820,13 @@ internal partial class MainForm : Form
         _settings.DebugMode = _chkDebugMode.Checked;
         _settings.UseIrTranslation = _chkIrTranslation.Checked;
         _settings.EnableIncludeUsage = _chkIncludeUsage.Checked;
+        // Free text with no validation: blank or whitespace clears the label, which is stored as null.
+        _settings.TeamCityVersion = string.IsNullOrWhiteSpace(_txtTeamCityVersion.Text)
+            ? null
+            : _txtTeamCityVersion.Text.Trim();
+        _settings.OctopusVersion = string.IsNullOrWhiteSpace(_txtOctopusVersion.Text)
+            ? null
+            : _txtOctopusVersion.Text.Trim();
         // One toggle per category. Rejected requests are deliberately affected by their own toggle
         // rather than forced on, so the user can silence them if they want a quiet log.
         HashSet<NonProxiedCategory> capture = [];

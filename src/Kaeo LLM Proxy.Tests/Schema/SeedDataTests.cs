@@ -129,12 +129,14 @@ public class SeedDataTests
     }
 
     [Fact]
-    public void SeededMappingsKeepRedactionEnabled()
+    public void SeededMappingsCaptureReadableBodiesAndMaskSensitiveFields()
     {
         List<ModelMapping> mappings = OpenAndLoad();
 
+        // Whole-body redaction is opt-in, so enabling capture on a fresh install actually yields
+        // bodies. Credentials and known sensitive JSON fields are still masked by default.
         Assert.Equal(
-            [(true, true, true)],
+            [(false, false, true)],
             mappings
                 .Select(m => (m.RedactRequestBodies, m.RedactResponseBodies, m.RedactSensitiveJsonFields))
                 .Distinct());

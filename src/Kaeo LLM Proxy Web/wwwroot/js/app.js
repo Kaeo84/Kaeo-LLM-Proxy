@@ -184,12 +184,19 @@
 
     // ------------------------------------------------------------------ tabs
     var activeTab = 'dashboard';
+
+    /** Most recent /api/status payload, or null before the first successful read. */
+    var lastStatus = null;
     var capabilities = { Admin: true };
     var currentIdentity = null;
     // Which API documents this instance publishes, from /api/auth/me. Refreshed after a settings
     // save because the two toggles live on the Settings tab.
     var explorers = {};
     var loaders = {};
+
+    // Mirrors OllamaProxyHandler.RedactedBodyText. A stored body starting with this text means
+    // capture ran and the model mapping masked the payload, not that nothing was logged.
+    var BODY_REDACTION_MARKER = '[REDACTED BY MODEL LOG REDACTION SETTINGS]';
 
     // Tabs are gated by capability, not by a single role: a user may hold several roles at once and
     // the server decides what the union allows. The list is ordered as the nav shows it.
@@ -366,6 +373,11 @@
     }
 
     function renderStatus(s) {
+        // The Help tab's Build card reads from here, so switching to Help does not need its own
+        // round-trip when the dashboard has already polled recently.
+        lastStatus = s;
+        if (activeTab === 'help') renderHelpBuild();
+
         // The status payload repeats the API-document state so a toggle flipped in the Windows app
         // reaches this page on the next poll instead of needing a reload.
         if (s.explorers) explorers = s.explorers;
@@ -1013,6 +1025,17 @@
                 'No request or response body was stored for this entry. Bodies are only captured while ' +
                 '\u201cCollect request details\u201d and \u201cCollect response details\u201d are enabled on the ' +
                 'Settings tab (\u201cDebug mode\u201d also captures the raw upstream response).'));
+        } else if ([e.requestBody, e.upstreamRequestBody, e.responseBody, e.upstreamResponseBody]
+            .some(function (v) { return typeof v === 'string' && v.indexOf(BODY_REDACTION_MARKER) === 0; })) {
+            // Capture being on is not the same as bodies being readable: whole-body redaction is a
+            // per-mapping switch, and every mapping shipped with it on until it became opt-in. A user
+            // who turns capture on and then sees only the marker reasonably concludes that nothing was
+            // captured at all, so say what happened and where to change it.
+            $body.append($('<p class="banner warn">').text(
+                'Capture is working: this model\u2019s mapping has whole-body redaction switched on, so the ' +
+                'stored bodies are replaced with \u201c' + BODY_REDACTION_MARKER + '\u201d. Untick \u201cRedact captured ' +
+                'request bodies\u201d / \u201cRedact captured response bodies\u201d on the model\u2019s Edit mapping ' +
+                'dialog to store them in full. Credentials and known sensitive JSON fields stay masked either way.'));
         }
 
         $('#modal-body').empty().append($body);
@@ -2776,10 +2799,16 @@
             ]
         },
         {
+            title: 'Deployment', fields: [
+                { path: 'teamCityVersion', label: 'TeamCity version', type: 'text', hint: 'Free text, shown on the Help tab\u2019s Build card. Any value is accepted; leave blank to unset. The assembly version increments by itself and does not depend on this.' },
+                { path: 'octopusVersion', label: 'Octopus version', type: 'text', hint: 'Free text, shown on the Help tab\u2019s Build card. Any value is accepted; leave blank to unset.' }
+            ]
+        },
+        {
             title: 'Logging & capture', fields: [
                 { path: 'maxLogEntries', label: 'Max in-memory log entries', type: 'number' },
-                { path: 'collectRequestDetails', label: 'Collect request details', type: 'bool' },
-                { path: 'collectResponseDetails', label: 'Collect response details', type: 'bool' },
+                { path: 'collectRequestDetails', label: 'Collect request details', type: 'bool', hint: 'Stores the client\u2019s request body and the upstream-bound body in full. A model\u2019s mapping can still replace them with a redaction marker \u2014 "Redact captured request bodies", off by default.' },
+                { path: 'collectResponseDetails', label: 'Collect response details', type: 'bool', hint: 'Stores the response body in full. A model\u2019s mapping can still replace it with a redaction marker \u2014 "Redact captured response bodies", off by default.' },
                 { path: 'debugMode', label: 'Debug mode (raw upstream capture)', type: 'bool' },
                 { path: 'hideHeartbeatLogs', label: 'Hide heartbeat logs', type: 'bool' },
                 { path: 'useIrTranslation', label: 'Use IR translation', type: 'bool', hint: 'Translate requests through the proxy\u2019s intermediate representation before forwarding them upstream.' },
@@ -3276,6 +3305,69 @@
             $wrap.append($card);
         }
 
+        /**
+         * Renders the "Build and version" card, always the first card on the Help tab. It answers
+         * "am I looking at the build I think I am?": the auto-incremented version, when the binaries
+         * were produced, when the proxy listener last started, and the TeamCity / Octopus labels a
+         * release pipeline stamped into settings.jsonc.
+         */
+        function renderHelpBuild() {
+            var $wrap = $('#help-build').empty();
+            var $card = $('<div class="card help-build">').append($('<h3>').text('Build and version'));
+
+            var s = lastStatus || {};
+            var b = s.build || {};
+            var version = b.version || s.version || '—';
+
+            function ago(iso) {
+                if (!iso) return null;
+                var t = Date.parse(iso.indexOf('Z') < 0 ? iso + 'Z' : iso);
+                if (isNaN(t)) return null;
+                var secs = Math.round((Date.now() - t) / 1000);
+                if (secs < 0) secs = 0;
+                if (secs < 60) return secs + 's ago';
+                var mins = Math.round(secs / 60);
+                if (mins < 60) return mins + 'm ago';
+                var hours = Math.round(mins / 60);
+                if (hours < 48) return hours + 'h ago';
+                return Math.round(hours / 24) + 'd ago';
+            }
+
+            function local(iso) {
+                if (!iso) return null;
+                var d = new Date(iso.indexOf('Z') < 0 ? iso + 'Z' : iso);
+                return isNaN(d.getTime()) ? null : d.toLocaleString();
+            }
+
+            function detail(iso) {
+                if (!iso) return '—';
+                var when = local(iso), rel = ago(iso);
+                return rel ? when + ' (' + rel + ')' : when;
+            }
+
+            $card.append(kv('Version', version));
+            if (b.buildNumber !== undefined && b.buildNumber !== null) {
+                $card.append(kv('Build number', String(b.buildNumber)));
+            }
+            $card.append(kv('Built', detail(b.builtUtc)));
+
+            var started = (s.proxy && s.proxy.startedUtc) || b.proxyStartedUtc;
+            $card.append(kv('Proxy last started', started
+                ? detail(started) + (s.proxy && s.proxy.isRunning ? '' : ' (now stopped)')
+                : 'not started since launch'));
+
+            // Only shown when set, so a local build without pipeline labels stays readable.
+            if (b.teamCityVersion) $card.append(kv('TeamCity', b.teamCityVersion));
+            if (b.octopusVersion) $card.append(kv('Octopus', b.octopusVersion));
+
+            $card.append($('<p class="muted">').text(
+                'The version increments automatically: Major.Minor.Patch come from src\\Version.props and the '
+                + 'build number is the CI counter when one is supplied, otherwise days since 2024-01-01. '
+                + 'TeamCity and Octopus labels are free text set on the Settings tab.'));
+
+            $wrap.append($card);
+        }
+
         function loadHelp() {
             var sections = (window.KaeoHelp && window.KaeoHelp.sections) || [];
             var $sections = $('#help-sections').empty();
@@ -3349,6 +3441,16 @@
                 $sections.append($('<p class="muted">').text('No help topics apply to your account yet.'));
             }
             renderHelpAccess();
+            renderHelpBuild();
+
+            // The build card reads the cached status payload. Opening Help directly (a bookmark, or
+            // a click before the first dashboard poll) has no cache yet, so fetch once; renderStatus
+            // repopulates the cache and re-renders the card.
+            if (!lastStatus) {
+                api('GET', '/api/status', undefined, { silent: true })
+                    .then(renderStatus)
+                    .catch(function () { /* the card already shows em-dash placeholders */ });
+            }
         }
 
         loaders.help = loadHelp;

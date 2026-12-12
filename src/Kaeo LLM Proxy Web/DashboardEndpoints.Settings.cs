@@ -62,6 +62,8 @@ internal static partial class DashboardEndpoints
             maxRequestBodyBytes = s.MaxRequestBodyBytes,
             maxLogEntries = s.MaxLogEntries,
             enableCors = s.EnableCors,
+            teamCityVersion = s.TeamCityVersion,
+            octopusVersion = s.OctopusVersion,
             collectRequestDetails = s.CollectRequestDetails,
             collectResponseDetails = s.CollectResponseDetails,
             debugMode = s.DebugMode,
@@ -209,6 +211,9 @@ internal static partial class DashboardEndpoints
             controller.WebStats.UpdateMaxEntries(mle);
         }
         if (u.EnableCors is { } cors) s.EnableCors = cors;
+        // No validation: any value is acceptable, including blank (which Normalize turns into null).
+        if (u.TeamCityVersion is { } tc) s.TeamCityVersion = string.IsNullOrWhiteSpace(tc) ? null : tc.Trim();
+        if (u.OctopusVersion is { } op) s.OctopusVersion = string.IsNullOrWhiteSpace(op) ? null : op.Trim();
         if (u.CollectRequestDetails is { } crd) s.CollectRequestDetails = crd;
         if (u.CollectResponseDetails is { } csd) s.CollectResponseDetails = csd;
         if (u.DebugMode is { } dm) s.DebugMode = dm;

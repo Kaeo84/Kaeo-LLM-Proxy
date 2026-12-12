@@ -1,0 +1,24 @@
+<Project>
+
+  <!--
+  Hand-edited product version for every project in the repository.
+
+  Major / Minor / Patch are the only numbers anyone maintains by hand. The build number is
+  derived from the UTC date (days since 2024-01-01) so it increments automatically on every
+  build without writing to the working tree, and so every project in a single build resolves
+  the same value. Override it on a CI server where an authoritative counter exists:
+
+	  TeamCity:  /p:KaeoBuildNumber=%teamcity.build.counter%   (or set the KAEO_BUILD_NUMBER env var)
+	  Local:     /p:KaeoBuildNumber=42
+
+  The exact build instant is separate and always recorded (see BuildTimestamp in
+  Directory.Build.props), so two builds on the same day are still distinguishable in the
+  dashboard's "Build" card.
+  -->
+  <PropertyGroup>
+	<KaeoVersionMajor>1</KaeoVersionMajor>
+	<KaeoVersionMinor>0</KaeoVersionMinor>
+	<KaeoVersionPatch>0</KaeoVersionPatch>
+  </PropertyGroup>
+
+</Project>

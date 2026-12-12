@@ -270,13 +270,22 @@ internal class StatisticsService : IDisposable
     /// <see cref="_maxEntriesWithBodies"/> retain them. Entries already evicted from the log queue
     /// may still sit in this queue; trimming them is harmless and they age out naturally.
     /// </summary>
+    /// <remarks>
+    /// Clears every large captured text, not just the two client-facing bodies: the upstream bodies
+    /// and header blocks are the same order of magnitude and would otherwise pin memory for entries
+    /// the detail view can reload from SQLite anyway.
+    /// </remarks>
     private void TrimBodiedEntries()
     {
         int limit = Volatile.Read(ref _maxEntriesWithBodies);
         while (_bodiedEntries.Count > limit && _bodiedEntries.TryDequeue(out RequestLog? oldest))
         {
             oldest.RequestBody = null;
+            oldest.UpstreamRequestBody = null;
             oldest.ResponseBody = null;
+            oldest.UpstreamResponseBody = null;
+            oldest.RequestHeaders = null;
+            oldest.ResponseHeaders = null;
         }
     }
 
@@ -315,7 +324,18 @@ internal class StatisticsService : IDisposable
         CompletionTokensPerSecond = source.CompletionTokensPerSecond,
         ExceptionId = source.ExceptionId,
         RequestBody = source.RequestBody,
+        // Carried as a set. Omitting any of these made a freshly logged entry open in the detail
+        // view with blank sections that filled in only after a reload from SQLite, which read as
+        // though capture had failed.
+        UpstreamRequestBody = source.UpstreamRequestBody,
         ResponseBody = source.ResponseBody,
+        UpstreamResponseBody = source.UpstreamResponseBody,
+        RequestHeaders = source.RequestHeaders,
+        ResponseHeaders = source.ResponseHeaders,
+        StopReason = source.StopReason,
+        DebugSummary = source.DebugSummary,
+        ClientAddress = source.ClientAddress,
+        UserAgent = source.UserAgent,
         RequestBytes = source.RequestBytes,
         ResponseBytes = source.ResponseBytes,
     };

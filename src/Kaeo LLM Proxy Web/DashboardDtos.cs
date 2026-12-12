@@ -74,6 +74,15 @@ internal sealed class SettingsUpdate
     public int? ModelDiscoveryTimeoutSeconds { get; set; }
 
     /// <summary>
+    /// Free-form deployment labels shown on the Build card. Any value is accepted, including an
+    /// empty string, which clears the label; null leaves it untouched.
+    /// </summary>
+    public string? TeamCityVersion { get; set; }
+
+    /// <summary>See <see cref="TeamCityVersion"/>.</summary>
+    public string? OctopusVersion { get; set; }
+
+    /// <summary>
     /// When true, the upstream-bound request carries <c>stream_options.include_usage: true</c>.
     /// </summary>
     public bool? EnableIncludeUsage { get; set; }

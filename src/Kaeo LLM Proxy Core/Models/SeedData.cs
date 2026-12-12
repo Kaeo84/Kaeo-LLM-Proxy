@@ -203,10 +203,11 @@ internal static class SeedData
 
         Capabilities = ["chat", "reasoning", "vision", "function_calling", "text"],
 
-        // Safe defaults: seeded mappings redact bodies and sensitive fields; the operator can
-        // opt in to readable captures per mapping once they know what the proxy logs.
-        RedactRequestBodies = true,
-        RedactResponseBodies = true,
+        // Sensitive fields (credentials, tokens, passwords) are always masked. Whole-body redaction
+        // is left off: an operator who turns on capture expects to read what was captured, and can
+        // switch body-level redaction on per mapping once they know what the proxy logs.
+        RedactRequestBodies = false,
+        RedactResponseBodies = false,
         RedactSensitiveJsonFields = true,
     };
 

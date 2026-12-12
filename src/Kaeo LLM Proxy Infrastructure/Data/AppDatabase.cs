@@ -1920,6 +1920,14 @@ internal sealed class AppDatabase : IDisposable
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_proxy_api_keys_user_id ON proxy_api_keys(user_id);
+
+                /* One row per one-time data migration that has already run against this database.
+                   Written inside the migration's own transaction so a partially applied migration is
+                   never mistaken for a completed one. */
+                CREATE TABLE IF NOT EXISTS schema_migrations (
+                    id TEXT PRIMARY KEY,
+                    applied_utc TEXT NOT NULL
+                );
                 """ + SystemLogSchema.CreateSql;
             command.ExecuteNonQuery();
             transaction.Commit();
@@ -2183,8 +2191,8 @@ internal sealed class AppDatabase : IDisposable
                                 ("model_mappings", "repeat_penalty", "REAL NOT NULL DEFAULT 1"),
                                 ("model_mappings", "temperature", "REAL NOT NULL DEFAULT 0.7"),
                                 ("model_mappings", "instruction_set_name", "TEXT NULL"),
-                                ("model_mappings", "redact_request_bodies", "INTEGER NOT NULL DEFAULT 1"),
-                                ("model_mappings", "redact_response_bodies", "INTEGER NOT NULL DEFAULT 1"),
+                                ("model_mappings", "redact_request_bodies", "INTEGER NOT NULL DEFAULT 0"),
+                                ("model_mappings", "redact_response_bodies", "INTEGER NOT NULL DEFAULT 0"),
                                 ("model_mappings", "redact_sensitive_json_fields", "INTEGER NOT NULL DEFAULT 1"),
                                 ("model_mappings", "credential_name", "TEXT NULL"),
                                 ("model_mappings", "thinking_mode", "INTEGER NOT NULL DEFAULT 0"),
@@ -2364,6 +2372,7 @@ internal sealed class AppDatabase : IDisposable
                     }
 
                     MigratePerKeyGrantsToUsers(connection);
+                    MigrateBodyRedactionToOptIn(connection);
                 }
 
     /// <summary>
@@ -2448,6 +2457,89 @@ internal sealed class AppDatabase : IDisposable
         catch (Exception ex) when (ex is SqliteException or IOException)
         {
             Log.Warning(ex, "Could not migrate per-key model grants to user-level grants; continuing.");
+        }
+    }
+
+    /// <summary>Identifier for <see cref="MigrateBodyRedactionToOptIn"/> in the migration ledger.</summary>
+    internal const string BodyRedactionOptInMigrationId = "body-redaction-opt-in";
+
+    /// <summary>
+    /// Whole-body log redaction used to default to on for every mapping, so an operator who enabled
+    /// request and response capture still stored only a marker and reasonably concluded that capture
+    /// was broken. Redaction is opt-in now; this flips the stored flags once so an upgraded database
+    /// behaves the way its settings say it does.
+    /// </summary>
+    /// <remarks>
+    /// Runs exactly once per database, recorded in <c>schema_migrations</c> inside the same
+    /// transaction, so an operator who deliberately re-enables body redaction later is never
+    /// overridden again. Field-level masking of credentials and sensitive JSON fields is untouched.
+    /// Failures are logged and skipped: a concurrent instance (<c>AllowMultipleInstances</c>) may hold
+    /// the file, and a failed migration must not stop the application from starting.
+    /// </remarks>
+    private static void MigrateBodyRedactionToOptIn(SqliteConnection connection)
+    {
+        if (HasAppliedMigration(connection, BodyRedactionOptInMigrationId))
+            return;
+
+        try
+        {
+            int flipped;
+            using SqliteTransaction transaction = connection.BeginTransaction();
+            using (SqliteCommand update = connection.CreateCommand())
+            {
+                update.Transaction = transaction;
+                update.CommandText =
+                    """
+                    UPDATE model_mappings
+                    SET redact_request_bodies = 0, redact_response_bodies = 0
+                    WHERE redact_request_bodies = 1 OR redact_response_bodies = 1;
+                    """;
+                flipped = update.ExecuteNonQuery();
+            }
+
+            using (SqliteCommand mark = connection.CreateCommand())
+            {
+                mark.Transaction = transaction;
+                mark.CommandText = "INSERT INTO schema_migrations (id, applied_utc) VALUES ($id, $utc);";
+                mark.Parameters.AddWithValue("$id", BodyRedactionOptInMigrationId);
+                mark.Parameters.AddWithValue("$utc", DateTime.UtcNow.ToString("O"));
+                mark.ExecuteNonQuery();
+            }
+
+            transaction.Commit();
+
+            if (flipped > 0)
+            {
+                Log.Information(
+                    "Body redaction is now opt-in: {Count} model mapping(s) will store readable request "
+                    + "and response bodies. Sensitive field masking is unchanged; re-enable redaction on a "
+                    + "mapping to hide whole bodies again.",
+                    flipped);
+            }
+        }
+        catch (Exception ex) when (ex is SqliteException or IOException)
+        {
+            Log.Warning(ex, "Could not switch model mappings to opt-in body redaction; leaving the stored flags as they were.");
+        }
+    }
+
+    /// <summary>
+    /// Reports whether a one-time data migration already ran. A missing or unreadable ledger is
+    /// treated as "not applied" so the migration simply retries on the next start.
+    /// </summary>
+    private static bool HasAppliedMigration(SqliteConnection connection, string id)
+    {
+        try
+        {
+            using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = "SELECT 1 FROM schema_migrations WHERE id = $id;";
+            command.Parameters.AddWithValue("$id", id);
+            return command.ExecuteScalar() is not null;
+        }
+        catch (Exception ex) when (ex is SqliteException or IOException)
+        {
+            Log.Warning(ex, "Could not read the migration ledger; assuming {Migration} has not been applied.", id);
+            return false;
         }
     }
 

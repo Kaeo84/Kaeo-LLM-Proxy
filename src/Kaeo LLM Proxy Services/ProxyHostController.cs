@@ -71,6 +71,17 @@ internal sealed class ProxyHostController : IAsyncDisposable, IDisposable
     /// </summary>
     public string? LastStartError { get; private set; }
 
+    /// <summary>
+    /// When the listener last bound successfully, in UTC, or null if it has not started since the
+    /// process began. Retained across a stop so the dashboard can still answer "when was the proxy
+    /// last started?" for a proxy that is currently stopped after a failed restart.
+    /// </summary>
+    /// <remarks>
+    /// Distinct from the process start time: the listener is optional and restartable at runtime, so
+    /// a long-lived tray host can have started and stopped it many times.
+    /// </remarks>
+    public DateTime? ProxyStartedAtUtc { get; private set; }
+
     public ProxyHostController(AppSettings settings, AppDatabase database, ModuleHost moduleHost)
     {
         ArgumentNullException.ThrowIfNull(settings);
@@ -141,6 +152,7 @@ internal sealed class ProxyHostController : IAsyncDisposable, IDisposable
         {
             Server.Start(Settings.ListenPort, Settings.ListenAddress, Settings.MaxConcurrentRequests);
             LastStartError = null;
+            ProxyStartedAtUtc = DateTime.UtcNow;
             Log.Information("Proxy started on {Address}:{Port}", Settings.ListenAddress, Settings.ListenPort);
             StatusChanged?.Invoke(this, $"Listening {Settings.ListenAddress}:{Settings.ListenPort}");
         }

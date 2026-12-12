@@ -1,3 +1,4 @@
+using Kaeo.LlmProxy.Core.Models;
 using Kaeo.LlmProxy.Services;
 using Xunit;
 
@@ -88,5 +89,75 @@ public class RequestBodyRedactionTests
     {
         Assert.Equal(string.Empty, OllamaProxyHandler.RedactSensitiveJsonFields(string.Empty));
         Assert.Equal("   ", OllamaProxyHandler.RedactSensitiveJsonFields("   "));
+    }
+
+    [Fact]
+    public void MappedModelWithoutRedactionLogsTheReadableBody()
+    {
+        // The regression that made capture look broken: whole-body masking used to default to on, so
+        // an operator who turned CollectRequestDetails on stored only a marker. Capture must yield
+        // the actual prompt for a default mapping.
+        AppSettings settings = new();
+        settings.ModelMappings.Add(new ModelMapping { ProxyName = "gpt-mini", ModelName = "gpt-mini" });
+        string body = """{ "model": "gpt-mini", "prompt": "what is the capital of France?" }""";
+
+        string result = OllamaProxyHandler.RedactRequestBodyForLog(settings, body, "gpt-mini");
+
+        Assert.DoesNotContain(OllamaProxyHandler.RedactedBodyText, result);
+        Assert.Contains("capital of France", result);
+    }
+
+    [Fact]
+    public void UnmappedModelFallsBackToFieldRedactionInsteadOfMaskingTheBody()
+    {
+        // A model with no mapping has no opt-in to consult, so it must not inherit one.
+        AppSettings settings = new();
+        string body = """{ "model": "unknown", "messages": [{ "role": "user", "content": "hello there" }] }""";
+
+        string result = OllamaProxyHandler.RedactRequestBodyForLog(settings, body, "unknown");
+
+        Assert.DoesNotContain(OllamaProxyHandler.RedactedBodyText, result);
+        Assert.Contains("hello there", result);
+    }
+
+    [Fact]
+    public void CredentialsStayMaskedEvenWhenBodyRedactionIsOff()
+    {
+        AppSettings settings = new();
+        settings.ModelMappings.Add(new ModelMapping { ProxyName = "gpt-mini", ModelName = "gpt-mini" });
+        string body = """{ "model": "gpt-mini", "authorization": "sk-should-not-be-logged", "prompt": "hi" }""";
+
+        string result = OllamaProxyHandler.RedactRequestBodyForLog(settings, body, "gpt-mini");
+
+        Assert.DoesNotContain("sk-should-not-be-logged", result);
+        Assert.Contains("\"authorization\": \"[REDACTED]\"", result);
+        Assert.Contains("\"prompt\": \"hi\"", result);
+    }
+
+    [Fact]
+    public void OptInRedactionStillReplacesTheWholeBody()
+    {
+        AppSettings settings = new();
+        settings.ModelMappings.Add(new ModelMapping
+        {
+            ProxyName = "private-model",
+            ModelName = "private-model",
+            RedactRequestBodies = true,
+        });
+
+        string result = OllamaProxyHandler.RedactRequestBodyForLog(
+            settings, """{ "model": "private-model", "prompt": "secret" }""", "private-model");
+
+        Assert.Equal(OllamaProxyHandler.RedactedBodyText, result);
+    }
+
+    [Fact]
+    public void UnmappedRequestBodiesMaskCredentialsButStayReadable()
+    {
+        string result = OllamaProxyHandler.RedactUnmappedRequestBodyForLog(
+            """{ "path": "/api/x", "api_key": "sk-secret", "note": "diagnosable" }""");
+
+        Assert.DoesNotContain("sk-secret", result);
+        Assert.Contains("diagnosable", result);
     }
 }

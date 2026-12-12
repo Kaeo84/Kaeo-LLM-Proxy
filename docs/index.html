@@ -278,7 +278,7 @@
     <tr><td>Test Console</td><td>Send a prompt through the proxy and watch the answer stream back, limited to the models that account can reach</td></tr>
     <tr><td>Settings</td><td>Proxy, web dashboard, MCP, logging, and default behaviour</td></tr>
     <tr><td>MCP</td><td>MCP server state, exposed tools, and the imported tool modules</td></tr>
-    <tr><td>Help</td><td>Always present, filtered by your roles so it documents only the surfaces you can actually reach</td></tr>
+    <tr><td>Help</td><td>Always present, filtered by your roles so it documents only the surfaces you can actually reach. Leads with a build card: the version running, when it was built, when the proxy last started, and the TeamCity and Octopus labels</td></tr>
   </table>
 
   <h3>Roles</h3>
@@ -406,8 +406,9 @@
       Retention is by age: <code>LogRetentionHours</code> defaults to 72 hours and <code>0</code> keeps rows
       forever. Only the newest entries retain bodies, which bounds memory without losing metadata. Per mapping,
       <code>RedactRequestBodies</code> and <code>RedactResponseBodies</code> replace captured bodies with a marker
-      (both on by default), <code>RedactSensitiveJsonFields</code> scrubs keys, tokens, and passwords while leaving
-      prompt text readable, and <code>Authorization</code> headers are always redacted.
+      (both <strong>off</strong> by default, so enabling capture yields readable bodies; turn them on per mapping to
+      hide whole bodies again), <code>RedactSensitiveJsonFields</code> scrubs keys, tokens, and passwords while leaving
+      prompt text readable (on by default), and <code>Authorization</code> headers are always redacted.
     </p>
 
     <h2>Central model management</h2>
@@ -589,6 +590,11 @@ curl -sS -b cookies.txt http://localhost:11435/api/mappings/discovery</code></pr
     <li>A wildcard listen address (<code>0.0.0.0</code>, <code>::</code>) is an instruction to listen everywhere,
       not a browsable destination &mdash; wherever the app hands you a URL it reports
       <code>http://localhost:&lt;port&gt;</code> instead, so <em>Open Web Dashboard</em> always works.</li>
+    <li>Assemblies are versioned <code>Major.Minor.Patch.Build</code>, where the build field increments by itself
+      (a CI counter when one is supplied, otherwise days since 2024-01-01), so the running build is always
+      identifiable. <code>TeamCityVersion</code> and <code>OctopusVersion</code> are free-text labels for whatever
+      the pipeline and the release system called this build &mdash; any value, or none &mdash; and all of it, plus
+      when the binary was built and when the proxy last started, is shown on the dashboard's Help tab.</li>
   </ul>
 
   <h2>Quick start</h2>

@@ -527,6 +527,7 @@ fieldset.group legend { font-weight: 700; padding: 0 6px; }
 /* ---- banners / toasts ---- */
 .banner { padding: 8px 12px; border-radius: 8px; margin-bottom: 10px; font-size: 13px; }
 .banner.error { background: color-mix(in srgb, var(--err) 14%, transparent); color: var(--err); border: 1px solid var(--err); }
+.banner.warn { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); border: 1px solid color-mix(in srgb, var(--warn) 55%, transparent); }
 
 #toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 60; max-width: 420px; }
 .toast {

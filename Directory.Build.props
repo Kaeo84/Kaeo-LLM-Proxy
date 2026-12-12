@@ -13,4 +13,63 @@
 	Windows-only host — to restore runtime packs for all RIDs and fail (NETSDK1082).
 	-->
 
+	<!--
+	Automatic versioning. Every project carries the same version so the dashboard, the module
+	host's diagnostics dump and the VS extension all agree on which build is running.
+
+	Major.Minor.Patch is hand-maintained in src\Version.props. The fourth field increments by
+	itself: days since 2024-01-01 (UTC), unless a CI server supplies an authoritative counter,
+	which TeamCity does through its standard BUILD_NUMBER environment variable. A derived number
+	is used rather than a checked-in counter rewritten on each build because a write-back target
+	(a) leaves the working tree dirty after every compile and (b) cannot be race-free across the
+	concurrent project evaluations of a solution build, so different assemblies would end up
+	stamped with different numbers.
+
+	The exact instant of a build is separate (KaeoBuildTimestamp) and is surfaced on the
+	dashboard's Build card; see BuildInfo for how it is resolved at run time.
+	-->
+	<Import Project="$(MSBuildThisFileDirectory)src\Version.props" />
+
+	<PropertyGroup>
+		<!-- An explicit /p:Version= always wins (pack scenarios, or a CI job that owns the number
+				 outright). Everything below only applies when no version was supplied. -->
+		<KaeoVersionExplicit Condition="'$(Version)' != ''">$(Version)</KaeoVersionExplicit>
+	</PropertyGroup>
+
+	<PropertyGroup Condition="'$(KaeoVersionExplicit)' == ''">
+		<!-- Precedence: /p:KaeoBuildNumber= > KAEO_BUILD_NUMBER > TeamCity BUILD_NUMBER >
+				 days since the 2024-01-01 epoch. -->
+		<KaeoBuildNumber Condition="'$(KaeoBuildNumber)' == '' AND '$(KAEO_BUILD_NUMBER)' != ''">$(KAEO_BUILD_NUMBER)</KaeoBuildNumber>
+		<KaeoBuildNumber Condition="'$(KaeoBuildNumber)' == '' AND '$(BUILD_NUMBER)' != ''">$(BUILD_NUMBER)</KaeoBuildNumber>
+
+		<KaeoBuildDaysRaw>$([System.DateTime]::UtcNow.Subtract($([System.DateTime]::Parse('2024-01-01'))).TotalDays)</KaeoBuildDaysRaw>
+		<KaeoBuildDays>$([System.Math]::Floor($(KaeoBuildDaysRaw)))</KaeoBuildDays>
+
+		<!-- A counter that is not a plain integer is ignored rather than failing the build; use
+				 /p:Version= directly for anything that does not fit the four-part shape. -->
+		<KaeoBuildNumberIsInteger Condition="'$(KaeoBuildNumber)' != '' AND '$([System.Text.RegularExpressions.Regex]::Match($(KaeoBuildNumber), ^[0-9]+$))' != ''">true</KaeoBuildNumberIsInteger>
+		<KaeoBuildNumber Condition="'$(KaeoBuildNumberIsInteger)' != 'true'">$(KaeoBuildDays)</KaeoBuildNumber>
+
+		<!-- AssemblyVersion fields are capped at 65534, so a large CI counter is clamped rather
+				 than rejected with an opaque error. -->
+		<KaeoBuildNumberClamped Condition="'$(KaeoBuildNumber)' &lt;= 65534">$(KaeoBuildNumber)</KaeoBuildNumberClamped>
+		<KaeoBuildNumberClamped Condition="'$(KaeoBuildNumberClamped)' == ''">65534</KaeoBuildNumberClamped>
+
+		<Version>$(KaeoVersionMajor).$(KaeoVersionMinor).$(KaeoVersionPatch).$(KaeoBuildNumberClamped)</Version>
+		<AssemblyVersion>$(Version)</AssemblyVersion>
+		<FileVersion>$(Version)</FileVersion>
+	</PropertyGroup>
+
+	<!--
+	Build instant, stamped only when the caller supplies it. Deliberately unset for local builds:
+	a property that changes on every evaluation invalidates the generated AssemblyInfo and forces
+	a full rebuild of every project, so BuildInfo falls back to the assembly's own file time,
+	which is when the binary on disk was actually produced. TeamCity should pass
+	/p:KaeoBuildTimestamp=%teamcity.build.startUtc% to record the true instant.
+	-->
+	<ItemGroup Condition="'$(KaeoBuildTimestamp)' != ''">
+		<AssemblyMetadata Include="BuildTimestamp" Value="$(KaeoBuildTimestamp)" />
+		<AssemblyMetadata Include="BuildNumber" Value="$(KaeoBuildNumber)" />
+	</ItemGroup>
+
 </Project>

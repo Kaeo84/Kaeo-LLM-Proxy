@@ -82,12 +82,28 @@ internal static partial class DashboardEndpoints
     {
         app.MapGet("/api/status", (HttpContext context) => Results.Json(new
         {
-            version = typeof(AppSettings).Assembly.GetName().Version?.ToString(),
+            version = BuildInfo.VersionText,
+            // Build identity for the dashboard's Build card: the auto-incremented version, when the
+            // binaries were produced, when the listener last started, and whatever labels the
+            // release pipeline stamped into settings.jsonc.
+            build = new
+            {
+                version = BuildInfo.VersionText,
+                informationalVersion = BuildInfo.InformationalVersion,
+                buildNumber = BuildInfo.BuildNumber,
+                builtUtc = BuildInfo.BuiltUtcText,
+                proxyStartedUtc = controller.ProxyStartedAtUtc?.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+                teamCityVersion = settings.TeamCityVersion,
+                octopusVersion = settings.OctopusVersion,
+            },
             proxy = new
             {
                 isRunning = controller.Server.IsRunning,
                 listenAddress = controller.Server.ListenAddress,
                 listenPort = controller.Server.ListenPort,
+                // When the listener last bound successfully; retained across a stop so a stopped
+                // proxy still reports its last start.
+                startedUtc = controller.ProxyStartedAtUtc?.ToString("yyyy-MM-ddTHH:mm:ssZ"),
                 // StartProxy never throws; a failed bind surfaces here so the dashboard can show it.
                 error = controller.LastStartError,
             },

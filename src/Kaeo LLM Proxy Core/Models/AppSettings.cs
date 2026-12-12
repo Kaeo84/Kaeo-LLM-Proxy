@@ -838,13 +838,21 @@ internal sealed class ModelMapping
     /// When true, captured request bodies for this model are replaced with a redaction marker.
     /// Global CollectRequestDetails must also be enabled for any request body to be stored.
     /// </summary>
-    public bool RedactRequestBodies { get; set; } = true;
+    /// <remarks>
+    /// Off by default. Enabling request and response capture is the user's decision that bodies
+    /// should exist; silently replacing them with a marker made capture look broken. Sensitive
+    /// fields are still masked by <see cref="RedactSensitiveJsonFields"/>, which stays on.
+    /// </remarks>
+    public bool RedactRequestBodies { get; set; }
 
     /// <summary>
     /// When true, captured response bodies for this model are replaced with a redaction marker.
     /// Global CollectResponseDetails must also be enabled for any response body to be stored.
     /// </summary>
-    public bool RedactResponseBodies { get; set; } = true;
+    /// <remarks>
+    /// Off by default, for the same reason as <see cref="RedactRequestBodies"/>.
+    /// </remarks>
+    public bool RedactResponseBodies { get; set; }
 
     /// <summary>
     /// When true, known sensitive JSON fields such as authorization, API keys, tokens, secrets, and
@@ -1292,6 +1300,31 @@ internal sealed class AppSettings
     /// load balancer/WAF), since a wildcard CORS policy lets any webpage drive the proxy from a browser.
     /// </summary>
     public bool EnableCors { get; set; } = false;
+
+    /// <summary>
+    /// Free-form label identifying the TeamCity build this deployment came from, shown on the
+    /// dashboard's Build card next to the assembly version. Purely informational: nothing reads it,
+    /// nothing validates it, and any value — including null or an absent property — is accepted.
+    /// </summary>
+    /// <remarks>
+    /// Persisted in settings.jsonc (not the runtime-settings row) so a release pipeline can stamp it
+    /// at deploy time, and so it survives a database reset. Builds moving to TeamCity still get an
+    /// auto-incremented assembly version from MSBuild; this is the human-facing counterpart that
+    /// names the CI build that produced the binaries.
+    /// </remarks>
+    public string? TeamCityVersion { get; set; }
+
+    /// <summary>
+    /// Free-form label identifying the Octopus release/deployment that installed this build, shown on
+    /// the dashboard's Build card. Informational only: any value, including null or an absent
+    /// property, is accepted.
+    /// </summary>
+    /// <remarks>
+    /// Kept separate from <see cref="TeamCityVersion"/> because the two answer different questions —
+    /// "which build is this binary" versus "which release deployed it" — and a single build is
+    /// normally promoted through several releases.
+    /// </remarks>
+    public string? OctopusVersion { get; set; }
 
     /// <summary>Model name mappings loaded from the application database at startup.</summary>
     [JsonIgnore]
@@ -1967,6 +2000,11 @@ internal sealed class AppSettings
         else
             CompactionInstructionSetName = CompactionInstructionSetName.Trim();
 
+        // Deployment labels are free text with no validation, but a blank entry means "not set" so
+        // the dashboard can distinguish an unset label from one the pipeline actually supplied.
+        TeamCityVersion = string.IsNullOrWhiteSpace(TeamCityVersion) ? null : TeamCityVersion.Trim();
+        OctopusVersion = string.IsNullOrWhiteSpace(OctopusVersion) ? null : OctopusVersion.Trim();
+
         foreach (ModelMapping mapping in ModelMappings)
         {
             if (mapping.UpstreamTimeoutSeconds <= 0)
@@ -2032,6 +2070,8 @@ internal sealed class AppSettings
             MaxRequestBodyBytes = MaxRequestBodyBytes,
             MaxConcurrentRequests = MaxConcurrentRequests,
             EnableCors = EnableCors,
+            TeamCityVersion = TeamCityVersion,
+            OctopusVersion = OctopusVersion,
             MaxLogEntries = MaxLogEntries,
             AutoStartProxy = AutoStartProxy,
             StartWithDashboardOpen = StartWithDashboardOpen,
@@ -2481,6 +2521,14 @@ internal sealed class AppSettings
               // Max recent request log entries kept in memory for the GUI.
               // Min: 10  Max: 100000  Default: 500
               "MaxLogEntries": {{MaxLogEntries}},
+
+              // - Deployment identity ---------------------------------------------------
+              // Free-form labels shown on the dashboard's Build card. Nothing reads them and
+              // any value is accepted, so a release pipeline can stamp them at deploy time.
+              // Omit or set to null to leave unset. The assembly version increments by itself
+              // (see src\Version.props) and does not depend on these.
+              "TeamCityVersion": {{(TeamCityVersion is null ? "null" : JsonSerializer.Serialize(TeamCityVersion))}},
+              "OctopusVersion": {{(OctopusVersion is null ? "null" : JsonSerializer.Serialize(OctopusVersion))}},
 
               // - Logging ---------------------------------------------------------------
               "Logging": {

@@ -99,6 +99,10 @@ public class AppSettingsCloneTests
             MaxRequestBodyBytes = 10_000_000,
             MaxConcurrentRequests = 32,
             EnableCors = true,
+            // Free-text deployment labels: non-default so a Clone() that forgets them is caught, and
+            // deliberately padded so Normalize()'s trim is observable in the round-trip assertions.
+            TeamCityVersion = " 2026.1.42 ",
+            OctopusVersion = " release-7 ",
             MaxLogEntries = 1000,
             AutoStartProxy = true,
             StartWithDashboardOpen = false,
@@ -170,5 +174,52 @@ public class AppSettingsCloneTests
         s.InstructionSets.Add(new InstructionSet { Name = "test-instructions", Instructions = "be helpful" });
 
         return s;
+    }
+
+    [Fact]
+    public void DeploymentLabelsAcceptAnyValueAndNormalizeOnlyTrims()
+    {
+        // The pipeline hands over whatever it likes — a SemVer string, a counter, a branch name, an
+        // arbitrary label — and none of it may be rejected or rewritten beyond trimming.
+        AppSettings s = new()
+        {
+            TeamCityVersion = "  2026.1.42-beta+build.999  ",
+            OctopusVersion = "Release 7 / hotfix #3",
+        };
+
+        s.Normalize();
+
+        Assert.Equal("2026.1.42-beta+build.999", s.TeamCityVersion);
+        Assert.Equal("Release 7 / hotfix #3", s.OctopusVersion);
+
+        AppSettings clone = s.Clone();
+        Assert.Equal(s.TeamCityVersion, clone.TeamCityVersion);
+        Assert.Equal(s.OctopusVersion, clone.OctopusVersion);
+    }
+
+    [Fact]
+    public void BlankDeploymentLabelsNormalizeToNull()
+    {
+        // Absent, null and whitespace all mean "not set". AppSettings.Save serializes with
+        // WhenWritingNull, so null drops the key from settings.jsonc entirely rather than storing
+        // an empty string a later reader would have to special-case.
+        AppSettings s = new() { TeamCityVersion = "   ", OctopusVersion = string.Empty };
+
+        s.Normalize();
+
+        Assert.Null(s.TeamCityVersion);
+        Assert.Null(s.OctopusVersion);
+    }
+
+    [Fact]
+    public void NewMappingsCaptureReadableBodiesByDefault()
+    {
+        // Enabling capture has to yield readable bodies. Whole-body redaction is a per-mapping
+        // opt-in; sensitive-field masking stays on so credentials are never logged.
+        ModelMapping mapping = new() { ProxyName = "test-model" };
+
+        Assert.False(mapping.RedactRequestBodies);
+        Assert.False(mapping.RedactResponseBodies);
+        Assert.True(mapping.RedactSensitiveJsonFields);
     }
 }

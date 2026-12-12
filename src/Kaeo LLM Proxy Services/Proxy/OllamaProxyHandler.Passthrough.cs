@@ -2995,10 +2995,15 @@ partial class OllamaProxyHandler
             : instructionSet.Instructions;
     }
 
+    /// <summary>
+    /// Prepares a mapped request body for storage. Whole-body masking is opt-in per model, so a
+    /// request whose model has no mapping at all falls through to field-level redaction rather
+    /// than being blanked — the same rule <see cref="RedactUnmappedRequestBodyForLog"/> applies.
+    /// </summary>
     internal static string RedactRequestBodyForLog(AppSettings settings, string body, string modelName)
     {
         ModelMapping? mapping = settings.FindModelMapping(modelName);
-        if (mapping?.RedactRequestBodies ?? true)
+        if (mapping?.RedactRequestBodies ?? false)
             return RedactedBodyText;
 
         return mapping?.RedactSensitiveJsonFields ?? true
@@ -3015,21 +3020,20 @@ partial class OllamaProxyHandler
     /// <remarks>
     /// Falls back to field-level redaction, which still masks credentials and known sensitive JSON
     /// fields (<see cref="AppSettings.RedactSensitiveJsonFields"/> defaults to on) while leaving the
-    /// payload structure readable. Whole-body masking remains the behaviour for a request that does
-    /// resolve to a mapping, where the body is prompt content.
+    /// payload structure readable. A request that does resolve to a mapping follows that mapping's
+    /// own <see cref="ModelMapping.RedactRequestBodies"/> switch.
     /// </remarks>
     internal static string RedactUnmappedRequestBodyForLog(string body)
     {
-        // Whole-body masking is the default for a mapped request because there the body is prompt
-        // content. Here there is no mapping to consult, and field-level redaction already masks
-        // credentials and known sensitive fields, so the payload stays readable.
+        // There is no mapping to consult here, and field-level redaction already masks credentials
+        // and known sensitive fields, so the payload stays readable.
         return RedactSensitiveJsonFields(body);
     }
 
     private string RedactResponseBodyForLog(string body, string modelName)
     {
         ModelMapping? mapping = _settings.FindModelMapping(modelName);
-        if (mapping?.RedactResponseBodies ?? true)
+        if (mapping?.RedactResponseBodies ?? false)
             return RedactedBodyText;
 
         return mapping?.RedactSensitiveJsonFields ?? true

@@ -283,6 +283,11 @@ partial class MainForm
         _chkDebugMode = new CheckBox();
         _chkIrTranslation = new CheckBox();
         _chkIncludeUsage = new CheckBox();
+        _lblDeployment = new Label();
+        _lblTeamCityVersion = new Label();
+        _txtTeamCityVersion = new TextBox();
+        _lblOctopusVersion = new Label();
+        _txtOctopusVersion = new TextBox();
         _grpNonProxiedCapture = new GroupBox();
         _tlpNonProxiedCapture = new TableLayoutPanel();
         _lblNonProxiedCaptureIntro = new Label();
@@ -1505,7 +1510,7 @@ partial class MainForm
         _tlpSettings.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
         _tlpSettings.Location = new Point(8, 8);
         _tlpSettings.Name = "_tlpSettings";
-        _tlpSettings.RowCount = 28;
+        _tlpSettings.RowCount = 31;
         _tlpSettings.Size = new Size(660, 460);
 
         _tlpSettings.SetColumnSpan(_grpListener, 2);
@@ -1564,6 +1569,12 @@ partial class MainForm
         _tlpSettings.Controls.Add(_cmbCopilotCompactionModel, 1, 26);
         _tlpSettings.SetColumnSpan(_grpWebDashboard, 2);
         _tlpSettings.Controls.Add(_grpWebDashboard, 0, 27);
+        _tlpSettings.SetColumnSpan(_lblDeployment, 2);
+        _tlpSettings.Controls.Add(_lblDeployment, 0, 28);
+        _tlpSettings.Controls.Add(_lblTeamCityVersion, 0, 29);
+        _tlpSettings.Controls.Add(_txtTeamCityVersion, 1, 29);
+        _tlpSettings.Controls.Add(_lblOctopusVersion, 0, 30);
+        _tlpSettings.Controls.Add(_txtOctopusVersion, 1, 30);
 
         // _grpListener
         _grpListener.AutoSize = true;
@@ -1637,6 +1648,35 @@ partial class MainForm
         _lblCopilotCompactionModel.Margin = new Padding(4, 8, 8, 4);
         _lblCopilotCompactionModel.Name = "_lblCopilotCompactionModel";
         _lblCopilotCompactionModel.Text = "Global Copilot Compaction Model:";
+
+        // Deployment labels are free text recorded for reference only. The assembly version
+        // increments by itself; these just say which TeamCity build and Octopus release a running
+        // instance came from, and are shown on the dashboard's Help tab.
+        _lblDeployment.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        _lblDeployment.AutoSize = true;
+        _lblDeployment.Margin = new Padding(4, 8, 4, 4);
+        _lblDeployment.Name = "_lblDeployment";
+        _lblDeployment.Text = "Deployment (informational only — any value is accepted, blank clears it):";
+
+        _lblTeamCityVersion.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        _lblTeamCityVersion.AutoSize = true;
+        _lblTeamCityVersion.Margin = new Padding(4, 8, 8, 4);
+        _lblTeamCityVersion.Name = "_lblTeamCityVersion";
+        _lblTeamCityVersion.Text = "TeamCity version:";
+
+        _txtTeamCityVersion.Dock = DockStyle.Fill;
+        _txtTeamCityVersion.Margin = new Padding(4, 6, 4, 4);
+        _txtTeamCityVersion.Name = "_txtTeamCityVersion";
+
+        _lblOctopusVersion.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        _lblOctopusVersion.AutoSize = true;
+        _lblOctopusVersion.Margin = new Padding(4, 8, 8, 4);
+        _lblOctopusVersion.Name = "_lblOctopusVersion";
+        _lblOctopusVersion.Text = "Octopus version:";
+
+        _txtOctopusVersion.Dock = DockStyle.Fill;
+        _txtOctopusVersion.Margin = new Padding(4, 6, 4, 4);
+        _txtOctopusVersion.Name = "_txtOctopusVersion";
 
         _lblCompactionInstructionSet.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         _lblCompactionInstructionSet.AutoSize = true;
@@ -3396,6 +3436,11 @@ partial class MainForm
     private CheckBox _chkDebugMode;
     private CheckBox _chkIrTranslation;
     private CheckBox _chkIncludeUsage;
+    private Label _lblDeployment;
+    private Label _lblTeamCityVersion;
+    private TextBox _txtTeamCityVersion;
+    private Label _lblOctopusVersion;
+    private TextBox _txtOctopusVersion;
     private GroupBox _grpNonProxiedCapture;
     private TableLayoutPanel _tlpNonProxiedCapture;
     private Label _lblNonProxiedCaptureIntro;

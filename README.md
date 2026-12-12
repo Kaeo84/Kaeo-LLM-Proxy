@@ -206,6 +206,35 @@ Data/
 	startup-*.log         # Startup trace written before Serilog is configured
 ```
 
+## Versioning and Build Identity
+
+Every assembly is stamped `Major.Minor.Patch.Build`. The first three come from `src/Version.props`
+and are bumped by hand; the **build field increments on its own**, so two consecutive builds are
+never indistinguishable and "am I running the version I think I am?" has an answer:
+
+| Source of the build field | Precedence |
+| --- | --- |
+| `/p:KaeoBuildNumber=N` | highest |
+| `KAEO_BUILD_NUMBER` environment variable | |
+| `BUILD_NUMBER` (set automatically by TeamCity) | |
+| Days since 2024-01-01 | fallback, so a plain Visual Studio build still increments |
+
+Passing `/p:Version=x.y.z` overrides the whole version instead, which is what a release build should
+do. The derived number is clamped into the `0–65534` range that `AssemblyVersion` allows, and nothing
+is written back into the working tree, so building never leaves the repository dirty and two projects
+compiling at the same time cannot disagree.
+
+For CI, also pass the build instant so the reported time is when the build ran rather than when a file
+was last touched: `/p:KaeoBuildTimestamp=%teamcity.build.startUtc%`. It is deliberately not derived
+from the clock by default — a property that changes on every evaluation would invalidate the generated
+assembly info and defeat incremental compilation for the whole solution.
+
+The web dashboard's **Help** tab shows the running version, the build number, when the binary was
+built, and when the proxy last started. `TeamCityVersion` and `OctopusVersion` in `settings.jsonc`
+(and on the Settings tab) hold whatever the pipeline calls this build — a display label only, with no
+format imposed, and both may be absent. They appear on the same card so the number the build produced
+can be lined up against the number the release system recorded.
+
 ## Configuration
 
 Edit `Data/settings.jsonc` to configure:
@@ -607,9 +636,10 @@ key, and what happened" is answerable without correlating files.
   forwarded tails in a dialog.
 - **Refresh** — manual by default, with optional auto-refresh at 5, 10, 30, or 60 seconds.
 - **Redaction** — per mapping, `RedactRequestBodies` and `RedactResponseBodies` replace captured
-  bodies with a marker (both default **on**), and `RedactSensitiveJsonFields` scrubs keys, tokens,
-  and passwords while leaving prompt text readable for diagnostics. `Authorization` headers are
-  always redacted.
+  bodies with a marker (both default **off**, so enabling request/response capture actually yields
+  readable bodies; re-enable them on a mapping to hide whole bodies again), and
+  `RedactSensitiveJsonFields` scrubs keys, tokens, and passwords while leaving prompt text readable
+  for diagnostics (default **on**). `Authorization` headers are always redacted.
 - **Retention** — `LogRetentionHours` (default `72`) expires rows automatically; `0` keeps them
   forever. Only the newest `MaxLogEntriesWithBodies` entries retain bodies, which bounds memory
   without losing metadata.
