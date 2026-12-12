@@ -1,0 +1,157 @@
+<Project>
+
+  <!--
+	============================================================================
+	CENTRAL PACKAGE MANAGEMENT (CPM)
+	============================================================================
+	Every NuGet version used by the solution is declared exactly once here. The
+	individual .csproj files carry <PackageReference Include="..." /> with no
+	Version attribute, so the version can never drift between projects again.
+
+	This file replaces the previous convention of copy-pasting the same
+	Version="x.y.z" into several projects with a "kept in lockstep" comment.
+	That convention had already failed: System.Text.Json was stranded at 10.0.8
+	in the two Visual Studio extension projects while the rest of the solution
+	had moved on.
+
+	A project that genuinely needs a different version must say so explicitly
+	with <PackageReference Include="..." VersionOverride="..." />. Use that only
+	for the documented Visual Studio host constraints below - never to "get
+	ahead" of the central version.
+
+	Scope:
+	  * Applies to every project under src\.
+	  * Does NOT apply to docs\copilot-sdk\dotnet\, which is a vendored copy of
+		the Copilot SDK and carries its own Directory.Packages.props (NuGet uses
+		the nearest file, so it stays isolated).
+
+	Auditing: see the "Package management" section of README.md, or run
+	  dotnet list "Kaeo LLM Proxy.slnx" package
+	with the vulnerable, include-transitive and outdated switches.
+  -->
+
+  <PropertyGroup>
+	<ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+	<!-- VersionOverride is used deliberately (VS host pins); keep it enabled. -->
+	<CentralPackageVersionOverrideEnabled>true</CentralPackageVersionOverrideEnabled>
+	<!-- Audit the full transitive graph, not just direct references. -->
+	<NuGetAudit>true</NuGetAudit>
+	<NuGetAuditMode>all</NuGetAuditMode>
+  </PropertyGroup>
+
+  <ItemGroup Label="Cross-platform application stack (net10.0)">
+
+	<!--
+	  Logging. Used by 88 source files across every layer, so it is declared in
+	  Kaeo LLM Proxy Core (the de-facto shared library) and flows transitively to
+	  the modules, which compile against it but never ship it.
+	-->
+	<PackageVersion Include="Serilog" Version="4.4.2" />
+	<PackageVersion Include="Serilog.Formatting.Compact" Version="3.1.0" />
+	<PackageVersion Include="Serilog.Sinks.File" Version="8.0.0" />
+
+	<!-- Storage. SQLitePCLRaw.lib.e_sqlite3 is declared explicitly as a security floor:
+		 GHSA-2m69-gcr7-jv3q is fixed in 2.1.11, and pinning it here guarantees the patched
+		 native library even if a future Microsoft.Data.Sqlite relaxes the requirement.
+		 2.1.14 is also the version Microsoft.Data.Sqlite 10.0.16 resolves to, so the pin
+		 does not downgrade anything. -->
+	<PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.16" />
+	<PackageVersion Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.14" />
+
+	<!-- Protocols / transports. -->
+	<PackageVersion Include="ModelContextProtocol" Version="2.4.1" />
+	<PackageVersion Include="SSH.NET" Version="2026.0.1" />
+
+	<!-- Secret storage on Windows. -->
+	<PackageVersion Include="System.Security.Cryptography.ProtectedData" Version="10.0.16" />
+
+	<!-- Code Vector Store module: native search + git + ONNX embeddings. -->
+	<PackageVersion Include="sqlite-vec" Version="0.1.7-alpha.2.1" />
+	<PackageVersion Include="LibGit2Sharp" Version="0.32.0" />
+	<PackageVersion Include="LibGit2Sharp.NativeBinaries" Version="2.0.324" />
+	<PackageVersion Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
+
+	<!--
+	  MessagePack is never used directly by our code. It enters the graph through
+	  the Visual Studio SDK / StreamJsonRpc, which request the vulnerable 2.5.192.
+	  The pin below is a security override, not a feature dependency, and belongs
+	  only in projects that actually reference the VS SDK
+	  (Kaeo LLM Proxy and Kaeo VS Extension). It was removed from
+	  Kaeo LLM Proxy Web and Kaeo LLM Proxy Headless, whose graphs contain no
+	  other MessagePack consumer.
+	  Advisory range is [3.0.0, 3.1.9]; 3.1.12 is clean. Do not move to 4.x
+	  without checking the VS SDK's own binding expectations.
+	-->
+	<PackageVersion Include="MessagePack" Version="3.1.12" />
+  </ItemGroup>
+
+  <ItemGroup Label="Visual Studio host-aligned pins (net48 VSIX + netstandard2.0 shared library)">
+
+	<!--
+	  These versions are NOT ours to choose. They must match what the installed
+	  Visual Studio ships in <VS>\SharedAssemblies and what devenv.exe.config
+	  binds, because the VSIX deliberately does NOT ship these assemblies - the
+	  host's copy is the one that executes.
+
+	  Verified against Visual Studio 18.12.12412.261 (Enterprise):
+		devenv.exe.config binding redirects, oldVersion="0.0.0.0-10.0.0.10"
+		SharedAssemblies\System.Text.Json\10.0.0.10\10.0.10\netfx\...
+		SharedAssemblies\Microsoft.Bcl.AsyncInterfaces\10.0.0.10\...
+		SharedAssemblies\System.IO.Pipelines\10.0.0.10\...
+
+	  Referencing a package whose assembly version is HIGHER than the ceiling
+	  (e.g. System.Text.Json 10.0.16 -> assembly version 10.0.0.16) produces a
+	  reference that cannot bind at runtime: VSSDK excludes the assembly from the
+	  VSIX by simple name, so there is no local copy to fall back on, and the
+	  redirect refuses to roll forward past 10.0.0.10. The result is a
+	  FileLoadException inside devenv.
+
+	  KNOWN RESIDUAL ADVISORY (deliberately acknowledged):
+	  GHSA-jhxf-6qff-p2jg and GHSA-mr7c-36pq-2g89 cover System.Text.Json
+	  [10.0.0, 10.0.15]. The lowest clean package version is 10.0.16, which the
+	  current VS release cannot load. The extension's own code paths are not
+	  reachable by the untrusted-input scenarios described (VS loads Microsoft's
+	  patched-in-service copy for everything else in the process), and the fix is
+	  owned by Visual Studio servicing. Both advisories are acknowledged with
+	  NuGetAuditSuppress in Kaeo VS Extension and Kaeo VS Extension.Core, so any
+	  NEW advisory still warns. When a VS update raises the ceiling to 10.0.0.16
+	  or beyond, bump these three pins and delete those two items.
+	-->
+	<PackageVersion Include="System.Text.Json" Version="10.0.10" />
+	<PackageVersion Include="Microsoft.Bcl.AsyncInterfaces" Version="10.0.10" />
+	<PackageVersion Include="System.IO.Pipelines" Version="10.0.10" />
+
+	<!-- Microsoft.Extensions.AI: VS 18.12 redirects 0.0.0.0-10.4.0.0 and ships
+		 the 10.4.0.0 abstractions. The VSIX ships its own copy (ForceIncludeInVSIX)
+		 because VS does not load it from SharedAssemblies for our assembly. -->
+	<PackageVersion Include="Microsoft.Extensions.AI" Version="10.4.0" />
+	<PackageVersion Include="Microsoft.Extensions.AI.Abstractions" Version="10.4.0" />
+
+	<!-- Roslyn: VS 2026 redirects 0.0.0.0-5.12.0.0 and ships 5.12.0.0. Bundling a
+		 different copy causes the classic dual-identity TypeLoadException. -->
+	<PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
+
+	<!-- VS SDK / toolkit - must stay on the 17.14 generation that VS 2026 ships. -->
+	<PackageVersion Include="Community.VisualStudio.Toolkit.17" Version="17.0.551" />
+	<PackageVersion Include="Microsoft.VisualStudio.Shell.15.0" Version="17.14.40264" />
+	<PackageVersion Include="Microsoft.VisualStudio.Utilities" Version="17.14.40264" />
+	<!-- BuildTools is build-only (PrivateAssets=all) and ships nothing, so it is free to
+		 track the installed VS 18 generation. -->
+	<PackageVersion Include="Microsoft.VSSDK.BuildTools" Version="18.13.1091" />
+
+	<!-- .NET Framework polyfills pinned to the exact SharedAssemblies versions so
+		 the VSIX never carries a second copy of a type the host already owns. -->
+	<PackageVersion Include="System.Memory" Version="4.6.3" />
+	<PackageVersion Include="System.Buffers" Version="4.6.1" />
+	<PackageVersion Include="System.Runtime.CompilerServices.Unsafe" Version="6.1.2" />
+	<PackageVersion Include="System.Threading.Tasks.Extensions" Version="4.6.3" />
+  </ItemGroup>
+
+  <ItemGroup Label="Test infrastructure">
+	<PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+	<PackageVersion Include="xunit" Version="2.9.3" />
+	<!-- 3.1.5 is the last runner that still targets xunit v2; 4.x is xunit v3 only. -->
+	<PackageVersion Include="xunit.runner.visualstudio" Version="3.1.5" />
+  </ItemGroup>
+
+</Project>

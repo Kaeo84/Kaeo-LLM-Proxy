@@ -37,10 +37,14 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<PackageReference Include="Serilog" Version="4.4.0" />
-		<!-- Override transitive MessagePack to resolve known vulnerabilities; kept in lockstep with the
-			 tray host, headless host and VS Extension so the wire format never skews. -->
-		<PackageReference Include="MessagePack" Version="3.1.12" />
+		<!-- Version lives in the solution-root Directory.Packages.props. The dashboard uses Serilog
+			 directly for request logging. -->
+		<PackageReference Include="Serilog" />
+		<!-- The MessagePack security override that used to sit here was removed: nothing in this
+			 project's resolved graph depends on MessagePack (verified against project.assets.json),
+			 so the pin was adding the package rather than overriding a vulnerable transitive copy.
+			 The override is still needed in Kaeo LLM Proxy and Kaeo VS Extension, which pull it in
+			 through the Visual Studio SDK / StreamJsonRpc. -->
 	</ItemGroup>
 
 </Project>

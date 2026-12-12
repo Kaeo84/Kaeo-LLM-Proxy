@@ -25,49 +25,67 @@
     <!-- WPF event handlers require async void; exceptions are handled in try/catch -->
     <NoWarn>$(NoWarn);VSTHRD100;VSTHRD101;CVSTBLD002</NoWarn>
       </PropertyGroup>
+
+  <!-- Acknowledge the two System.Text.Json advisories. The pinned version is forced by the
+       Visual Studio host (devenv.exe.config binds at most assembly version 10.0.0.10) and the
+       assembly is never shipped in the VSIX, so the lowest clean package version (10.0.16)
+       cannot be referenced without breaking the extension. Any NEW advisory still warns. -->
+  <ItemGroup>
+    <NuGetAuditSuppress Include="https://github.com/advisories/GHSA-jhxf-6qff-p2jg" />
+    <NuGetAuditSuppress Include="https://github.com/advisories/GHSA-mr7c-36pq-2g89" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectCapability Include="CreateVsixContainer" />
   </ItemGroup>
 
+  <!-- Versions are declared centrally in the solution-root Directory.Packages.props.
+       Everything referenced here is pinned to what the installed Visual Studio ships,
+       not to the newest package on NuGet - see the notes in that file. -->
   <ItemGroup>
-    <PackageReference Include="Community.VisualStudio.Toolkit.17" Version="17.0.551" />
-    <PackageReference Include="Microsoft.VisualStudio.Shell.15.0" Version="17.14.40264" />
+    <PackageReference Include="Community.VisualStudio.Toolkit.17" />
+    <PackageReference Include="Microsoft.VisualStudio.Shell.15.0" />
     <!-- MEAI: pin to 10.4.0 exactly — VS 2026 ships this version in PrivateAssemblies so the
          types our code compiles against are the same ones the CLR loads at runtime. No binding
          redirects or AssemblyResolve handlers needed. -->
-    <PackageReference Include="Microsoft.Extensions.AI" Version="10.4.0">
+    <PackageReference Include="Microsoft.Extensions.AI">
       <ForceIncludeInVSIX>true</ForceIncludeInVSIX>
     </PackageReference>
-    <PackageReference Include="Microsoft.Extensions.AI.Abstractions" Version="10.4.0">
+    <PackageReference Include="Microsoft.Extensions.AI.Abstractions">
       <ForceIncludeInVSIX>true</ForceIncludeInVSIX>
     </PackageReference>
-    <!-- BCL polyfills: devenv.exe.config binds 0.0.0.0-10.0.0.8 to the SharedAssemblies copies
-         (assembly version 10.0.0.8). Pinning NuGet 10.0.8 makes our compile-time references land
-         exactly on that unified version, so IAsyncEnumerable<T> and friends are the same type
-         identity as VS's MEAI 10.4.0 sees them. Do NOT ship our own copies (no ForceIncludeInVSIX):
-         a second copy at a different version is what caused the TypeLoadException. -->
-    <PackageReference Include="System.Text.Json" Version="10.0.8" />
-    <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="10.0.8" />
-    <PackageReference Include="System.IO.Pipelines" Version="10.0.8" />
+    <!-- BCL polyfills: devenv.exe.config binds 0.0.0.0-10.0.0.10 to the SharedAssemblies copies
+         (assembly version 10.0.0.10, verified on VS 18.12.12412.261). Pinning NuGet 10.0.10 makes
+         our compile-time references land exactly on that unified version, so IAsyncEnumerable<T>
+         and friends are the same type identity as VS's MEAI 10.4.0 sees them. Do NOT ship our own
+         copies (no ForceIncludeInVSIX): a second copy at a different version is what caused the
+         TypeLoadException. Going above 10.0.10 is also not an option - VSSDK excludes these
+         assemblies from the VSIX by simple name, so a 10.0.16 reference would have no local copy
+         to fall back on and would fail to bind. The GHSA-jhxf-6qff-p2jg / GHSA-mr7c-36pq-2g89
+         advisory on [10.0.0, 10.0.15] is therefore owned by Visual Studio servicing, which is why
+         NU1903 is suppressed above. -->
+    <PackageReference Include="System.Text.Json" />
+    <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" />
+    <PackageReference Include="System.IO.Pipelines" />
     <!-- 4.x/6.x polyfills: assembly versions match VS's SharedAssemblies copies exactly
          (Memory 4.0.5.0, Unsafe 6.0.3.0, Buffers 4.0.5.0, Tasks.Extensions 4.2.4.0). -->
-    <PackageReference Include="System.Memory" Version="4.6.3">
+    <PackageReference Include="System.Memory">
       <ForceIncludeInVSIX>true</ForceIncludeInVSIX>
     </PackageReference>
-    <PackageReference Include="System.Runtime.CompilerServices.Unsafe" Version="6.1.2">
+    <PackageReference Include="System.Runtime.CompilerServices.Unsafe">
       <ForceIncludeInVSIX>true</ForceIncludeInVSIX>
     </PackageReference>
-    <PackageReference Include="System.Buffers" Version="4.6.1">
+    <PackageReference Include="System.Buffers">
       <ForceIncludeInVSIX>true</ForceIncludeInVSIX>
     </PackageReference>
-    <PackageReference Include="System.Threading.Tasks.Extensions" Version="4.6.3">
+    <PackageReference Include="System.Threading.Tasks.Extensions">
       <ForceIncludeInVSIX>true</ForceIncludeInVSIX>
     </PackageReference>
-    <PackageReference Include="MessagePack" Version="3.1.12" />
-        <PackageReference Include="Microsoft.VSSDK.BuildTools" Version="18.5.40034">
-          <PrivateAssets>all</PrivateAssets>
-          <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
-        </PackageReference>
+    <!-- Security override for the MessagePack 2.5.192 that the VS SDK / StreamJsonRpc pull in. -->
+    <PackageReference Include="MessagePack" />
+    <PackageReference Include="Microsoft.VSSDK.BuildTools">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
   </ItemGroup>
 
   <!-- Framework references -->

@@ -235,6 +235,69 @@ built, and when the proxy last started. `TeamCityVersion` and `OctopusVersion` i
 format imposed, and both may be absent. They appear on the same card so the number the build produced
 can be lined up against the number the release system recorded.
 
+## Package management
+
+NuGet versions are declared **once**, in the solution-root `Directory.Packages.props`
+([Central Package Management](https://learn.microsoft.com/nuget/consume-packages/central-package-management)).
+The `.csproj` files carry `<PackageReference Include="..." />` with no `Version` attribute, so a package
+cannot sit at two different versions in the same solution. To update something, edit that one file.
+
+Projects that must deviate say so explicitly with `VersionOverride="..."` — there are no such overrides
+today, because the pins below are the central versions.
+
+`docs/copilot-sdk/dotnet/` is a vendored copy of the Copilot SDK with its own `Directory.Packages.props`.
+NuGet uses the nearest file, so it is unaffected by the root one.
+
+### Auditing
+
+```powershell
+dotnet list "Kaeo LLM Proxy.slnx" package --vulnerable --include-transitive
+dotnet list "Kaeo LLM Proxy.slnx" package --outdated
+```
+
+`NuGetAuditMode` is set to `all` in `Directory.Packages.props`, so an advisory in a *transitive* package
+fails the restore with `NU1903`/`NU1902` rather than only showing up in the report above.
+
+### Placement
+
+* **Serilog** is referenced by `Kaeo LLM Proxy Core`, which is the shared library every layer already
+  depends on. Modules compile against it but never ship it: they reference Core with
+  `Private="false" ExcludeAssets="runtime;native"`, so the host supplies the single runtime copy and the
+  module's `ILogger` types unify with the host's.
+* **MessagePack** is not used by any source file. It is a security override for the 2.5.192 that the
+  Visual Studio SDK and StreamJsonRpc pull in, so it is declared only in the two projects whose graphs
+  actually contain it (`Kaeo LLM Proxy`, `Kaeo VS Extension`, and the test project that references both).
+  Pins in `Kaeo LLM Proxy Web` and `Kaeo LLM Proxy Headless` were removed — nothing there depends on it,
+  so the reference was adding the package instead of overriding it.
+* **Module-private packages** (SSH.NET, LibGit2Sharp, OnnxRuntime, sqlite-vec, ModelContextProtocol,
+  Microsoft.Data.Sqlite) stay in the project that loads them; they are shipped beside the module and
+  resolved in the module's own assembly load context.
+
+### Visual Studio host pins
+
+The `net48` VSIX and the `netstandard2.0` `Kaeo VS Extension.Core` are deliberately **not** on the newest
+packages. `devenv.exe.config` binds a fixed assembly-version ceiling and Visual Studio loads its own copy
+of several assemblies from `SharedAssemblies`. Verified against Visual Studio 18.12.12412.261:
+
+| Package | Pinned | Assembly version VS binds | Why it stops there |
+| --- | --- | --- | --- |
+| `System.Text.Json`, `Microsoft.Bcl.AsyncInterfaces`, `System.IO.Pipelines` | 10.0.10 | `0.0.0.0–10.0.0.10` | VSSDK excludes these from the VSIX by simple name, so a higher reference has no local copy to fall back on and fails to bind |
+| `Microsoft.Extensions.AI`, `.Abstractions` | 10.4.0 | `0.0.0.0–10.4.0.0` | VS ships 10.4.0.0; a second copy caused the original `TypeLoadException` |
+| `Microsoft.CodeAnalysis.CSharp` | 5.12.0 | `0.0.0.0–5.12.0.0` | Roslyn must not be bundled |
+| `Microsoft.VisualStudio.*`, `Community.VisualStudio.Toolkit.17` | 17.14.x | — | the SDK generation VS 2026 targets |
+
+The consequence is a **known, accepted advisory**: GHSA-jhxf-6qff-p2jg and GHSA-mr7c-36pq-2g89 cover
+`System.Text.Json` `[10.0.0, 10.0.15]`, and the lowest clean package version (10.0.16) is above the ceiling
+the current Visual Studio can load. The extension never ships its own `System.Text.Json.dll` — the copy that
+executes inside `devenv.exe` is Microsoft's, so this is remediated by a Visual Studio update, not by a
+package bump. Both advisories are acknowledged with `NuGetAuditSuppress` in the two projects (any *new*
+advisory still warns). When a VS release raises the ceiling to `10.0.0.16` or beyond, bump the three pins in
+`Directory.Packages.props` and delete the two `NuGetAuditSuppress` items.
+
+The .NET 10 side has no such constraint, but it uses the in-box `System.Text.Json` from the installed
+shared framework — keeping the **runtime** patched (10.0.16 or later) is what protects the proxy, which
+parses JSON from untrusted upstream providers and dashboard clients.
+
 ## Configuration
 
 Edit `Data/settings.jsonc` to configure:

@@ -20,11 +20,11 @@
 
 	<ItemGroup>
 		<!-- The headless host uses Serilog directly (startup logging); the other packages live in the
-				 Core / Infrastructure / Services libraries and flow in transitively. -->
-		<PackageReference Include="Serilog" Version="4.4.0" />
-		<!-- Override transitive MessagePack to resolve known vulnerabilities; kept in lockstep with the
-				 tray host and VS Extension so the wire format never skews. -->
-		<PackageReference Include="MessagePack" Version="3.1.12" />
+			 Core / Infrastructure / Services libraries and flow in transitively. Version comes from
+			 Directory.Packages.props. -->
+		<PackageReference Include="Serilog" />
+		<!-- MessagePack override removed: this project's graph only saw MessagePack because
+			 Kaeo LLM Proxy Web pinned it, and that pin was itself unnecessary. -->
 	</ItemGroup>
 
 </Project>

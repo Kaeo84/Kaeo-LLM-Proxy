@@ -13,13 +13,14 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.10" />
-		<PackageReference Include="ModelContextProtocol" Version="2.0.0" />
-		<!-- Override transitive SQLitePCLRaw.lib.e_sqlite3 2.1.11 (GHSA-2m69-gcr7-jv3q) -->
-		<PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.12" />
-		<!-- Serilog (4.4.0) is referenced centrally in Kaeo LLM Proxy Core and flows in transitively. -->
-		<PackageReference Include="Serilog.Formatting.Compact" Version="3.0.0" />
-		<PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
+		<!-- Versions live in the solution-root Directory.Packages.props. -->
+		<PackageReference Include="Microsoft.Data.Sqlite" />
+		<PackageReference Include="ModelContextProtocol" />
+		<!-- Security floor for the native SQLite library (GHSA-2m69-gcr7-jv3q, fixed in 2.1.11). -->
+		<PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" />
+		<!-- Serilog is referenced centrally in Kaeo LLM Proxy Core and flows in transitively. -->
+		<PackageReference Include="Serilog.Formatting.Compact" />
+		<PackageReference Include="Serilog.Sinks.File" />
 	</ItemGroup>
 
 	<ItemGroup>
