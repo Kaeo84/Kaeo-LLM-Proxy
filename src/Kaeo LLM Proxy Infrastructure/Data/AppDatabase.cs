@@ -745,7 +745,8 @@ internal sealed class AppDatabase : IDisposable
                     allow_multiple_instances_v2,
                     enable_model_auto_discovery,
                     model_auto_discovery_interval_seconds,
-                    model_auto_discovery_offline_minutes
+                    model_auto_discovery_offline_minutes,
+                    enable_include_usage
                 FROM runtime_settings
                 WHERE id = $id;
                 """;
@@ -790,6 +791,7 @@ internal sealed class AppDatabase : IDisposable
                 EnableModelAutoDiscovery = ReadBoolean(reader, 24),
                 ModelAutoDiscoveryIntervalSeconds = reader.GetInt32(25),
                 ModelAutoDiscoveryOfflineMinutes = reader.GetInt32(26),
+                EnableIncludeUsage = ReadBoolean(reader, 27),
             };
         }
     }
@@ -832,7 +834,8 @@ internal sealed class AppDatabase : IDisposable
                     hide_heartbeat_logs,
                     enable_model_auto_discovery,
                     model_auto_discovery_interval_seconds,
-                    model_auto_discovery_offline_minutes
+                    model_auto_discovery_offline_minutes,
+                    enable_include_usage
                 )
                 VALUES (
                     $id,
@@ -862,7 +865,8 @@ internal sealed class AppDatabase : IDisposable
                     $hideHeartbeatLogs,
                     $enableModelAutoDiscovery,
                     $modelAutoDiscoveryIntervalSeconds,
-                    $modelAutoDiscoveryOfflineMinutes
+                    $modelAutoDiscoveryOfflineMinutes,
+                    $enableIncludeUsage
                 )
                 ON CONFLICT(id) DO UPDATE SET
                     auto_start_proxy = excluded.auto_start_proxy,
@@ -891,7 +895,8 @@ internal sealed class AppDatabase : IDisposable
                     hide_heartbeat_logs = excluded.hide_heartbeat_logs,
                     enable_model_auto_discovery = excluded.enable_model_auto_discovery,
                     model_auto_discovery_interval_seconds = excluded.model_auto_discovery_interval_seconds,
-                    model_auto_discovery_offline_minutes = excluded.model_auto_discovery_offline_minutes;
+                    model_auto_discovery_offline_minutes = excluded.model_auto_discovery_offline_minutes,
+                    enable_include_usage = excluded.enable_include_usage;
                 """;
 
             command.Parameters.AddWithValue("$id", RuntimeSettingsId);
@@ -928,6 +933,7 @@ internal sealed class AppDatabase : IDisposable
             command.Parameters.AddWithValue("$enableModelAutoDiscovery", ToSqliteBoolean(settings.EnableModelAutoDiscovery));
             command.Parameters.AddWithValue("$modelAutoDiscoveryIntervalSeconds", settings.ModelAutoDiscoveryIntervalSeconds);
             command.Parameters.AddWithValue("$modelAutoDiscoveryOfflineMinutes", settings.ModelAutoDiscoveryOfflineMinutes);
+            command.Parameters.AddWithValue("$enableIncludeUsage", ToSqliteBoolean(settings.EnableIncludeUsage));
             command.ExecuteNonQuery();
         }
     }
@@ -1866,7 +1872,8 @@ internal sealed class AppDatabase : IDisposable
                     hide_heartbeat_logs INTEGER NOT NULL DEFAULT 0,
                     enable_model_auto_discovery INTEGER NOT NULL DEFAULT 1,
                     model_auto_discovery_interval_seconds INTEGER NOT NULL DEFAULT 60,
-                    model_auto_discovery_offline_minutes INTEGER NOT NULL DEFAULT 10
+                    model_auto_discovery_offline_minutes INTEGER NOT NULL DEFAULT 10,
+                    enable_include_usage INTEGER NOT NULL DEFAULT 0
                 );
 
                 CREATE TABLE IF NOT EXISTS module_registry (
@@ -2237,6 +2244,7 @@ internal sealed class AppDatabase : IDisposable
                                 ("runtime_settings", "enable_model_auto_discovery", "INTEGER NOT NULL DEFAULT 1"),
                                 ("runtime_settings", "model_auto_discovery_interval_seconds", "INTEGER NOT NULL DEFAULT 60"),
                                 ("runtime_settings", "model_auto_discovery_offline_minutes", "INTEGER NOT NULL DEFAULT 10"),
+                                ("runtime_settings", "enable_include_usage", "INTEGER NOT NULL DEFAULT 0"),
 
                                 // ── credentials ───────────────────────────────────────────────
                                 ("credentials", "secret", "TEXT NOT NULL DEFAULT ''"),

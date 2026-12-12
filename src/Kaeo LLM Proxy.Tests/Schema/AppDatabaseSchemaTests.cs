@@ -96,6 +96,7 @@ public class AppDatabaseSchemaTests
         Assert.Contains("enable_model_auto_discovery", columns);
         Assert.Contains("model_auto_discovery_interval_seconds", columns);
         Assert.Contains("model_auto_discovery_offline_minutes", columns);
+        Assert.Contains("enable_include_usage", columns);
     }
 
     [Fact]
@@ -342,6 +343,27 @@ public class AppDatabaseSchemaTests
         AppSettings app = new();
         app.ApplyRuntimeSettings(reloaded);
         Assert.Equal(enabled, app.UseIrTranslation);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void EnableIncludeUsageSurvivesASaveAndReload(bool enabled)
+    {
+        string path = NewDatabasePath();
+
+        using (AppDatabase setup = OpenDatabase(path))
+        {
+            setup.SaveRuntimeSettings(new RuntimeSettings { EnableIncludeUsage = enabled });
+        }
+
+        using AppDatabase database = OpenDatabase(path);
+        RuntimeSettings reloaded = database.LoadRuntimeSettings();
+        Assert.Equal(enabled, reloaded.EnableIncludeUsage);
+
+        AppSettings app = new();
+        app.ApplyRuntimeSettings(reloaded);
+        Assert.Equal(enabled, app.EnableIncludeUsage);
     }
 
     [Fact]

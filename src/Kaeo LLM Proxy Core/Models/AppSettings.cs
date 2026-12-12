@@ -1449,8 +1449,10 @@ internal sealed class AppSettings
 
     /// <summary>
     /// When true, the upstream-bound request carries <c>stream_options.include_usage: true</c> so the
-    /// upstream reports real token counts (e.g. LM Studio). Default: false.
+    /// upstream reports real token counts (e.g. LM Studio). Default: false. Persisted through
+    /// <see cref="RuntimeSettings.EnableIncludeUsage"/>.
     /// </summary>
+    [JsonIgnore]
     public bool EnableIncludeUsage { get; set; } = false;
 
     /// <summary>
@@ -2058,6 +2060,7 @@ internal sealed class AppSettings
             EnablePerformanceSampling = EnablePerformanceSampling,
             EnableApiExplorer = EnableApiExplorer,
             EnableRegistrationApiSpec = EnableRegistrationApiSpec,
+            EnableIncludeUsage = EnableIncludeUsage,
             Logging = new LoggingSettings
             {
                 MinimumLevel = Logging.MinimumLevel,

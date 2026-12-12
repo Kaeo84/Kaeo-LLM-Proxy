@@ -121,6 +121,7 @@ public class AppSettingsCloneTests
             EnableCopilotCompactionRouting = true,
             EnablePerformanceSampling = false,
             EnableApiExplorer = true,
+            EnableIncludeUsage = true,
             SecurityPassphrase = "test-passphrase",
             RuntimePassphrase = "runtime-passphrase",
             Logging = new LoggingSettings

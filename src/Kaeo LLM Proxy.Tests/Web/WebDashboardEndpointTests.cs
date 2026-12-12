@@ -896,6 +896,26 @@ public sealed class WebDashboardEndpointTests
     }
 
     [Fact]
+    public async Task Settings_Put_RoundTripsEnableIncludeUsage()
+    {
+        await using Bundle b = await CreateBundleAsync();
+
+        using JsonDocument before = JsonDocument.Parse(await b.Client.GetStringAsync("/api/settings"));
+        Assert.False(before.RootElement.GetProperty("enableIncludeUsage").GetBoolean());
+
+        HttpResponseMessage response = await b.Client.PutAsJsonAsync("/api/settings",
+            new { enableIncludeUsage = true });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using JsonDocument doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.True(doc.RootElement.GetProperty("enableIncludeUsage").GetBoolean());
+
+        // The handler reads the runtime snapshot, so the toggle must land there too.
+        Assert.True(b.Database.LoadRuntimeSettings().EnableIncludeUsage);
+        Assert.True(b.Controller.Settings.EnableIncludeUsage);
+    }
+
+    [Fact]
     public async Task Settings_Put_RejectsAnOutOfRangeDiscoveryInterval()
     {
         await using Bundle b = await CreateBundleAsync();

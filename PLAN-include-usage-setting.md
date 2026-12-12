@@ -2,7 +2,7 @@
 
 **Repository:** `Kaeo84/Kaeo-LLM-Proxy` (C# / .NET 10)
 **Date:** 2026-12-11
-**Status:** Plan — not yet implemented
+**Status:** Implemented (commit `e0c0bad`, follow-up adds the Windows GUI toggle and DB persistence)
 
 ---
 
@@ -47,8 +47,7 @@ The proxy currently strips `stream_options` from the upstream-bound request (Cop
 **Files:** `Core/Models/AppSettings.cs`, `Services/Proxy/OllamaProxyHandler.Passthrough.cs`, `Web/DashboardDtos.cs`, `Web/DashboardEndpoints.Settings.cs`, `Web/wwwroot/js/app.js`, `Web/wwwroot/index.html`
 
 1. **`AppSettings`**: Add `public bool EnableIncludeUsage { get; set; } = false;` (default off — preserves current behavior).
-   - Persist it in `settings.jsonc` (non-`[JsonIgnore]`).
-   - Add to `CreateRuntimeSettings` / `LoadRuntimeSettings` if it should survive restarts (decide: keep it as a runtime-only setting like `UseIrTranslation`, or persist it — recommend persisting since it affects upstream requests).
+   - Persisted through `RuntimeSettings.EnableIncludeUsage` (`[JsonIgnore]` in `settings.jsonc`), matching `UseIrTranslation`: the value lives in the `runtime_settings` SQLite table (`enable_include_usage`) and must also be copied by `AppSettings.Clone()` — the handler serves requests from that private snapshot, so a missed clone silently disables the feature.
 2. **`NormalizeRequestBody`** (`OllamaProxyHandler.Passthrough.cs`):
    - When `settings.EnableIncludeUsage` is true, inject `stream_options: { "include_usage": true }` into the upstream-bound body (even if the client did not send `stream_options`).
    - This ensures the upstream reports real usage; the proxy's `OpenAiStreamTerminator` will then observe `UsageSeen` and skip synthesizing a zero-count chunk.
@@ -60,10 +59,16 @@ The proxy currently strips `stream_options` from the upstream-bound request (Cop
    - `ValidateSettings`: no range check needed (bool).
 5. **Web GUI** (`app.js` + `index.html`):
    - Add `{ path: 'enableIncludeUsage', label: 'Include usage in upstream requests', type: 'bool', hint: 'Inject stream_options.include_usage: true into upstream requests so the upstream reports real token counts.' }` to the settings tab toggle list.
-6. **Tests**:
+   - Serve dashboard assets with `Cache-Control: no-cache` so a rebuilt proxy never keeps showing a browser-cached `app.js` with the toggle missing.
+6. **Windows GUI** (`UI/MainForm.cs` + `MainForm.Designer.cs`):
+   - `_chkIncludeUsage` checkbox on the Settings tab directly below the IR-translation toggle, wired into the load, save, and immediate-persist paths.
+7. **Database** (`Infrastructure/Data/AppDatabase.cs`): `enable_include_usage INTEGER NOT NULL DEFAULT 0` on `runtime_settings` — baseline `CREATE TABLE`, migration list, `LoadRuntimeSettings` SELECT/ordinal, and the `SaveRuntimeSettings` INSERT/upsert/parameters.
+8. **Tests**:
    - Unit test: `NormalizeRequestBody` injects `stream_options.include_usage: true` when the setting is on.
    - Unit test: when the setting is off, the body is unchanged (current behavior preserved).
    - Web endpoint test: `GET/PUT /api/settings` round-trips `enableIncludeUsage`.
+   - Schema test: the column exists in a brand-new database and the value survives a save/reload.
+   - Clone test: `AppSettings.Clone()` carries the toggle.
 
 ### Step 2 — Verify token counts restore
 

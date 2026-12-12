@@ -184,7 +184,14 @@ internal sealed class WebDashboardHost : IWebDashboardHost
                 await next();
             });
             app.UseDefaultFiles();
-            app.UseStaticFiles();
+            // The dashboard assets ship with the binary, so a rebuilt proxy would otherwise keep
+            // serving a browser-cached app.js and silently hide newly added settings. Force
+            // revalidation on every static response.
+            app.UseStaticFiles(new StaticFileOptions
+            {
+                OnPrepareResponse = ctx =>
+                    ctx.Context.Response.Headers.CacheControl = "no-cache, must-revalidate",
+            });
 
             DashboardEndpoints.MapAll(app, _settings, _controller);
 

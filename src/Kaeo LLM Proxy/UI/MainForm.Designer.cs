@@ -282,6 +282,7 @@ partial class MainForm
         _chkCollectResponseDetails = new CheckBox();
         _chkDebugMode = new CheckBox();
         _chkIrTranslation = new CheckBox();
+        _chkIncludeUsage = new CheckBox();
         _grpNonProxiedCapture = new GroupBox();
         _tlpNonProxiedCapture = new TableLayoutPanel();
         _lblNonProxiedCaptureIntro = new Label();
@@ -1504,7 +1505,7 @@ partial class MainForm
         _tlpSettings.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
         _tlpSettings.Location = new Point(8, 8);
         _tlpSettings.Name = "_tlpSettings";
-        _tlpSettings.RowCount = 27;
+        _tlpSettings.RowCount = 28;
         _tlpSettings.Size = new Size(660, 460);
 
         _tlpSettings.SetColumnSpan(_grpListener, 2);
@@ -1535,32 +1536,34 @@ partial class MainForm
         _tlpSettings.Controls.Add(_chkDebugMode, 0, 12);
         _tlpSettings.SetColumnSpan(_chkIrTranslation, 2);
         _tlpSettings.Controls.Add(_chkIrTranslation, 0, 14);
+        _tlpSettings.SetColumnSpan(_chkIncludeUsage, 2);
+        _tlpSettings.Controls.Add(_chkIncludeUsage, 0, 15);
         _tlpSettings.SetColumnSpan(_grpNonProxiedCapture, 2);
         _tlpSettings.Controls.Add(_grpNonProxiedCapture, 0, 13);
         _tlpSettings.SetColumnSpan(_chkPerformanceSampling, 2);
-        _tlpSettings.Controls.Add(_chkPerformanceSampling, 0, 15);
+        _tlpSettings.Controls.Add(_chkPerformanceSampling, 0, 16);
         _tlpSettings.SetColumnSpan(_chkApiExplorer, 2);
-        _tlpSettings.Controls.Add(_chkApiExplorer, 0, 16);
+        _tlpSettings.Controls.Add(_chkApiExplorer, 0, 17);
         _tlpSettings.SetColumnSpan(_lblApiExplorerUrl, 2);
-        _tlpSettings.Controls.Add(_lblApiExplorerUrl, 0, 17);
+        _tlpSettings.Controls.Add(_lblApiExplorerUrl, 0, 18);
         _tlpSettings.SetColumnSpan(_lblApiSpecUrl, 2);
-        _tlpSettings.Controls.Add(_lblApiSpecUrl, 0, 18);
+        _tlpSettings.Controls.Add(_lblApiSpecUrl, 0, 19);
         _tlpSettings.SetColumnSpan(_grpSseKeepAlive, 2);
-        _tlpSettings.Controls.Add(_grpSseKeepAlive, 0, 19);
+        _tlpSettings.Controls.Add(_grpSseKeepAlive, 0, 20);
         _tlpSettings.SetColumnSpan(_grpLogging, 2);
-        _tlpSettings.Controls.Add(_grpLogging, 0, 20);
-        _tlpSettings.Controls.Add(_lblCompactionInstructionSet, 0, 21);
-        _tlpSettings.Controls.Add(_cmbCompactionInstructionSet, 1, 21);
-        _tlpSettings.Controls.Add(_lblCompactionTarget, 0, 22);
-        _tlpSettings.Controls.Add(_txtCompactionTarget, 1, 22);
-        _tlpSettings.Controls.Add(_lblMaxConcurrentCompactions, 0, 23);
-        _tlpSettings.Controls.Add(_txtMaxConcurrentCompactions, 1, 23);
-        _tlpSettings.Controls.Add(_chkCopilotCompactionRouting, 0, 24);
+        _tlpSettings.Controls.Add(_grpLogging, 0, 21);
+        _tlpSettings.Controls.Add(_lblCompactionInstructionSet, 0, 22);
+        _tlpSettings.Controls.Add(_cmbCompactionInstructionSet, 1, 22);
+        _tlpSettings.Controls.Add(_lblCompactionTarget, 0, 23);
+        _tlpSettings.Controls.Add(_txtCompactionTarget, 1, 23);
+        _tlpSettings.Controls.Add(_lblMaxConcurrentCompactions, 0, 24);
+        _tlpSettings.Controls.Add(_txtMaxConcurrentCompactions, 1, 24);
+        _tlpSettings.Controls.Add(_chkCopilotCompactionRouting, 0, 25);
         _tlpSettings.SetColumnSpan(_chkCopilotCompactionRouting, 2);
-        _tlpSettings.Controls.Add(_lblCopilotCompactionModel, 0, 25);
-        _tlpSettings.Controls.Add(_cmbCopilotCompactionModel, 1, 25);
+        _tlpSettings.Controls.Add(_lblCopilotCompactionModel, 0, 26);
+        _tlpSettings.Controls.Add(_cmbCopilotCompactionModel, 1, 26);
         _tlpSettings.SetColumnSpan(_grpWebDashboard, 2);
-        _tlpSettings.Controls.Add(_grpWebDashboard, 0, 26);
+        _tlpSettings.Controls.Add(_grpWebDashboard, 0, 27);
 
         // _grpListener
         _grpListener.AutoSize = true;
@@ -1718,6 +1721,12 @@ partial class MainForm
         // width and pushing the whole tab past the window edge.
         _chkIrTranslation.MaximumSize = new Size(600, 0);
         _chkIrTranslation.Text = "Use IR translation pipeline (experimental: validate the Microsoft.Extensions.AI path against live traffic)";
+
+        _chkIncludeUsage.AutoSize = true;
+        _chkIncludeUsage.Margin = new Padding(4, 4, 4, 4);
+        _chkIncludeUsage.Name = "_chkIncludeUsage";
+        _chkIncludeUsage.MaximumSize = new Size(600, 0);
+        _chkIncludeUsage.Text = "Request usage in upstream replies (adds stream_options.include_usage to every streamed request so real token counts come back)";
 
         // _grpNonProxiedCapture — one toggle per category of request the proxy answers without
         // calling a model, replacing the old all-or-nothing switch. Rejected requests default on
@@ -3386,6 +3395,7 @@ partial class MainForm
     private CheckBox _chkCollectResponseDetails;
     private CheckBox _chkDebugMode;
     private CheckBox _chkIrTranslation;
+    private CheckBox _chkIncludeUsage;
     private GroupBox _grpNonProxiedCapture;
     private TableLayoutPanel _tlpNonProxiedCapture;
     private Label _lblNonProxiedCaptureIntro;
