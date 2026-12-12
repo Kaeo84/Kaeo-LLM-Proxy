@@ -213,7 +213,15 @@
                 <h2>Usage by user</h2>
                 <div id="usage-byuser"></div>
             </div>
-            <h2>By day</h2>
+            <div class="by-day-head">
+                <h2>By day</h2>
+                <label class="by-day-view">View
+                    <select id="usage-day-view">
+                        <option value="models">Models</option>
+                        <option value="users">Users</option>
+                    </select>
+                </label>
+            </div>
             <div class="table-wrap">
                 <table id="usage-day-table">
                     <thead>
@@ -222,7 +230,7 @@
                     <tbody></tbody>
                 </table>
             </div>
-            <p class="muted">Click a day to expand its per-model breakdown. Counts cover model requests that reported token usage; days are local time. Requests made without an API key appear as &ldquo;Unattributed&rdquo;.</p>
+            <p class="muted">Click a day to expand its breakdown. Counts cover model requests that reported token usage; days are local time. Requests made without an API key appear as &ldquo;Unattributed&rdquo;.</p>
         </section>
 
         <section id="tab-models" class="tab">

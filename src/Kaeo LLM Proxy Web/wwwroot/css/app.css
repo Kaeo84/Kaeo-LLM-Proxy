@@ -612,7 +612,6 @@ fieldset.group legend { font-weight: 700; padding: 0 6px; }
     border-radius: 10px;
     padding: 12px;
     margin: 12px 0 4px;
-    overflow-x: auto;
 }
 .usage-chart svg { display: block; max-width: 100%; }
 .usage-grid { stroke: var(--border); stroke-width: 1; }
@@ -632,3 +631,7 @@ fieldset.group legend { font-weight: 700; padding: 0 6px; }
 .usage-model-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .usage-model-table th, .usage-model-table td { padding: 4px 8px; text-align: left; border-bottom: 1px solid var(--border); }
 .usage-model-table th.num, .usage-model-table td.num { text-align: right; }
+.by-day-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.by-day-head h2 { margin-bottom: 8px; }
+.by-day-view { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-muted); }
+.by-day-view select { padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-panel); color: inherit; }

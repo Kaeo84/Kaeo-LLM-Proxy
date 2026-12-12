@@ -98,7 +98,7 @@ internal static partial class DashboardEndpoints
                         .Select(g => g.Key)
                         .ToList(),
                     buckets = BuildBuckets(rows, rangeFrom, rangeTo, groupBy),
-                    days = BuildDays(rows),
+                    days = BuildDays(rows, userNames),
                     byUser = rows.GroupBy(r => r.UserId)
                         .Select(g => new
                         {
@@ -135,7 +135,7 @@ internal static partial class DashboardEndpoints
     private static DateTime StartOfWeek(DateTime day) =>
         day.Date.AddDays(-(((int)day.DayOfWeek + 6) % 7));
 
-    private static object BuildDays(IReadOnlyList<TokenUsageRow> rows) =>
+    private static object BuildDays(IReadOnlyList<TokenUsageRow> rows, Dictionary<int, string> userNames) =>
         rows.GroupBy(r => r.Day)
             .OrderBy(g => g.Key, StringComparer.Ordinal)
             .Select(g => new
@@ -157,6 +157,18 @@ internal static partial class DashboardEndpoints
                         reasoningTokens = mg.Sum(r => r.ReasoningTokens),
                     })
                     .OrderByDescending(m => m.totalTokens)
+                    .ToList(),
+                users = g.GroupBy(r => r.UserId)
+                    .Select(ug => new
+                    {
+                        userId = ug.Key,
+                        name = ug.Key is { } uid && userNames.TryGetValue(uid, out string? name) ? name : "Unattributed",
+                        requests = ug.Sum(r => r.Requests),
+                        promptTokens = ug.Sum(r => r.PromptTokens),
+                        completionTokens = ug.Sum(r => r.CompletionTokens),
+                        totalTokens = ug.Sum(r => r.TotalTokens),
+                    })
+                    .OrderByDescending(u => u.totalTokens)
                     .ToList(),
             })
             .ToList();

@@ -2483,7 +2483,7 @@
 
     // ------------------------------------------------------------------ usage tab
     var USAGE_COLORS = ['#2563eb', '#16a34a', '#d97706', '#dc2626', '#7c3aed', '#0891b2', '#db2777', '#65a30d', '#ea580c', '#475569', '#0d9488', '#9333ea'];
-    var usageState = { period: 'thisWeek', group: 'day', model: '', user: 'all' };
+    var usageState = { period: 'thisWeek', group: 'day', model: '', user: 'all', dayView: 'models' };
     var usageColorMap = {};
     var usageColorNext = 0;
     var lastUsageData = null;
@@ -2557,7 +2557,7 @@
         renderUsageChart(data);
         renderUsageLegend(data);
         if (isAdmin) renderUsageByUser(data);
-        renderUsageDays(data);
+        renderUsageDays(data, usageState.dayView);
     }
 
     function svgEl(tag, attrs) {
@@ -2577,9 +2577,11 @@
     function renderUsageChart(data) {
         var $wrap = $('#usage-chart').empty();
         var buckets = data.buckets || [];
-        var width = Math.max($wrap.width() || 800, 320);
+        // Always fit the chart to the available width so it never scrolls horizontally;
+        // bars scale to fit. The tab body scrolls vertically when content overflows.
+        var width = Math.max($wrap.width() || 0, 1);
         var height = 260, padL = 64, padR = 12, padT = 12, padB = 34;
-        var plotW = width - padL - padR, plotH = height - padT - padB;
+        var plotW = Math.max(1, width - padL - padR), plotH = height - padT - padB;
         var totals = buckets.map(function (b) { return b.totalTokens; }).concat([0]);
         var max = usageNiceMax(Math.max.apply(null, totals));
         var svg = svgEl('svg', { width: width, height: height, viewBox: '0 0 ' + width + ' ' + height, role: 'img' });
@@ -2657,7 +2659,7 @@
         $wrap.append($('<div class="table-wrap">').append($table.append($tbody)));
     }
 
-    function renderUsageDays(data) {
+    function renderUsageDays(data, viewMode) {
         // Direct child only: the expanded detail rows contain their own model tables, and a
         // descendant selector would match those tbodies too — jQuery then clones the day rows
         // into them and the visible copies lose their click handlers.
@@ -2667,6 +2669,7 @@
             $tbody.append($('<tr>').append($('<td colspan="6" class="muted">').text('No token usage in this range.')));
             return;
         }
+        var showUsers = viewMode === 'users';
         days.forEach(function (d) {
             var $row = $('<tr class="usage-day-row">')
                 .append($('<td class="usage-caret">').text('\u25b8'))
@@ -2677,18 +2680,31 @@
                 .append($('<td class="num">').text(fmt(d.totalTokens)));
             var $detail = $('<tr class="usage-day-detail hidden">').append($('<td colspan="6">'));
             var $inner = $('<table class="usage-model-table">').append($('<thead>').append($('<tr>')
-                .append('<th>Model</th><th>Requests</th><th>Prompt</th><th>Completion</th><th>Total</th><th>Cached prompt</th><th>Reasoning</th>')));
+                .append(showUsers
+                    ? '<th>User</th><th>Requests</th><th>Prompt</th><th>Completion</th><th>Total</th>'
+                    : '<th>Model</th><th>Requests</th><th>Prompt</th><th>Completion</th><th>Total</th><th>Cached prompt</th><th>Reasoning</th>')));
             var $innerBody = $('<tbody>');
-            (d.models || []).forEach(function (m) {
-                $innerBody.append($('<tr>')
-                    .append($('<td>').text(m.model))
-                    .append($('<td class="num">').text(fmt(m.requests)))
-                    .append($('<td class="num">').text(fmt(m.promptTokens)))
-                    .append($('<td class="num">').text(fmt(m.completionTokens)))
-                    .append($('<td class="num">').text(fmt(m.totalTokens)))
-                    .append($('<td class="num">').text(fmt(m.cachedPromptTokens)))
-                    .append($('<td class="num">').text(fmt(m.reasoningTokens))));
-            });
+            if (showUsers) {
+                (d.users || []).forEach(function (u) {
+                    $innerBody.append($('<tr>')
+                        .append($('<td>').text(u.name))
+                        .append($('<td class="num">').text(fmt(u.requests)))
+                        .append($('<td class="num">').text(fmt(u.promptTokens)))
+                        .append($('<td class="num">').text(fmt(u.completionTokens)))
+                        .append($('<td class="num">').text(fmt(u.totalTokens))));
+                });
+            } else {
+                (d.models || []).forEach(function (m) {
+                    $innerBody.append($('<tr>')
+                        .append($('<td>').text(m.model))
+                        .append($('<td class="num">').text(fmt(m.requests)))
+                        .append($('<td class="num">').text(fmt(m.promptTokens)))
+                        .append($('<td class="num">').text(fmt(m.completionTokens)))
+                        .append($('<td class="num">').text(fmt(m.totalTokens)))
+                        .append($('<td class="num">').text(fmt(m.cachedPromptTokens)))
+                        .append($('<td class="num">').text(fmt(m.reasoningTokens))));
+                });
+            }
             $detail.find('td').append($inner.append($innerBody));
             $row.on('click', function () {
                 var wasOpen = !$detail.hasClass('hidden');
@@ -2704,6 +2720,7 @@
     $('#usage-group').on('change', function () { usageState.group = $(this).val(); loadUsage(); });
     $('#usage-model').on('change', function () { usageState.model = $(this).val() || ''; loadUsage(); });
     $('#usage-user').on('change', function () { usageState.user = $(this).val() || 'all'; loadUsage(); });
+    $('#usage-day-view').on('change', function () { usageState.dayView = $(this).val() || 'models'; renderUsageDays(lastUsageData, usageState.dayView); });
     $('#btn-refresh-usage').on('click', loadUsage);
     $(window).on('resize', function () {
         if (activeTab !== 'usage' || !lastUsageData) return;
