@@ -88,6 +88,7 @@ internal static partial class DashboardEndpoints
             enablePerformanceSampling = s.EnablePerformanceSampling,
             enableApiExplorer = s.EnableApiExplorer,
             enableRegistrationApiSpec = s.EnableRegistrationApiSpec,
+            enableIncludeUsage = s.EnableIncludeUsage,
             allowMultipleInstances = s.AllowMultipleInstances,
             logging = new
             {
@@ -235,6 +236,7 @@ internal static partial class DashboardEndpoints
         }
         if (u.EnableApiExplorer is { } eae) s.EnableApiExplorer = eae;
         if (u.EnableRegistrationApiSpec is { } eras) s.EnableRegistrationApiSpec = eras;
+        if (u.EnableIncludeUsage is { } eiu) s.EnableIncludeUsage = eiu;
         if (u.AllowMultipleInstances is { } ami) s.AllowMultipleInstances = ami;
 
         if (u.WebDashboard is { } wd)

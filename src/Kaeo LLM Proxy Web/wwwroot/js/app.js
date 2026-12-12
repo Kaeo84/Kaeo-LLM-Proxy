@@ -2755,6 +2755,7 @@
                 { path: 'debugMode', label: 'Debug mode (raw upstream capture)', type: 'bool' },
                 { path: 'hideHeartbeatLogs', label: 'Hide heartbeat logs', type: 'bool' },
                 { path: 'useIrTranslation', label: 'Use IR translation', type: 'bool', hint: 'Translate requests through the proxy\u2019s intermediate representation before forwarding them upstream.' },
+                { path: 'enableIncludeUsage', label: 'Include usage in upstream requests', type: 'bool', hint: 'Inject stream_options.include_usage: true into upstream requests so the upstream reports real token counts.' },
                 { path: 'collectNonProxiedCategories', label: 'Non-proxied traffic to log', type: 'categorySet', hint: 'Which non-proxied request categories are captured: health probes, version/explorer hits, CORS preflight, local stubs, and rejected requests.' },
                 { path: 'logging.logRetentionHours', label: 'Log retention (hours)', type: 'number', hint: '0 or more. Hours of request history kept in the database; 0 keeps everything. Applies immediately.' },
                 { path: 'logging.maxLogEntriesWithBodies', label: 'Max entries with bodies', type: 'number', hint: '0 or more, capped at Max in-memory log entries. How many of the newest entries keep their captured request/response bodies. Applies immediately.' }

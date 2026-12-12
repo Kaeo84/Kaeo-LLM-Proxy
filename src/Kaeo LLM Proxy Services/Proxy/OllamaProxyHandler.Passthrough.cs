@@ -2566,8 +2566,30 @@ partial class OllamaProxyHandler
                 && tempPriority == SamplingPriority.ClientApp
                 && repeatPriority == SamplingPriority.ClientApp
                 && !rewriteReasoningEffort
-                && !stripStreamOptions)
+                && !stripStreamOptions
+                && !settings.EnableIncludeUsage)
                 return json;
+
+            // When the EnableIncludeUsage setting is on, inject stream_options.include_usage: true
+            // even when nothing else needs rewriting, so the upstream reports real token counts.
+            if (settings.EnableIncludeUsage)
+            {
+                using var usageMs = new System.IO.MemoryStream();
+                using var usageWriter = new Utf8JsonWriter(usageMs, new JsonWriterOptions { Indented = false });
+                usageWriter.WriteStartObject();
+                foreach (JsonProperty prop in root.EnumerateObject())
+                {
+                    if (prop.Name.Equals("stream_options", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    prop.WriteTo(usageWriter);
+                }
+                usageWriter.WriteStartObject("stream_options");
+                usageWriter.WriteBoolean("include_usage", true);
+                usageWriter.WriteEndObject();
+                usageWriter.WriteEndObject();
+                usageWriter.Flush();
+                return System.Text.Encoding.UTF8.GetString(usageMs.ToArray());
+            }
 
             using var ms = new System.IO.MemoryStream();
             using var writer = new Utf8JsonWriter(ms, new JsonWriterOptions { Indented = false });
@@ -2679,8 +2701,9 @@ partial class OllamaProxyHandler
                 {
                     // Copilot compatibility strips the block (see stripStreamOptions); the proxy then
                     // synthesizes the terminal usage chunk the client asked for. When the mapping opted
-                    // out, forward it unchanged so the upstream stays responsible.
-                    if (!stripStreamOptions)
+                    // out, forward it unchanged so the upstream stays responsible. When EnableIncludeUsage
+                    // is on, the flag is injected below, so skip the client's block to avoid a duplicate.
+                    if (!stripStreamOptions && !settings.EnableIncludeUsage)
                         prop.WriteTo(writer);
                 }
                 else if (prop.Name.Equals("messages", StringComparison.OrdinalIgnoreCase)
@@ -2746,6 +2769,17 @@ partial class OllamaProxyHandler
                     WriteExtraBodyObject(writer, proxyReasoningEffort);
                 if (injectChatTemplateKwargs && !wroteChatTemplateKwargs)
                     WriteChatTemplateKwargsObject(writer, proxyReasoningEffort);
+            }
+
+            // When the EnableIncludeUsage setting is on, inject stream_options.include_usage: true
+            // so the upstream reports real token counts (e.g. LM Studio). The client's own
+            // stream_options block is already stripped by Copilot compatibility; this re-adds the
+            // flag the upstream needs to report usage.
+            if (settings.EnableIncludeUsage)
+            {
+                writer.WriteStartObject("stream_options");
+                writer.WriteBoolean("include_usage", true);
+                writer.WriteEndObject();
             }
 
             writer.WriteEndObject();

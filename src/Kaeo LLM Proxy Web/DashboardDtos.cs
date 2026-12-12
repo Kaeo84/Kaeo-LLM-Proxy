@@ -74,6 +74,11 @@ internal sealed class SettingsUpdate
     public int? ModelDiscoveryTimeoutSeconds { get; set; }
 
     /// <summary>
+    /// When true, the upstream-bound request carries <c>stream_options.include_usage: true</c>.
+    /// </summary>
+    public bool? EnableIncludeUsage { get; set; }
+
+    /// <summary>
     /// Category names (<see cref="NonProxiedCategory"/>) to capture. Null leaves the set
     /// untouched; an empty list disables every category.
     /// </summary>

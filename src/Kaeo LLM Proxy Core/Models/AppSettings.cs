@@ -405,6 +405,11 @@ internal sealed class RuntimeSettings
         /// </summary>
         public HashSet<NonProxiedCategory> CollectNonProxiedCategories { get; set; } = [.. NonProxiedCategorySet.Default];
 
+        /// <summary>
+        /// When true, the upstream-bound request carries <c>stream_options.include_usage: true</c>.
+        /// </summary>
+        public bool EnableIncludeUsage { get; set; } = false;
+
             public bool EnableSseKeepAlive { get; set; } = true;
 
         public int SseKeepAliveIntervalSeconds { get; set; } = 60;
@@ -1443,6 +1448,12 @@ internal sealed class AppSettings
     public bool HideHeartbeatLogs { get; set; } = false;
 
     /// <summary>
+    /// When true, the upstream-bound request carries <c>stream_options.include_usage: true</c> so the
+    /// upstream reports real token counts (e.g. LM Studio). Default: false.
+    /// </summary>
+    public bool EnableIncludeUsage { get; set; } = false;
+
+    /// <summary>
     /// Seconds between SSE keep-alive frames sent to the client while waiting for upstream tokens.
     /// Min: 5, Max: 300. Default: 60.
     /// </summary>
@@ -2125,6 +2136,7 @@ internal sealed class AppSettings
         EnablePerformanceSampling = EnablePerformanceSampling,
         EnableApiExplorer = EnableApiExplorer,
         EnableRegistrationApiSpec = EnableRegistrationApiSpec,
+        EnableIncludeUsage = EnableIncludeUsage,
     };
 
     public void ApplyRuntimeSettings(RuntimeSettings runtimeSettings)
@@ -2158,6 +2170,7 @@ internal sealed class AppSettings
         EnablePerformanceSampling = runtimeSettings.EnablePerformanceSampling;
         EnableApiExplorer = runtimeSettings.EnableApiExplorer;
         EnableRegistrationApiSpec = runtimeSettings.EnableRegistrationApiSpec;
+        EnableIncludeUsage = runtimeSettings.EnableIncludeUsage;
     }
 
     /// <summary>
