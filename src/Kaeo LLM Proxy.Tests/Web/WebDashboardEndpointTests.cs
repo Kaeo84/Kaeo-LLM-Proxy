@@ -683,20 +683,21 @@ public sealed class WebDashboardEndpointTests
     }
 
     private static void SeedUsage(AppDatabase database, DateTime timestamp, string model, int? userId,
-        int prompt, int completion, int total) =>
-        database.Insert(new RequestLog
-        {
-            Timestamp = timestamp,
-            Method = "POST",
-            OllamaPath = "/v1/chat/completions",
-            Model = model,
-            StatusCode = 200,
-            Status = RequestStatus.Success,
-            UserId = userId,
-            PromptTokens = prompt,
-            CompletionTokens = completion,
-            TotalTokens = total,
-        });
+             int prompt, int completion, int total, int cached = 0) =>
+             database.Insert(new RequestLog
+             {
+                 Timestamp = timestamp,
+                 Method = "POST",
+                 OllamaPath = "/v1/chat/completions",
+                 Model = model,
+                 StatusCode = 200,
+                 Status = RequestStatus.Success,
+                 UserId = userId,
+                 PromptTokens = prompt,
+                 CompletionTokens = completion,
+                 TotalTokens = total,
+                 CachedPromptTokens = cached,
+             });
 
     private static string DayString(DateTime day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
@@ -808,6 +809,62 @@ public sealed class WebDashboardEndpointTests
         string url = $"/api/usage?from={DayString(older)}&to={DayString(today)}";
         using JsonDocument wider = JsonDocument.Parse(await b.Client.GetStringAsync(url));
         Assert.Equal(165, wider.RootElement.GetProperty("totals").GetProperty("totalTokens").GetInt64());
+    }
+
+    /// <summary>
+    /// The dashboard derives its cache hit rate (cached / prompt) from these sums, so cached prompt
+    /// tokens have to be reported at every level the Usage tab aggregates at — totals, per-user,
+    /// per-day, per-model and per-chart-bucket. A level that omits them renders a permanent dash.
+    /// </summary>
+    [Fact]
+    public async Task Usage_ReportsCachedPromptTokensAtEveryAggregationLevel()
+    {
+        await using Bundle b = await CreateBundleAsync();
+        HttpResponseMessage created = await b.Client.PostAsJsonAsync("/api/users", new { name = "Cache Consumer" });
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
+        using JsonDocument createdDoc = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+        int consumerId = createdDoc.RootElement.GetProperty("id").GetInt32();
+        ProxyUser admin = b.Database.LoadProxyUsers().Single(u => u.DashboardUsername == DashboardTestSession.AdminUsername);
+
+        DateTime today = DateTime.Today.AddHours(9);
+        SeedUsage(b.Database, today, "m1", admin.Id, prompt: 1000, completion: 50, total: 1050, cached: 800);
+        SeedUsage(b.Database, today, "m1", consumerId, prompt: 200, completion: 10, total: 210, cached: 100);
+        SeedUsage(b.Database, today, "m2", consumerId, prompt: 40, completion: 5, total: 45, cached: 0);
+
+        using JsonDocument doc = JsonDocument.Parse(await b.Client.GetStringAsync("/api/usage"));
+        JsonElement root = doc.RootElement;
+
+        Assert.Equal(900, root.GetProperty("totals").GetProperty("cachedPromptTokens").GetInt64());
+        Assert.Equal(1240, root.GetProperty("totals").GetProperty("promptTokens").GetInt64());
+
+        JsonElement adminRow = Assert.Single(root.GetProperty("byUser").EnumerateArray(),
+            u => u.GetProperty("userId").GetInt32() == admin.Id);
+        Assert.Equal(800, adminRow.GetProperty("cachedPromptTokens").GetInt64());
+
+        JsonElement consumerRow = Assert.Single(root.GetProperty("byUser").EnumerateArray(),
+            u => u.GetProperty("userId").GetInt32() == consumerId);
+        Assert.Equal(100, consumerRow.GetProperty("cachedPromptTokens").GetInt64());
+
+        JsonElement day = Assert.Single(root.GetProperty("days").EnumerateArray());
+        Assert.Equal(900, day.GetProperty("cachedPromptTokens").GetInt64());
+
+        JsonElement m1 = Assert.Single(day.GetProperty("models").EnumerateArray(),
+            m => m.GetProperty("model").GetString() == "m1");
+        Assert.Equal(900, m1.GetProperty("cachedPromptTokens").GetInt64());
+        JsonElement m2 = Assert.Single(day.GetProperty("models").EnumerateArray(),
+            m => m.GetProperty("model").GetString() == "m2");
+        Assert.Equal(0, m2.GetProperty("cachedPromptTokens").GetInt64());
+
+        JsonElement dayConsumer = Assert.Single(day.GetProperty("users").EnumerateArray(),
+            u => u.GetProperty("userId").GetInt32() == consumerId);
+        Assert.Equal(100, dayConsumer.GetProperty("cachedPromptTokens").GetInt64());
+
+        JsonElement bucket = Assert.Single(root.GetProperty("buckets").EnumerateArray(),
+            x => x.GetProperty("key").GetString() == DayString(DateTime.Today));
+        Assert.Equal(900, bucket.GetProperty("cachedPromptTokens").GetInt64());
+        JsonElement bucketM1 = Assert.Single(bucket.GetProperty("byModel").EnumerateArray(),
+            m => m.GetProperty("model").GetString() == "m1");
+        Assert.Equal(900, bucketM1.GetProperty("cachedPromptTokens").GetInt64());
     }
 
     [Fact]

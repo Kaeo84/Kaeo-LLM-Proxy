@@ -108,6 +108,7 @@ internal static partial class DashboardEndpoints
                             promptTokens = g.Sum(r => r.PromptTokens),
                             completionTokens = g.Sum(r => r.CompletionTokens),
                             totalTokens = g.Sum(r => r.TotalTokens),
+                            cachedPromptTokens = g.Sum(r => r.CachedPromptTokens),
                         })
                         .OrderByDescending(u => u.totalTokens)
                         .ToList(),
@@ -117,6 +118,9 @@ internal static partial class DashboardEndpoints
                         promptTokens = rows.Sum(r => r.PromptTokens),
                         completionTokens = rows.Sum(r => r.CompletionTokens),
                         totalTokens = rows.Sum(r => r.TotalTokens),
+                        // Cached prompt tokens are a subset of the prompt tokens, so the dashboard's
+                        // cache hit rate is cachedPromptTokens / promptTokens.
+                        cachedPromptTokens = rows.Sum(r => r.CachedPromptTokens),
                     },
                 });
             }
@@ -145,6 +149,7 @@ internal static partial class DashboardEndpoints
                 promptTokens = g.Sum(r => r.PromptTokens),
                 completionTokens = g.Sum(r => r.CompletionTokens),
                 totalTokens = g.Sum(r => r.TotalTokens),
+                cachedPromptTokens = g.Sum(r => r.CachedPromptTokens),
                 models = g.GroupBy(r => r.Model)
                     .Select(mg => new
                     {
@@ -167,6 +172,7 @@ internal static partial class DashboardEndpoints
                         promptTokens = ug.Sum(r => r.PromptTokens),
                         completionTokens = ug.Sum(r => r.CompletionTokens),
                         totalTokens = ug.Sum(r => r.TotalTokens),
+                        cachedPromptTokens = ug.Sum(r => r.CachedPromptTokens),
                     })
                     .OrderByDescending(u => u.totalTokens)
                     .ToList(),
@@ -229,6 +235,7 @@ internal static partial class DashboardEndpoints
                 promptTokens = bucketRows.Sum(r => r.PromptTokens),
                 completionTokens = bucketRows.Sum(r => r.CompletionTokens),
                 totalTokens = bucketRows.Sum(r => r.TotalTokens),
+                cachedPromptTokens = bucketRows.Sum(r => r.CachedPromptTokens),
                 byModel = bucketRows.GroupBy(r => r.Model)
                     .Select(g => new
                     {
@@ -237,6 +244,7 @@ internal static partial class DashboardEndpoints
                         promptTokens = g.Sum(r => r.PromptTokens),
                         completionTokens = g.Sum(r => r.CompletionTokens),
                         totalTokens = g.Sum(r => r.TotalTokens),
+                        cachedPromptTokens = g.Sum(r => r.CachedPromptTokens),
                     })
                     .OrderByDescending(m => m.totalTokens)
                     .ToList(),

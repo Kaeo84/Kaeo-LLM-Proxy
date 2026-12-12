@@ -37,6 +37,14 @@
         return Number(n).toLocaleString();
     }
 
+    // Cached prompt tokens are a subset of the prompt tokens, so the hit rate is their ratio.
+    // Models/upstreams that never report caching leave both at 0 — show a dash rather than 0%,
+    // which would read as "caching is on but never hits".
+    function cacheHit(cached, prompt) {
+        if (!prompt) return '—';
+        return (Math.max(0, Number(cached) || 0) / Number(prompt) * 100).toFixed(1) + '%';
+    }
+
     function getPath(obj, path) {
         return path.split('.').reduce(function (o, k) { return o == null ? undefined : o[k]; }, obj);
     }
@@ -996,6 +1004,16 @@
             $details.append($('<pre>').text(pair[0].indexOf('headers') >= 0 ? pair[1] : prettyJson(pair[1])));
             $body.append($details);
         });
+
+        // An entry with no bodies looks like a capture failure. Name the switches that control it
+        // so the answer is in the dialog instead of in the settings tab.
+        if (![e.requestBody, e.upstreamRequestBody, e.responseBody, e.upstreamResponseBody]
+            .some(function (v) { return !!v; })) {
+            $body.append($('<p class="muted">').text(
+                'No request or response body was stored for this entry. Bodies are only captured while ' +
+                '\u201cCollect request details\u201d and \u201cCollect response details\u201d are enabled on the ' +
+                'Settings tab (\u201cDebug mode\u201d also captures the raw upstream response).'));
+        }
 
         $('#modal-body').empty().append($body);
     }
@@ -2549,9 +2567,15 @@
 
         var t = data.totals || {};
         var $cards = $('#usage-summary').empty();
-        [['Total tokens', t.totalTokens], ['Prompt tokens', t.promptTokens], ['Completion tokens', t.completionTokens], ['Requests', t.requests]].forEach(function (pair) {
+        [
+            ['Total tokens', fmt(t.totalTokens || 0)],
+            ['Prompt tokens', fmt(t.promptTokens || 0)],
+            ['Completion tokens', fmt(t.completionTokens || 0)],
+            ['Requests', fmt(t.requests || 0)],
+            ['Cache hit', cacheHit(t.cachedPromptTokens, t.promptTokens)]
+        ].forEach(function (pair) {
             $cards.append($('<div class="card usage-card">').append($('<h3>').text(pair[0]))
-                .append($('<div class="usage-big">').text(fmt(pair[1] || 0))));
+                .append($('<div class="usage-big">').text(pair[1])));
         });
 
         renderUsageChart(data);
@@ -2643,7 +2667,7 @@
         if (!list.length) { $wrap.append($('<p class="muted">').text('No usage in this range.')); return; }
         var max = Math.max.apply(null, list.map(function (u) { return u.totalTokens; }).concat([1]));
         var $table = $('<table>').append($('<thead>').append($('<tr>')
-            .append('<th>User</th><th>Requests</th><th>Prompt</th><th>Completion</th><th>Total</th><th class="usage-share-col">Share</th>')));
+            .append('<th>User</th><th>Requests</th><th>Prompt</th><th>Completion</th><th>Total</th><th>Cache hit</th><th class="usage-share-col">Share</th>')));
         var $tbody = $('<tbody>');
         list.forEach(function (u) {
             var pct = Math.round(u.totalTokens / max * 100);
@@ -2653,6 +2677,7 @@
                 .append($('<td class="num">').text(fmt(u.promptTokens)))
                 .append($('<td class="num">').text(fmt(u.completionTokens)))
                 .append($('<td class="num">').text(fmt(u.totalTokens)))
+                .append($('<td class="num">').text(cacheHit(u.cachedPromptTokens, u.promptTokens)))
                 .append($('<td class="usage-share-col">').append($('<div class="usage-share">')
                     .append($('<div class="usage-share-fill">').css('width', pct + '%')))));
         });
@@ -2666,7 +2691,7 @@
         var $tbody = $('#usage-day-table').children('tbody').empty();
         var days = data.days || [];
         if (!days.length) {
-            $tbody.append($('<tr>').append($('<td colspan="6" class="muted">').text('No token usage in this range.')));
+            $tbody.append($('<tr>').append($('<td colspan="7" class="muted">').text('No token usage in this range.')));
             return;
         }
         var showUsers = viewMode === 'users';
@@ -2677,12 +2702,13 @@
                 .append($('<td class="num">').text(fmt(d.requests)))
                 .append($('<td class="num">').text(fmt(d.promptTokens)))
                 .append($('<td class="num">').text(fmt(d.completionTokens)))
-                .append($('<td class="num">').text(fmt(d.totalTokens)));
-            var $detail = $('<tr class="usage-day-detail hidden">').append($('<td colspan="6">'));
+                .append($('<td class="num">').text(fmt(d.totalTokens)))
+                .append($('<td class="num">').text(cacheHit(d.cachedPromptTokens, d.promptTokens)));
+            var $detail = $('<tr class="usage-day-detail hidden">').append($('<td colspan="7">'));
             var $inner = $('<table class="usage-model-table">').append($('<thead>').append($('<tr>')
                 .append(showUsers
-                    ? '<th>User</th><th>Requests</th><th>Prompt</th><th>Completion</th><th>Total</th>'
-                    : '<th>Model</th><th>Requests</th><th>Prompt</th><th>Completion</th><th>Total</th><th>Cached prompt</th><th>Reasoning</th>')));
+                    ? '<th>User</th><th>Requests</th><th>Prompt</th><th>Completion</th><th>Total</th><th>Cache hit</th>'
+                    : '<th>Model</th><th>Requests</th><th>Prompt</th><th>Completion</th><th>Total</th><th>Cached prompt</th><th>Cache hit</th><th>Reasoning</th>')));
             var $innerBody = $('<tbody>');
             if (showUsers) {
                 (d.users || []).forEach(function (u) {
@@ -2691,7 +2717,8 @@
                         .append($('<td class="num">').text(fmt(u.requests)))
                         .append($('<td class="num">').text(fmt(u.promptTokens)))
                         .append($('<td class="num">').text(fmt(u.completionTokens)))
-                        .append($('<td class="num">').text(fmt(u.totalTokens))));
+                        .append($('<td class="num">').text(fmt(u.totalTokens)))
+                        .append($('<td class="num">').text(cacheHit(u.cachedPromptTokens, u.promptTokens))));
                 });
             } else {
                 (d.models || []).forEach(function (m) {
@@ -2702,6 +2729,7 @@
                         .append($('<td class="num">').text(fmt(m.completionTokens)))
                         .append($('<td class="num">').text(fmt(m.totalTokens)))
                         .append($('<td class="num">').text(fmt(m.cachedPromptTokens)))
+                        .append($('<td class="num">').text(cacheHit(m.cachedPromptTokens, m.promptTokens)))
                         .append($('<td class="num">').text(fmt(m.reasoningTokens))));
                 });
             }
