@@ -9,8 +9,9 @@ namespace Kaeo.LlmProxy.Tests.Schema;
 /// Request bodies, upstream bodies, and header blocks dominate a request log row's size, so they
 /// are stored gzipped and gunzipped only when the detail view loads that specific row. These tests
 /// pin the storage format (BLOB values in the existing TEXT-declared columns), the transparent
-/// read of plain-text values written before compression existed, the one-time rewrite migration,
-/// and the incremental auto-vacuum that keeps pruned pages from accumulating as dead space.
+/// read of plain-text values written before compression existed, the throttled background rewrite
+/// of back-data, and the incremental auto-vacuum that keeps pruned pages from accumulating as
+/// dead space.
 /// </summary>
 public sealed class RequestBodyCompressionTests
 {
@@ -106,7 +107,7 @@ public sealed class RequestBodyCompressionTests
     }
 
     [Fact]
-    public void LegacyPlainTextRows_AreReadUnchanged()
+    public async Task LegacyPlainTextRows_AreReadUnchanged()
     {
         string path = NewDatabasePath();
         DateTime timestamp = new(2026, 9, 25, 10, 30, 0, DateTimeKind.Local);
@@ -122,6 +123,11 @@ public sealed class RequestBodyCompressionTests
                 StatusCode = 200,
                 Status = RequestStatus.Success,
             });
+
+            // Settle the fresh-database backfill pass first: it scans for a plain-text backlog and
+            // marks the ledger, so the plain value injected below is left untouched by design.
+            Assert.NotNull(database.BodyCompressionBackfillTask);
+            await database.BodyCompressionBackfillTask!;
         }
 
         // Simulate a row written by a pre-compression binary while the ledger already marks the
@@ -140,7 +146,7 @@ public sealed class RequestBodyCompressionTests
     }
 
     [Fact]
-    public void CompressionMigration_RewritesExistingPlainBodies_AndRunsOnce()
+    public async Task CompressionMigration_RewritesExistingPlainBodies_AndRunsOnce()
     {
         string path = NewDatabasePath();
         DateTime timestamp = new(2026, 9, 27, 14, 45, 0, DateTimeKind.Local);
@@ -156,6 +162,11 @@ public sealed class RequestBodyCompressionTests
                 StatusCode = 200,
                 Status = RequestStatus.Success,
             });
+
+            // Settle the fresh-database pass so its scan and ledger write cannot race the plain
+            // value injected below or the ledger row dropped below.
+            Assert.NotNull(database.BodyCompressionBackfillTask);
+            await database.BodyCompressionBackfillTask!;
         }
 
         // A database written by the previous release: plain text at rest, no compression ledger.
@@ -164,6 +175,11 @@ public sealed class RequestBodyCompressionTests
 
         using (AppDatabase upgraded = OpenDatabase(path))
         {
+            // The rewrite runs as a throttled background task so startup is never delayed; the
+            // tests await it rather than polling the database for the rewrite to appear.
+            Assert.NotNull(upgraded.BodyCompressionBackfillTask);
+            await upgraded.BodyCompressionBackfillTask!;
+
             Assert.Equal("blob", ScalarText(path, "SELECT typeof(request_body) FROM requests"));
 
             RequestLog? full = upgraded.LoadFullLogEntry(timestamp);
@@ -180,6 +196,39 @@ public sealed class RequestBodyCompressionTests
                 $"SELECT COUNT(*) FROM schema_migrations WHERE id = '{AppDatabase.RequestBodyCompressionMigrationId}'"));
             Assert.Equal("blob", ScalarText(path, "SELECT typeof(request_body) FROM requests"));
         }
+    }
+
+    [Fact]
+    public async Task Backfill_OnAFreshDatabase_MarksTheLedgerWithoutRewritingAnything()
+    {
+        string path = NewDatabasePath();
+
+        using (AppDatabase database = OpenDatabase(path))
+        {
+            // A fresh database has no plain-text backlog, but the ledger is only written after the
+            // background pass confirms that, so the task still runs once and completes cleanly.
+            Assert.NotNull(database.BodyCompressionBackfillTask);
+            await database.BodyCompressionBackfillTask!;
+        }
+
+        Assert.Equal(1, ScalarLong(path,
+            $"SELECT COUNT(*) FROM schema_migrations WHERE id = '{AppDatabase.RequestBodyCompressionMigrationId}'"));
+    }
+
+    [Fact]
+    public async Task Backfill_DoesNotStartWhenTheLedgerIsAlreadyApplied()
+    {
+        string path = NewDatabasePath();
+
+        using (AppDatabase first = OpenDatabase(path))
+        {
+            Assert.NotNull(first.BodyCompressionBackfillTask);
+            await first.BodyCompressionBackfillTask!;
+        }
+
+        using AppDatabase reopened = OpenDatabase(path);
+
+        Assert.Null(reopened.BodyCompressionBackfillTask);
     }
 
     [Fact]

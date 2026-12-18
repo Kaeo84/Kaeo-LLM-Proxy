@@ -2024,7 +2024,7 @@ internal sealed class AppDatabase : IDisposable
                 /// matching the rest of the startup path under a concurrent instance.
                 /// </para>
                 /// </remarks>
-                private static void ReconcileExistingTables(SqliteConnection connection)
+                private void ReconcileExistingTables(SqliteConnection connection)
                 {
                     // Every column the baseline DDL declares, with the exact declaration used when adding it to an
                             // existing table. Kept beside the DDL above so the two are read together, and deliberately
@@ -2385,8 +2385,14 @@ internal sealed class AppDatabase : IDisposable
 
                     MigratePerKeyGrantsToUsers(connection);
                     MigrateBodyRedactionToOptIn(connection);
-                    MigrateCompressStoredRequestBodies(connection);
+
+                    // Auto-vacuum runs synchronously: its one-time VACUUM needs brief exclusive
+                    // access, and startup — before this process serves traffic — is the safe
+                    // window for it. The body backfill then runs as a throttled background task
+                    // so a large plain-text backlog never delays startup or holds the write lock
+                    // for more than one small batch at a time.
                     MigrateEnableAutoVacuum(connection);
+                    StartBodyCompressionBackfill(connection);
                 }
 
     /// <summary>
@@ -2537,85 +2543,130 @@ internal sealed class AppDatabase : IDisposable
         }
     }
 
-    /// <summary>Identifier for <see cref="MigrateCompressStoredRequestBodies"/> in the migration ledger.</summary>
+    /// <summary>Identifier for <see cref="RunBodyCompressionBackfillAsync"/> in the migration ledger.</summary>
     internal const string RequestBodyCompressionMigrationId = "request-body-compression-v1";
 
     /// <summary>Identifier for <see cref="MigrateEnableAutoVacuum"/> in the migration ledger.</summary>
     internal const string AutoVacuumMigrationId = "database-auto-vacuum-v1";
 
+    /// <summary>Rows rewritten per backfill transaction; small batches keep write locks short.</summary>
+    private const int BodyBackfillBatchSize = 10;
+
+    /// <summary>Pause between backfill batches, keeping the work's CPU/IO duty cycle low enough to go unnoticed.</summary>
+    private const int BodyBackfillBatchDelayMs = 250;
+
+    private Task? _bodyCompressionBackfill;
+
+    /// <summary>
+    /// The running back-data compression task, or null when the migration ledger is already
+    /// applied. Exposed for tests, which await completion rather than polling the database.
+    /// </summary>
+    internal Task? BodyCompressionBackfillTask => _bodyCompressionBackfill;
+
     /// <summary>
     /// Months of retained request logs hold plain-text bodies even though new rows are compressed;
-    /// this rewrites the existing values once so an upgraded database actually shrinks. Work is
-    /// batched per table so a large database never builds one huge transaction per start.
+    /// this rewrites the existing values once so an upgraded database actually shrinks. The work
+    /// runs as a throttled background task — small batches with pauses between them — so a
+    /// multi-gigabyte backlog is worked off gradually and neither startup nor live request logging
+    /// ever has to wait for more than one batch.
     /// </summary>
     /// <remarks>
-    /// Runs exactly once per database, recorded in <c>schema_migrations</c> only after a full pass
-    /// completes, so an interrupted run retries on the next start. Rows inserted concurrently by an
-    /// older binary stay plain text; the type-based read path handles both formats indefinitely.
-    /// Failures are logged and skipped: a concurrent instance may hold the file, and a failed
-    /// migration must not stop the application from starting.
+    /// Recorded in <c>schema_migrations</c> only after a full pass completes, so an interrupted or
+    /// failed run resumes on the next start. Rows inserted concurrently by an older binary stay
+    /// plain text; the type-based read path handles both formats indefinitely. Failures are logged
+    /// and skipped: a concurrent instance may hold the file, and a failed backfill must not
+    /// affect the application.
     /// </remarks>
-    private static void MigrateCompressStoredRequestBodies(SqliteConnection connection)
+    private void StartBodyCompressionBackfill(SqliteConnection connection)
     {
         if (HasAppliedMigration(connection, RequestBodyCompressionMigrationId))
             return;
 
+        // Fire-and-forget: each batch commits independently, so a batch lost at shutdown simply
+        // resumes on the next start.
+        _bodyCompressionBackfill = Task.Run(RunBodyCompressionBackfillAsync);
+    }
+
+    private async Task RunBodyCompressionBackfillAsync()
+    {
         try
         {
-            int compressedValues = 0;
-            int scannedRows = 0;
+            int rowsRewritten = 0;
+            int valuesCompressed = 0;
 
+            using SqliteConnection connection = OpenConnection();
             foreach (string table in StoredBodyLogTables)
             {
-                List<long> pendingIds = [];
-                using (SqliteCommand scan = connection.CreateCommand())
-                {
-                    scan.CommandText =
-                        $"""
-                        SELECT id FROM {table}
-                        WHERE (typeof(request_body) = 'text' AND length(request_body) >= $threshold)
-                           OR (typeof(upstream_request_body) = 'text' AND length(upstream_request_body) >= $threshold)
-                           OR (typeof(response_body) = 'text' AND length(response_body) >= $threshold)
-                           OR (typeof(upstream_response_body) = 'text' AND length(upstream_response_body) >= $threshold)
-                           OR (typeof(request_headers) = 'text' AND length(request_headers) >= $threshold)
-                           OR (typeof(response_headers) = 'text' AND length(response_headers) >= $threshold);
-                        """;
-                    scan.Parameters.AddWithValue("$threshold", BodyCompressionThresholdBytes);
-                    using SqliteDataReader reader = scan.ExecuteReader();
-                    while (reader.Read())
-                        pendingIds.Add(reader.GetInt64(0));
-                }
+                List<long> pendingIds = ScanPendingPlainBodyRows(connection, table);
 
-                scannedRows += pendingIds.Count;
-
-                const int batchSize = 100;
-                for (int offset = 0; offset < pendingIds.Count; offset += batchSize)
+                for (int offset = 0; offset < pendingIds.Count; offset += BodyBackfillBatchSize)
                 {
                     using SqliteTransaction transaction = connection.BeginTransaction();
-                    int end = Math.Min(offset + batchSize, pendingIds.Count);
+                    int end = Math.Min(offset + BodyBackfillBatchSize, pendingIds.Count);
                     for (int index = offset; index < end; index++)
-                        compressedValues += CompressStoredRow(connection, transaction, table, pendingIds[index]);
+                        valuesCompressed += CompressStoredRow(connection, transaction, table, pendingIds[index]);
                     transaction.Commit();
+
+                    rowsRewritten += end - offset;
+                    RunIncrementalVacuum(connection);
+                    await Task.Delay(BodyBackfillBatchDelayMs);
                 }
             }
 
-            using (SqliteCommand mark = connection.CreateCommand())
-            {
-                mark.CommandText = "INSERT INTO schema_migrations (id, applied_utc) VALUES ($id, $utc);";
-                mark.Parameters.AddWithValue("$id", RequestBodyCompressionMigrationId);
-                mark.Parameters.AddWithValue("$utc", DateTime.UtcNow.ToString("O"));
-                mark.ExecuteNonQuery();
-            }
+            MarkMigrationApplied(connection, RequestBodyCompressionMigrationId);
 
-            if (scannedRows > 0)
+            if (rowsRewritten > 0)
                 Log.Information(
-                    "Compressed {Values} stored request body/header value(s) across {Rows} log row(s).",
-                    compressedValues,
-                    scannedRows);
+                    "Background backfill compressed {Values} stored request body/header value(s) across {Rows} log row(s).",
+                    valuesCompressed,
+                    rowsRewritten);
         }
         catch (Exception ex) when (ex is SqliteException or IOException)
         {
-            Log.Warning(ex, "Could not compress stored request bodies; the migration retries on the next start.");
+            Log.Warning(ex, "Background compression of stored request bodies did not finish; it resumes on the next start.");
+        }
+    }
+
+    /// <summary>Collects the ids of rows still holding at least one plain-text body/header value worth compressing.</summary>
+    private static List<long> ScanPendingPlainBodyRows(SqliteConnection connection, string table)
+    {
+        List<long> pendingIds = [];
+        using SqliteCommand scan = connection.CreateCommand();
+        scan.CommandText =
+            $"""
+            SELECT id FROM {table}
+            WHERE (typeof(request_body) = 'text' AND length(request_body) >= $threshold)
+               OR (typeof(upstream_request_body) = 'text' AND length(upstream_request_body) >= $threshold)
+               OR (typeof(response_body) = 'text' AND length(response_body) >= $threshold)
+               OR (typeof(upstream_response_body) = 'text' AND length(upstream_response_body) >= $threshold)
+               OR (typeof(request_headers) = 'text' AND length(request_headers) >= $threshold)
+               OR (typeof(response_headers) = 'text' AND length(response_headers) >= $threshold);
+            """;
+        scan.Parameters.AddWithValue("$threshold", BodyCompressionThresholdBytes);
+        using SqliteDataReader reader = scan.ExecuteReader();
+        while (reader.Read())
+            pendingIds.Add(reader.GetInt64(0));
+
+        return pendingIds;
+    }
+
+    /// <summary>
+    /// Records a completed migration. A duplicate insert from two instances finishing the same
+    /// migration is tolerated: the ledger row is the only thing that matters.
+    /// </summary>
+    private static void MarkMigrationApplied(SqliteConnection connection, string migrationId)
+    {
+        try
+        {
+            using SqliteCommand mark = connection.CreateCommand();
+            mark.CommandText = "INSERT INTO schema_migrations (id, applied_utc) VALUES ($id, $utc);";
+            mark.Parameters.AddWithValue("$id", migrationId);
+            mark.Parameters.AddWithValue("$utc", DateTime.UtcNow.ToString("O"));
+            mark.ExecuteNonQuery();
+        }
+        catch (SqliteException) when (HasAppliedMigration(connection, migrationId))
+        {
+            Log.Debug("Migration {MigrationId} was already recorded by another instance.", migrationId);
         }
     }
 
@@ -2655,9 +2706,12 @@ internal sealed class AppDatabase : IDisposable
     /// already lost in one pass.
     /// </summary>
     /// <remarks>
-    /// The ledger row is written only if the VACUUM succeeds: it needs brief exclusive access and
-    /// temporary space roughly the size of the file, so a concurrent instance or a full disk makes
-    /// it retry on a later start. Until then <c>PRAGMA incremental_vacuum</c> is a harmless no-op.
+    /// Runs synchronously at startup, before the process serves traffic: the VACUUM needs brief
+    /// exclusive access, and startup is the only window where this instance is guaranteed not to
+    /// be writing. The ledger row is written only if the VACUUM succeeds — a concurrent instance
+    /// or a full disk makes it retry on a later start, and until then <c>PRAGMA
+    /// incremental_vacuum</c> is a harmless no-op. Pages freed later by the background body
+    /// backfill are handed back continuously by the per-batch incremental vacuums.
     /// </remarks>
     private static void MigrateEnableAutoVacuum(SqliteConnection connection)
     {
@@ -2684,13 +2738,7 @@ internal sealed class AppDatabase : IDisposable
                 checkpoint.ExecuteNonQuery();
             }
 
-            using (SqliteCommand mark = connection.CreateCommand())
-            {
-                mark.CommandText = "INSERT INTO schema_migrations (id, applied_utc) VALUES ($id, $utc);";
-                mark.Parameters.AddWithValue("$id", AutoVacuumMigrationId);
-                mark.Parameters.AddWithValue("$utc", DateTime.UtcNow.ToString("O"));
-                mark.ExecuteNonQuery();
-            }
+            MarkMigrationApplied(connection, AutoVacuumMigrationId);
 
             Log.Information(
                 "Database auto_vacuum is now INCREMENTAL: pages freed by retention prunes are returned to the OS automatically.");

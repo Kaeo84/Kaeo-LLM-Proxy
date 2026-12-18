@@ -87,32 +87,40 @@ marker rather than crashing the detail view), `string` → as-is.
 In-memory entries (`StatisticsService`) come from the live pipeline and are never compressed, so
 nothing changes there.
 
-### 3.4 One-time upgrade migration — ledger `request-body-compression-v1`
+### 3.4 Back-data backfill — throttled background task, ledger `request-body-compression-v1`
 
 Production already holds months of plain-text bodies; compressing only new rows would not shrink
-the existing file. A startup migration rewrites existing values:
+the existing file. The rewrite runs as a **throttled background task** started during schema
+reconcile, so a multi-gigabyte backlog never delays startup and never holds the write lock for
+more than one small batch:
 
-1. One indexed pass collects the rowids where any of the six columns is a non-null `text` value of
-   length ≥ threshold (`typeof(col) = 'text' AND length(col) >= 256`).
-2. Rows are rewritten in batches of 100 per transaction (one `UPDATE ... SET col = $blob WHERE id =
-   $id` per affected column) to bound WAL growth; each batch commits independently so an
-   interruption loses at most one batch.
-3. The ledger row is written only after a full pass completes; failure logs a warning and retries on
-   the next start (same logs-and-continues pattern as `MigrateBodyRedactionToOptIn`).
-4. Rows inserted concurrently by an *old* binary during the window stay plain — the type-based read
+1. When the ledger row is absent, a fire-and-forget task opens its own connection and, per table,
+   collects the ids of rows where any of the six columns is a non-null `text` value of length ≥
+   threshold (`typeof(col) = 'text' AND length(col) >= 256`).
+2. Rows are rewritten 10 per transaction (one `UPDATE ... SET col = $blob WHERE id = $id` per
+   affected column) with a 250 ms pause between batches — a low duty cycle that is invisible next
+   to normal request logging. Each batch commits independently, so an interruption (including
+   shutdown) loses at most one batch.
+3. `PRAGMA incremental_vacuum` runs after every batch, so pages freed by the rewrite are handed
+   back to the OS continuously while the backfill progresses.
+4. The ledger row is written only after a clean full pass; failure or interruption logs a warning
+   and resumes on the next start (same logs-and-continues pattern as `MigrateBodyRedactionToOptIn`).
+5. Rows inserted concurrently by an *old* binary during the window stay plain — the type-based read
    path handles them transparently; they simply remain uncompressed until pruned by retention.
 
-Registered in the schema-reconcile dispatch next to the existing migrations
-(`AppDatabase.cs:2379-2380`).
+The task is exposed internally (`BodyCompressionBackfillTask`) so tests await completion instead of
+polling the database.
 
 ### 3.5 Space reclamation — VACUUM as normal maintenance
 
-- **One-time migration `database-auto-vacuum-v1`:** `PRAGMA auto_vacuum = INCREMENTAL;` then
-  `VACUUM;` then `PRAGMA wal_checkpoint(TRUNCATE);`. `VACUUM` both applies the new `auto_vacuum`
-  mode and reclaims the accumulated dead space (the ~563 MB) in one pass. The ledger row is written
-  **only if `VACUUM` succeeds** — it needs brief exclusive access and temporary space roughly the
-  size of the file, so a concurrent instance (`AllowMultipleInstances`) or a full disk makes it
-  retry on a later start; the failure is logged, never fatal.
+- **One-time migration `database-auto-vacuum-v1` (runs first, synchronously):** `PRAGMA auto_vacuum
+  = INCREMENTAL;` then `VACUUM;` then `PRAGMA wal_checkpoint(TRUNCATE);`. It runs at startup before
+  the process serves traffic — the one window where this instance is guaranteed not to be writing,
+  since `VACUUM` needs brief exclusive access. It applies the new `auto_vacuum` mode and reclaims
+  the accumulated dead space (the ~563 MB) in one pass; pages freed later by the background
+  backfill are reclaimed continuously by its per-batch incremental vacuums. The ledger row is
+  written **only if `VACUUM` succeeds** — a concurrent instance (`AllowMultipleInstances`) or a
+  full disk makes it retry on a later start; the failure is logged, never fatal.
 - **Ongoing:** after `DeleteOlderThan`, `ClearLogs`, and `PruneSystemLogs` commit, run
   `PRAGMA incremental_vacuum;` on the same connection. In `INCREMENTAL` mode this hands the freed
   pages back to the OS immediately and cheaply (page moves, no rebuild), so the file tracks live
@@ -146,9 +154,12 @@ the steady-state file tracks live data at any retention window.
 2. **Small values stay text:** a sub-threshold body stores as `'text'` and round-trips.
 3. **Legacy plain rows read unchanged:** a long plain-text value written directly via SQL (after
    migrations have run) still loads verbatim — proves type-based detection, not ledger-based.
-4. **Migration rewrites existing plain bodies:** plain rows injected into a database whose ledger
-   already marks the migration applied; drop the ledger row, reopen → values become BLOBs,
-   `LoadFullLogEntry` still returns the originals, and the migration runs once.
+4. **Backfill rewrites existing plain bodies:** plain rows injected into a database whose ledger
+   already marks the migration applied; drop the ledger row, reopen, await the exposed background
+   task → values become BLOBs, `LoadFullLogEntry` still returns the originals, and the ledger ends
+   up applied exactly once. Two more tests pin the background behavior: a fresh database's pass
+   marks the ledger without rewriting anything, and no task starts when the ledger is already
+   applied.
 5. **Auto-vacuum reclaims pages:** after migrations `PRAGMA auto_vacuum` reads `2` (INCREMENTAL);
    inserting many large-body rows, deleting them via `DeleteOlderThan`, and letting the built-in
    incremental vacuum run shrinks `page_count`.
@@ -173,13 +184,19 @@ All 5 new tests plus the full suite pass (1,424 passed, 0 failed, 1 opt-in skip)
 
 The opt-in real-database check (`RealDatabaseVerificationTests`, `KAEO_VERIFY_DB`) was run against a
 **copy of the actual 1.32 GB production database**. One open of the copy ran the schema reconcile,
-both new migrations, and the read path end-to-end:
+the auto-vacuum migration, and the read path end-to-end, with the body backfill completing as a
+throttled background task:
 
 | Check | Result |
 |---|---|
 | File size | **1,417,756,672 → 160,284,672 bytes (1.32 GB → 152.9 MB, −89%)** |
+| Constructor (reconcile + one-time VACUUM) | 10.3 s, one-time and before traffic; later starts are fast |
+| Background backfill | 35.3 s throttled (10 rows / 250 ms pauses); startup not blocked |
 | Storage types (`requests`) | `blob` for all five large columns on the largest row; `response_headers` stayed `text` (below the 256-byte threshold, as designed) |
 | Rows compressed | 437 of 444 (the rest have null or sub-threshold bodies) |
 | `PRAGMA auto_vacuum` | `2` (INCREMENTAL) |
 | Migration ledger | both `request-body-compression-v1` and `database-auto-vacuum-v1` recorded once |
 | Round-trip on real data | largest stored blob (274 KB) gunzipped back to its original 1.28 MB JSON chat payload |
+
+The end state is identical whether the backfill runs synchronously or in the background; only the
+startup profile differs.
