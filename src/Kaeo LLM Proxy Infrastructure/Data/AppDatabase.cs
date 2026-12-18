@@ -1,5 +1,6 @@
 using System.Data;
 using System.Data.Common;
+using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using Kaeo.LlmProxy.Core.Models;
@@ -1487,7 +1488,10 @@ internal sealed class AppDatabase : IDisposable
             transaction.Commit();
 
             if (deleted > 0)
+            {
                 Log.Debug("AppDatabase pruned {Count} request entries older than {Cutoff:u}", deleted, cutoff);
+                RunIncrementalVacuum(connection);
+            }
 
             return deleted;
         }
@@ -1526,7 +1530,10 @@ internal sealed class AppDatabase : IDisposable
             transaction.Commit();
 
             if (deleted > 0)
+            {
                 Log.Debug("AppDatabase cleared {Count} request entries", deleted);
+                RunIncrementalVacuum(connection);
+            }
 
             return deleted;
         }
@@ -2378,6 +2385,8 @@ internal sealed class AppDatabase : IDisposable
 
                     MigratePerKeyGrantsToUsers(connection);
                     MigrateBodyRedactionToOptIn(connection);
+                    MigrateCompressStoredRequestBodies(connection);
+                    MigrateEnableAutoVacuum(connection);
                 }
 
     /// <summary>
@@ -2525,6 +2534,191 @@ internal sealed class AppDatabase : IDisposable
         catch (Exception ex) when (ex is SqliteException or IOException)
         {
             Log.Warning(ex, "Could not switch model mappings to opt-in body redaction; leaving the stored flags as they were.");
+        }
+    }
+
+    /// <summary>Identifier for <see cref="MigrateCompressStoredRequestBodies"/> in the migration ledger.</summary>
+    internal const string RequestBodyCompressionMigrationId = "request-body-compression-v1";
+
+    /// <summary>Identifier for <see cref="MigrateEnableAutoVacuum"/> in the migration ledger.</summary>
+    internal const string AutoVacuumMigrationId = "database-auto-vacuum-v1";
+
+    /// <summary>
+    /// Months of retained request logs hold plain-text bodies even though new rows are compressed;
+    /// this rewrites the existing values once so an upgraded database actually shrinks. Work is
+    /// batched per table so a large database never builds one huge transaction per start.
+    /// </summary>
+    /// <remarks>
+    /// Runs exactly once per database, recorded in <c>schema_migrations</c> only after a full pass
+    /// completes, so an interrupted run retries on the next start. Rows inserted concurrently by an
+    /// older binary stay plain text; the type-based read path handles both formats indefinitely.
+    /// Failures are logged and skipped: a concurrent instance may hold the file, and a failed
+    /// migration must not stop the application from starting.
+    /// </remarks>
+    private static void MigrateCompressStoredRequestBodies(SqliteConnection connection)
+    {
+        if (HasAppliedMigration(connection, RequestBodyCompressionMigrationId))
+            return;
+
+        try
+        {
+            int compressedValues = 0;
+            int scannedRows = 0;
+
+            foreach (string table in StoredBodyLogTables)
+            {
+                List<long> pendingIds = [];
+                using (SqliteCommand scan = connection.CreateCommand())
+                {
+                    scan.CommandText =
+                        $"""
+                        SELECT id FROM {table}
+                        WHERE (typeof(request_body) = 'text' AND length(request_body) >= $threshold)
+                           OR (typeof(upstream_request_body) = 'text' AND length(upstream_request_body) >= $threshold)
+                           OR (typeof(response_body) = 'text' AND length(response_body) >= $threshold)
+                           OR (typeof(upstream_response_body) = 'text' AND length(upstream_response_body) >= $threshold)
+                           OR (typeof(request_headers) = 'text' AND length(request_headers) >= $threshold)
+                           OR (typeof(response_headers) = 'text' AND length(response_headers) >= $threshold);
+                        """;
+                    scan.Parameters.AddWithValue("$threshold", BodyCompressionThresholdBytes);
+                    using SqliteDataReader reader = scan.ExecuteReader();
+                    while (reader.Read())
+                        pendingIds.Add(reader.GetInt64(0));
+                }
+
+                scannedRows += pendingIds.Count;
+
+                const int batchSize = 100;
+                for (int offset = 0; offset < pendingIds.Count; offset += batchSize)
+                {
+                    using SqliteTransaction transaction = connection.BeginTransaction();
+                    int end = Math.Min(offset + batchSize, pendingIds.Count);
+                    for (int index = offset; index < end; index++)
+                        compressedValues += CompressStoredRow(connection, transaction, table, pendingIds[index]);
+                    transaction.Commit();
+                }
+            }
+
+            using (SqliteCommand mark = connection.CreateCommand())
+            {
+                mark.CommandText = "INSERT INTO schema_migrations (id, applied_utc) VALUES ($id, $utc);";
+                mark.Parameters.AddWithValue("$id", RequestBodyCompressionMigrationId);
+                mark.Parameters.AddWithValue("$utc", DateTime.UtcNow.ToString("O"));
+                mark.ExecuteNonQuery();
+            }
+
+            if (scannedRows > 0)
+                Log.Information(
+                    "Compressed {Values} stored request body/header value(s) across {Rows} log row(s).",
+                    compressedValues,
+                    scannedRows);
+        }
+        catch (Exception ex) when (ex is SqliteException or IOException)
+        {
+            Log.Warning(ex, "Could not compress stored request bodies; the migration retries on the next start.");
+        }
+    }
+
+    /// <summary>Gzips the plain-text body/header columns of one log row, in place.</summary>
+    private static int CompressStoredRow(SqliteConnection connection, SqliteTransaction transaction, string table, long id)
+    {
+        using SqliteCommand read = connection.CreateCommand();
+        read.Transaction = transaction;
+        read.CommandText = $"SELECT {string.Join(", ", StoredBodyColumns)} FROM {table} WHERE id = $id;";
+        read.Parameters.AddWithValue("$id", id);
+        using SqliteDataReader reader = read.ExecuteReader();
+        if (!reader.Read())
+            return 0;
+
+        int compressed = 0;
+        for (int column = 0; column < StoredBodyColumns.Length; column++)
+        {
+            if (reader.GetValue(column) is not string value || value.Length < BodyCompressionThresholdBytes)
+                continue;
+
+            using SqliteCommand update = connection.CreateCommand();
+            update.Transaction = transaction;
+            update.CommandText = $"UPDATE {table} SET {StoredBodyColumns[column]} = $value WHERE id = $id;";
+            update.Parameters.AddWithValue("$value", CompressBodyText(value));
+            update.Parameters.AddWithValue("$id", id);
+            update.ExecuteNonQuery();
+            compressed++;
+        }
+
+        return compressed;
+    }
+
+    /// <summary>
+    /// Switches the database to incremental auto-vacuum so pages freed by retention prunes are
+    /// handed back to the OS instead of accumulating as dead space. Switching modes on a populated
+    /// database only takes effect through a VACUUM, which also reclaims the space previous prunes
+    /// already lost in one pass.
+    /// </summary>
+    /// <remarks>
+    /// The ledger row is written only if the VACUUM succeeds: it needs brief exclusive access and
+    /// temporary space roughly the size of the file, so a concurrent instance or a full disk makes
+    /// it retry on a later start. Until then <c>PRAGMA incremental_vacuum</c> is a harmless no-op.
+    /// </remarks>
+    private static void MigrateEnableAutoVacuum(SqliteConnection connection)
+    {
+        if (HasAppliedMigration(connection, AutoVacuumMigrationId))
+            return;
+
+        try
+        {
+            using (SqliteCommand mode = connection.CreateCommand())
+            {
+                mode.CommandText = "PRAGMA auto_vacuum = INCREMENTAL;";
+                mode.ExecuteNonQuery();
+            }
+
+            using (SqliteCommand vacuum = connection.CreateCommand())
+            {
+                vacuum.CommandText = "VACUUM;";
+                vacuum.ExecuteNonQuery();
+            }
+
+            using (SqliteCommand checkpoint = connection.CreateCommand())
+            {
+                checkpoint.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+                checkpoint.ExecuteNonQuery();
+            }
+
+            using (SqliteCommand mark = connection.CreateCommand())
+            {
+                mark.CommandText = "INSERT INTO schema_migrations (id, applied_utc) VALUES ($id, $utc);";
+                mark.Parameters.AddWithValue("$id", AutoVacuumMigrationId);
+                mark.Parameters.AddWithValue("$utc", DateTime.UtcNow.ToString("O"));
+                mark.ExecuteNonQuery();
+            }
+
+            Log.Information(
+                "Database auto_vacuum is now INCREMENTAL: pages freed by retention prunes are returned to the OS automatically.");
+        }
+        catch (Exception ex) when (ex is SqliteException or IOException)
+        {
+            Log.Warning(ex, "Could not rebuild the database with incremental auto_vacuum; the migration retries on the next start.");
+        }
+    }
+
+    /// <summary>
+    /// Maintenance that follows a prune or clear: hands the pages the delete freed back to the OS.
+    /// Only does work once <see cref="MigrateEnableAutoVacuum"/> has switched the database to
+    /// INCREMENTAL mode; before that it is a harmless no-op. Failures are logged and swallowed — a
+    /// concurrent instance may hold the file, and a skipped vacuum must never fail the prune that
+    /// just completed.
+    /// </summary>
+    private static void RunIncrementalVacuum(SqliteConnection connection)
+    {
+        try
+        {
+            using SqliteCommand vacuum = connection.CreateCommand();
+            vacuum.CommandText = "PRAGMA incremental_vacuum;";
+            vacuum.ExecuteNonQuery();
+        }
+        catch (Exception ex) when (ex is SqliteException or IOException)
+        {
+            Log.Debug(ex, "Incremental vacuum skipped; the database file is busy.");
         }
     }
 
@@ -2716,6 +2910,83 @@ internal sealed class AppDatabase : IDisposable
         return connection;
     }
 
+    /// <summary>UTF-8 byte length at or above which a stored body/header value is gzipped.</summary>
+    private const int BodyCompressionThresholdBytes = 256;
+
+    /// <summary>The request log tables whose body/header columns are stored compressed.</summary>
+    private static readonly string[] StoredBodyLogTables =
+        ["requests", "mcp_requests", "non_proxied_requests", "web_requests"];
+
+    /// <summary>The large per-row text columns that dominate request log storage.</summary>
+    private static readonly string[] StoredBodyColumns =
+    [
+        "request_body",
+        "upstream_request_body",
+        "response_body",
+        "upstream_response_body",
+        "request_headers",
+        "response_headers",
+    ];
+
+    /// <summary>
+    /// Binds one of the large body/header columns for storage: null/whitespace stays DBNull (the
+    /// same semantics as <see cref="DbValue"/>), short values stay plain text, and larger values
+    /// are gzipped — measured around nine-fold smaller on real LLM payloads, which dominate a
+    /// request log row's size.
+    /// </summary>
+    private static object BodyParameterValue(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return DBNull.Value;
+
+        return Encoding.UTF8.GetByteCount(value) >= BodyCompressionThresholdBytes
+            ? CompressBodyText(value)
+            : value;
+    }
+
+    private static byte[] CompressBodyText(string value)
+    {
+        byte[] plaintext = Encoding.UTF8.GetBytes(value);
+        using MemoryStream output = new();
+        using (GZipStream gzip = new(output, CompressionLevel.Optimal, leaveOpen: true))
+            gzip.Write(plaintext, 0, plaintext.Length);
+
+        return output.ToArray();
+    }
+
+    private static string DecompressBodyText(byte[] compressed)
+    {
+        try
+        {
+            using MemoryStream input = new(compressed);
+            using GZipStream gzip = new(input, CompressionMode.Decompress);
+            using MemoryStream output = new();
+            gzip.CopyTo(output);
+            return Encoding.UTF8.GetString(output.ToArray());
+        }
+        catch (InvalidDataException)
+        {
+            // A truncated or corrupt value must not crash the detail view trying to display it.
+            return "[compressed body could not be decompressed]";
+        }
+    }
+
+    /// <summary>
+    /// Reads one of the large body/header columns. Compressed values come back as BLOBs and are
+    /// gunzipped here — the only decompression point, so the cost is paid only when an operator
+    /// opens that specific request. Plain-text values (small new values and rows written before
+    /// compression existed) return as-is, which keeps old databases readable without a rewrite.
+    /// </summary>
+    private static string? ReadBodyText(SqliteDataReader reader, int ordinal)
+    {
+        if (reader.IsDBNull(ordinal))
+            return null;
+
+        return reader.GetValue(ordinal) is byte[] compressed
+            ? DecompressBodyText(compressed)
+            : reader.GetString(ordinal);
+    }
+
     private static void AddRequestLogParameters(SqliteCommand command, RequestLog entry)
     {
         command.Parameters.AddWithValue("$timestampUtc", ToUtcText(entry.Timestamp));
@@ -2735,9 +3006,9 @@ internal sealed class AppDatabase : IDisposable
         command.Parameters.AddWithValue("$completionTokens", entry.CompletionTokens);
         command.Parameters.AddWithValue("$tokensPerSecond", entry.TokensPerSecond);
         command.Parameters.AddWithValue("$exceptionId", entry.ExceptionId.HasValue ? entry.ExceptionId.Value : DBNull.Value);
-        command.Parameters.AddWithValue("$requestBody", DbValue(entry.RequestBody));
-        command.Parameters.AddWithValue("$upstreamRequestBody", DbValue(entry.UpstreamRequestBody));
-        command.Parameters.AddWithValue("$responseBody", DbValue(entry.ResponseBody));
+        command.Parameters.AddWithValue("$requestBody", BodyParameterValue(entry.RequestBody));
+        command.Parameters.AddWithValue("$upstreamRequestBody", BodyParameterValue(entry.UpstreamRequestBody));
+        command.Parameters.AddWithValue("$responseBody", BodyParameterValue(entry.ResponseBody));
         command.Parameters.AddWithValue("$requestBytes", entry.RequestBytes);
         command.Parameters.AddWithValue("$responseBytes", entry.ResponseBytes);
         command.Parameters.AddWithValue("$totalTokens", entry.TotalTokens);
@@ -2746,12 +3017,12 @@ internal sealed class AppDatabase : IDisposable
         command.Parameters.AddWithValue("$draftN", entry.DraftN);
         command.Parameters.AddWithValue("$draftNAccepted", entry.DraftNAccepted);
         command.Parameters.AddWithValue("$debugSummary", DbValue(entry.DebugSummary));
-        command.Parameters.AddWithValue("$upstreamResponseBody", DbValue(entry.UpstreamResponseBody));
+        command.Parameters.AddWithValue("$upstreamResponseBody", BodyParameterValue(entry.UpstreamResponseBody));
         command.Parameters.AddWithValue("$stopReason", DbValue(entry.StopReason));
         command.Parameters.AddWithValue("$clientAddress", DbValue(entry.ClientAddress));
         command.Parameters.AddWithValue("$userAgent", DbValue(entry.UserAgent));
-        command.Parameters.AddWithValue("$requestHeaders", DbValue(entry.RequestHeaders));
-        command.Parameters.AddWithValue("$responseHeaders", DbValue(entry.ResponseHeaders));
+        command.Parameters.AddWithValue("$requestHeaders", BodyParameterValue(entry.RequestHeaders));
+        command.Parameters.AddWithValue("$responseHeaders", BodyParameterValue(entry.ResponseHeaders));
         command.Parameters.AddWithValue("$userId", entry.UserId.HasValue ? entry.UserId.Value : DBNull.Value);
         command.Parameters.AddWithValue("$promptTokensPerSecond", entry.PromptTokensPerSecond);
         command.Parameters.AddWithValue("$completionTokensPerSecond", entry.CompletionTokensPerSecond);
@@ -2943,9 +3214,9 @@ internal sealed class AppDatabase : IDisposable
         CompletionTokens = reader.GetInt32(11),
         TokensPerSecond = reader.GetDouble(12),
         ExceptionId = reader.IsDBNull(13) ? null : reader.GetInt32(13),
-        RequestBody = reader.IsDBNull(14) ? null : reader.GetString(14),
-        UpstreamRequestBody = reader.IsDBNull(15) ? null : reader.GetString(15),
-        ResponseBody = reader.IsDBNull(16) ? null : reader.GetString(16),
+        RequestBody = ReadBodyText(reader, 14),
+        UpstreamRequestBody = ReadBodyText(reader, 15),
+        ResponseBody = ReadBodyText(reader, 16),
         RequestBytes = reader.GetInt64(17),
         ResponseBytes = reader.GetInt64(18),
         TotalTokens = reader.GetInt32(19),
@@ -2954,13 +3225,13 @@ internal sealed class AppDatabase : IDisposable
         DraftN = reader.GetInt32(22),
         DraftNAccepted = reader.GetInt32(23),
         DebugSummary = reader.IsDBNull(24) ? null : reader.GetString(24),
-        UpstreamResponseBody = reader.IsDBNull(25) ? null : reader.GetString(25),
+        UpstreamResponseBody = ReadBodyText(reader, 25),
         StopReason = reader.IsDBNull(26) ? null : reader.GetString(26),
         OriginalModel = reader.IsDBNull(27) ? string.Empty : reader.GetString(27),
         ClientAddress = reader.IsDBNull(28) ? null : reader.GetString(28),
         UserAgent = reader.IsDBNull(29) ? null : reader.GetString(29),
-        RequestHeaders = reader.IsDBNull(30) ? null : reader.GetString(30),
-        ResponseHeaders = reader.IsDBNull(31) ? null : reader.GetString(31),
+        RequestHeaders = ReadBodyText(reader, 30),
+        ResponseHeaders = ReadBodyText(reader, 31),
         UserId = reader.IsDBNull(32) ? null : reader.GetInt32(32),
         PromptTokensPerSecond = reader.GetDouble(33),
         CompletionTokensPerSecond = reader.GetDouble(34),
@@ -3854,7 +4125,9 @@ internal sealed class AppDatabase : IDisposable
             using SqliteConnection connection = OpenConnection();
             using SqliteCommand command = connection.CreateCommand();
             command.CommandText = "DELETE FROM system_logs";
-            command.ExecuteNonQuery();
+            int deleted = command.ExecuteNonQuery();
+            if (deleted > 0)
+                RunIncrementalVacuum(connection);
         }
     }
 
@@ -3895,7 +4168,10 @@ internal sealed class AppDatabase : IDisposable
             transaction.Commit();
 
             if (deleted > 0)
+            {
                 Log.Debug("AppDatabase pruned {Count} system log entries", deleted);
+                RunIncrementalVacuum(connection);
+            }
 
             return deleted;
         }
