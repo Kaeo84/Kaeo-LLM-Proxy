@@ -117,6 +117,19 @@ internal partial class MainForm : Form
     // numeric textbox is invalid.
     private readonly ErrorProvider _inputErrors = new();
 
+    // Right-click menus for the Models grid and the Credentials list. The menus are built once
+    // in the constructor; checked states and the instruction-set submenu are refreshed on each
+    // Opening so they always describe the row under the cursor.
+    private readonly ContextMenuStrip _mappingsContextMenu = new();
+    private readonly ContextMenuStrip _credentialsContextMenu = new();
+    private readonly ToolStripMenuItem _mnuMappingEnabled = new("Enabled");
+    private readonly ToolStripMenuItem _mnuMappingInstructionSet = new("Instruction Set");
+    private readonly ToolStripMenuItem _mnuMappingHidden = new("Hidden");
+    private readonly ToolStripMenuItem _mnuMappingAuto = new("Auto-Managed");
+    private readonly ToolStripMenuItem _mnuMappingCopy = new("Copy");
+    private readonly ToolStripMenuItem _mnuCredentialEdit = new("Edit");
+    private readonly ToolStripMenuItem _mnuCredentialCopy = new("Copy");
+
     public MainForm(AppSettings settings, StatisticsService stats, ProxyServer server, OllamaProxyHandler handler, PerformanceService perfService, AppDatabase database, ProxyAccessService access, ModuleHost moduleHost, McpServerService mcpServer, StatisticsService nonProxiedStats, StatisticsService webStats, StreamMonitor? streamMonitor = null, WebDashboardService? webDashboard = null, ModelAutoDiscoveryService? modelDiscovery = null)
     {
         _settings = settings;
@@ -140,6 +153,10 @@ internal partial class MainForm : Form
 
                 InitializeComponent();
         Icon = Program.GetApplicationIcon();
+
+        // Right-click menus for the Models grid and the Credentials list.
+        BuildMappingsContextMenu();
+        BuildCredentialsContextMenu();
 
         TabPage usersPage = new("Users");
         usersPage.Controls.Add(new ProxyUsersControl(_database, _access, _settings, _moduleHost, SaveProxyApiKeyRequirement));
@@ -2499,14 +2516,24 @@ internal partial class MainForm : Form
             mapping.ReasoningEffort ?? string.Empty,
             // "Off" is discovery's own disable, which the operator can distinguish from a model they
             // switched off themselves — the ToolTip carries the reason.
-            mapping.AutoManaged ? (mapping.AutoDisabledUtc is null ? "Yes" : "Off") : string.Empty);
+            FormatMappingAutoCell(mapping));
 
         _dgvMappings.Rows[idx].Tag = mapping;
         return idx;
     }
 
+    /// <summary>
+    /// Display text for the Auto column: "Yes" while discovery watches the model, "Off" when
+    /// discovery itself disabled it, and blank when the operator manages the model.
+    /// </summary>
+    private static string FormatMappingAutoCell(ModelMapping mapping) =>
+        mapping.AutoManaged ? (mapping.AutoDisabledUtc is null ? "Yes" : "Off") : string.Empty;
+
     /// <summary>Placeholder shown in the Global Copilot Compaction Model dropdown for "no target".</summary>
     private const string NoCopilotCompactionModelLabel = "(None)";
+
+    /// <summary>Instruction-set submenu entry that clears a mapping's instruction set.</summary>
+    private const string NoInstructionSetLabel = "(None)";
 
     /// <summary>
     /// Fills the Global Copilot Compaction Model dropdown with "(None)" plus every configured
@@ -3419,6 +3446,156 @@ internal partial class MainForm : Form
         CommitMappingsFromGrid();
     }
 
+    // ── Mapping grid context menu ─────────────────────────────────────────────
+
+    /// <summary>
+    /// Builds the Models grid right-click menu. The menu is created once; checked states and
+    /// the instruction-set submenu are refreshed on every Opening so they always describe the
+    /// row under the cursor.
+    /// </summary>
+    private void BuildMappingsContextMenu()
+    {
+        _mnuMappingEnabled.Click += (_, _) => ToggleSelectedMappingEnabled();
+        _mnuMappingHidden.Click += (_, _) => ToggleSelectedMappingHidden();
+        _mnuMappingAuto.Click += (_, _) => ToggleSelectedMappingAuto();
+        _mnuMappingCopy.Click += (_, _) => CopySelectedMappingRowsToClipboard();
+
+        _mappingsContextMenu.Items.Add(_mnuMappingEnabled);
+        _mappingsContextMenu.Items.Add(_mnuMappingInstructionSet);
+        _mappingsContextMenu.Items.Add(_mnuMappingHidden);
+        _mappingsContextMenu.Items.Add(_mnuMappingAuto);
+        _mappingsContextMenu.Items.Add(new ToolStripSeparator());
+        _mappingsContextMenu.Items.Add(_mnuMappingCopy);
+        _mappingsContextMenu.Opening += MappingsContextMenu_Opening;
+
+        _dgvMappings.ContextMenuStrip = _mappingsContextMenu;
+        components?.Add(_mappingsContextMenu);
+    }
+
+    private void MappingsContextMenu_Opening(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        DataGridViewRow? row = GetMappingRowUnderCursor();
+        if (row?.Tag is not ModelMapping mapping)
+        {
+            e.Cancel = true;
+            return;
+        }
+
+        // Right-clicking a row selects it first so every command (and Copy) operates on the
+        // row under the cursor, matching Explorer-style grid behavior.
+        if (!row.Selected)
+        {
+            _dgvMappings.ClearSelection();
+            row.Selected = true;
+        }
+
+        _mnuMappingEnabled.Checked = mapping.IsEnabled;
+        _mnuMappingHidden.Checked = mapping.Hidden;
+        _mnuMappingAuto.Checked = mapping.AutoManaged;
+        PopulateMappingInstructionSubmenu(mapping);
+    }
+
+    /// <summary>The non-header mapping row under the mouse cursor, or null when over empty space.</summary>
+    private DataGridViewRow? GetMappingRowUnderCursor()
+    {
+        Point point = _dgvMappings.PointToClient(Cursor.Position);
+        DataGridView.HitTestInfo hit = _dgvMappings.HitTest(point.X, point.Y);
+        if (hit.RowIndex < 0 || hit.RowIndex >= _dgvMappings.Rows.Count)
+            return null;
+
+        DataGridViewRow row = _dgvMappings.Rows[hit.RowIndex];
+        return row.IsNewRow ? null : row;
+    }
+
+    /// <summary>Rebuilds the instruction-set submenu so it lists every configured set plus "(None)".</summary>
+    private void PopulateMappingInstructionSubmenu(ModelMapping mapping)
+    {
+        _mnuMappingInstructionSet.DropDownItems.Clear();
+
+        ToolStripMenuItem noneItem = new(NoInstructionSetLabel)
+        {
+            Checked = string.IsNullOrWhiteSpace(mapping.InstructionSetName)
+        };
+        noneItem.Click += (_, _) => SetSelectedMappingInstructionSet(null);
+        _mnuMappingInstructionSet.DropDownItems.Add(noneItem);
+
+        foreach (InstructionSet set in _settings.InstructionSets.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrWhiteSpace(set.Name))
+                continue;
+
+            ToolStripMenuItem item = new(set.Name)
+            {
+                Checked = string.Equals(mapping.InstructionSetName, set.Name, StringComparison.OrdinalIgnoreCase)
+            };
+            item.Click += (_, _) => SetSelectedMappingInstructionSet(set.Name);
+            _mnuMappingInstructionSet.DropDownItems.Add(item);
+        }
+    }
+
+    private void ToggleSelectedMappingEnabled()
+    {
+        if (GetSelectedMappingRow() is not { } row || row.Tag is not ModelMapping mapping)
+            return;
+
+        mapping.IsEnabled = !mapping.IsEnabled;
+        row.Cells[_colMappingEnabled.Name].Value = mapping.IsEnabled ? "Yes" : "No";
+
+        CommitMappingsFromGrid();
+    }
+
+    private void ToggleSelectedMappingHidden()
+    {
+        if (GetSelectedMappingRow() is not { } row || row.Tag is not ModelMapping mapping)
+            return;
+
+        // Hidden has no grid column; the flag lives on the row Tag and is persisted on commit.
+        mapping.Hidden = !mapping.Hidden;
+
+        CommitMappingsFromGrid();
+    }
+
+    private void ToggleSelectedMappingAuto()
+    {
+        if (GetSelectedMappingRow() is not { } row || row.Tag is not ModelMapping mapping)
+            return;
+
+        mapping.AutoManaged = !mapping.AutoManaged;
+        // An operator decision outranks discovery's bookkeeping (the rule the Configure dialog
+        // applies), so stale "missing" / "disabled by discovery" markers are dropped.
+        mapping.AutoMissingSinceUtc = null;
+        mapping.AutoDisabledUtc = null;
+        mapping.AutoDisabledReason = null;
+        row.Cells[_colMappingAuto.Name].Value = FormatMappingAutoCell(mapping);
+
+        CommitMappingsFromGrid();
+    }
+
+    private void SetSelectedMappingInstructionSet(string? instructionSetName)
+    {
+        if (GetSelectedMappingRow() is not { } row || row.Tag is not ModelMapping mapping)
+            return;
+
+        mapping.InstructionSetName = instructionSetName;
+        row.Cells[_colInstructionSet.Name].Value = instructionSetName ?? string.Empty;
+
+        CommitMappingsFromGrid();
+    }
+
+    private void CopySelectedMappingRowsToClipboard()
+    {
+        // One tab-separated line per selected row so a paste into a spreadsheet keeps columns.
+        string text = string.Join(Environment.NewLine, _dgvMappings.SelectedRows
+            .Cast<DataGridViewRow>()
+            .Where(row => !row.IsNewRow)
+            .Select(row => string.Join('\t', row.Cells
+                .Cast<DataGridViewCell>()
+                .Select(cell => cell.Value?.ToString() ?? string.Empty))));
+
+        if (text.Length > 0)
+            Clipboard.SetText(text);
+    }
+
     // ── Instruction Sets ──────────────────────────────────────────────────────
 
     private void BtnDuplicateMapping_Click(object? sender, EventArgs e)
@@ -3887,6 +4064,59 @@ internal partial class MainForm : Form
     private void LstCredentials_DoubleClick(object? sender, EventArgs e)
     {
         BtnEditCredential_Click(sender, e);
+    }
+
+    // ── Credentials context menu ──────────────────────────────────────────────
+
+    /// <summary>
+    /// Builds the Credentials list right-click menu. Double-click already opens the edit dialog
+    /// (see <see cref="LstCredentials_DoubleClick"/>); the menu exposes the same edit command
+    /// plus Copy.
+    /// </summary>
+    private void BuildCredentialsContextMenu()
+    {
+        _mnuCredentialEdit.Click += BtnEditCredential_Click;
+        _mnuCredentialCopy.Click += (_, _) => CopySelectedCredentialToClipboard();
+
+        _credentialsContextMenu.Items.Add(_mnuCredentialEdit);
+        _credentialsContextMenu.Items.Add(new ToolStripSeparator());
+        _credentialsContextMenu.Items.Add(_mnuCredentialCopy);
+        _credentialsContextMenu.Opening += CredentialsContextMenu_Opening;
+
+        _lstCredentials.ContextMenuStrip = _credentialsContextMenu;
+        components?.Add(_credentialsContextMenu);
+    }
+
+    private void CredentialsContextMenu_Opening(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        Point point = _lstCredentials.PointToClient(Cursor.Position);
+        ListViewItem? item = _lstCredentials.GetItemAt(point.X, point.Y);
+        if (item is null)
+        {
+            e.Cancel = true;
+            return;
+        }
+
+        // Right-clicking an item selects it first so Edit and Copy operate on the row under
+        // the cursor, matching Explorer-style list behavior.
+        item.Selected = true;
+        _lstCredentials.FocusedItem = item;
+    }
+
+    private void CopySelectedCredentialToClipboard()
+    {
+        if (_lstCredentials.SelectedItems.Count == 0)
+            return;
+
+        // The secret is never displayed in the list, so copying the visible row text cannot
+        // leak it.
+        ListViewItem item = _lstCredentials.SelectedItems[0];
+        string text = string.Join('\t', item.SubItems
+            .Cast<ListViewItem.ListViewSubItem>()
+            .Select(subItem => subItem.Text));
+
+        if (text.Length > 0)
+            Clipboard.SetText(text);
     }
 
     /// <summary>
