@@ -117,6 +117,82 @@
         ]);
     }
 
+    // ------------------------------------------------------------------ right-click context menu
+    // Shared by the Models and Credentials tables. Reuses the kebab-menu panel styling; items are
+    // {label, checked?, action} or {separator:true}. An item with sub:true expands an inline
+    // sub-list in place and its action receives the sub container to fill.
+    var $ctxMenu = null;
+
+    function hideContextMenu() {
+        if (!$ctxMenu) return;
+        $ctxMenu.remove();
+        $ctxMenu = null;
+        $(document).off('click.ctxmenu keydown.ctxmenu');
+        $(window).off('resize.ctxmenu');
+        document.removeEventListener('scroll', hideContextMenu, true);
+    }
+
+    function showContextMenu(event, items) {
+        hideContextMenu();
+        var $menu = $('<div class="kebab-menu" role="menu">');
+        items.forEach(function (item) {
+            if (item.separator) { $menu.append($('<div class="kebab-sep">')); return; }
+            var $item = $('<button type="button" role="menuitem">')
+                .append($('<span class="ctx-check">').text(item.checked ? '\u2713' : ''))
+                .append(document.createTextNode(item.label));
+            $item.on('click', function (ev) {
+                ev.stopPropagation();
+                if (item.sub) {
+                    var $existing = $menu.find('> .ctx-sub');
+                    if ($existing.length) { $existing.remove(); return; }
+                    var $sub = $('<div class="ctx-sub">');
+                    $item.after($sub);
+                    item.action($sub);
+                    // The sub-list grows the panel; keep it on screen after it does.
+                    var height = $menu.outerHeight();
+                    if (event.clientY + height > window.innerHeight - 8)
+                        $menu.css('top', Math.max(8, window.innerHeight - height - 8) + 'px');
+                    return;
+                }
+                hideContextMenu();
+                item.action();
+            });
+            $menu.append($item);
+        });
+        $('body').append($menu);
+        var width = $menu.outerWidth();
+        var height = $menu.outerHeight();
+        var left = Math.max(8, Math.min(event.clientX, window.innerWidth - width - 8));
+        var top = Math.max(8, Math.min(event.clientY, window.innerHeight - height - 8));
+        $menu.css({ left: left + 'px', top: top + 'px' });
+        $ctxMenu = $menu;
+        // Deferred so the event that opened the menu cannot close it again immediately.
+        setTimeout(function () {
+            $(document).on('click.ctxmenu', hideContextMenu);
+            $(document).on('keydown.ctxmenu', function (e) { if (e.key === 'Escape') hideContextMenu(); });
+            $(window).on('resize.ctxmenu', hideContextMenu);
+            // Capture: the tables scroll inside .table-wrap, not the window.
+            document.addEventListener('scroll', hideContextMenu, true);
+        }, 0);
+    }
+
+    // One tab-separated line per row so a paste into a spreadsheet keeps columns, mirroring the
+    // Windows grids' Copy command. Only visible cell text is copied.
+    function copyTableRow($row, message) {
+        var text = $.map($row.children('td'), function (td) { return $(td).text(); }).join('\t');
+        function fallback() {
+            var $tmp = $('<textarea>').val(text).appendTo('body').trigger('select');
+            try { document.execCommand('copy'); toast(message); }
+            catch (e) { toast('Copy failed - select the text and copy manually.', true); }
+            $tmp.remove();
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(function () { toast(message); }, fallback);
+        } else {
+            fallback();
+        }
+    }
+
     // ------------------------------------------------------------------ API helper
     function apiError(xhr) {
         var message = 'Request failed (' + xhr.status + ' ' + xhr.statusText + ')';
@@ -1387,6 +1463,81 @@
         });
     }
 
+    // A focused change to one mapping: the PATCH endpoint overlays only the fields sent, so a
+    // toggle cannot clobber a concurrent edit the way a full PUT resubmitting stale fields would.
+    function patchMapping(m, fields, doneMessage) {
+        return api('PATCH', '/api/mappings/' + m.id, fields).then(function () {
+            if (doneMessage) toast(doneMessage);
+            loadMappings();
+        });
+    }
+
+    function toggleMappingAutoManaged(m) {
+        // Mirrors the Windows grid: an operator toggle outranks discovery's bookkeeping, so stale
+        // "missing" / "disabled by discovery" markers are dropped along with the flag.
+        var turningOn = !m.autoManaged;
+        patchMapping(m, {
+            autoManaged: turningOn,
+            autoMissingSinceUtc: null,
+            autoDisabledUtc: null,
+            autoDisabledReason: null
+        }, turningOn ? 'Auto-management enabled for this model.' : 'Auto-management disabled for this model.');
+    }
+
+    // Right-click menu for a model row, mirroring the Windows Models grid menu: the Enabled,
+    // Hidden, and Auto-Managed toggles, the instruction-set picker, and a copy of the row.
+    // Right-clicking selects the row first, so every command operates on the row under the cursor.
+    function openMappingContextMenu(event, m, $row) {
+        if (!m) return;
+        var items = [];
+        if (can('ManageModels')) {
+            items.push({ label: 'Enabled', checked: m.isEnabled, action: function () {
+                patchMapping(m, { isEnabled: !m.isEnabled }, m.isEnabled ? 'Model disabled.' : 'Model enabled.');
+            } });
+            items.push({ label: 'Hidden', checked: m.hidden, action: function () {
+                patchMapping(m, { hidden: !m.hidden }, m.hidden ? 'Model shown in listings.' : 'Model hidden from listings.');
+            } });
+            items.push({ label: 'Auto-Managed', checked: m.autoManaged, action: function () { toggleMappingAutoManaged(m); } });
+            items.push({ label: 'Instruction Set', sub: true, action: function ($sub) { fillInstructionSetSubmenu($sub, m); } });
+            items.push({ separator: true });
+        }
+        items.push({ label: 'Copy', action: function () { copyTableRow($row, 'Model row copied to clipboard.'); } });
+        showContextMenu(event, items);
+    }
+
+    // Fetched when the sub-list is expanded so the picker never shows a stale set list; the
+    // check marks mirror the Windows submenu, including its case-insensitive name compare.
+    function fillInstructionSetSubmenu($sub, m) {
+        $sub.text('Loading\u2026');
+        api('GET', '/api/instructions', undefined, { silent: true }).then(function (list) {
+            $sub.empty();
+            var current = String(m.instructionSetName || '').toLowerCase();
+            var none = $('<button type="button" role="menuitem">')
+                .append($('<span class="ctx-check">').text(current ? '' : '\u2713'))
+                .append(document.createTextNode('(None)'));
+            none.on('click', function (ev) {
+                ev.stopPropagation();
+                hideContextMenu();
+                patchMapping(m, { instructionSetName: null }, 'Instruction set removed from the model.');
+            });
+            $sub.append(none);
+            (list || []).filter(function (s) { return s.name; })
+                .sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; })
+                .forEach(function (s) {
+                    var checked = current === s.name.toLowerCase();
+                    var $item = $('<button type="button" role="menuitem">')
+                        .append($('<span class="ctx-check">').text(checked ? '\u2713' : ''))
+                        .append(document.createTextNode(s.name));
+                    $item.on('click', function (ev) {
+                        ev.stopPropagation();
+                        hideContextMenu();
+                        patchMapping(m, { instructionSetName: s.name }, 'Instruction set "' + s.name + '" applied to the model.');
+                    });
+                    $sub.append($item);
+                });
+        }).catch(function () { $sub.text('Could not load instruction sets.'); });
+    }
+
     // Enum shapes as the API serializes them (numbers), mirroring the Windows editor's combos.
     var SAMPLING_PRIORITIES = [[0, 'Client app wins'], [1, 'Proxy value wins'], [2, 'Omit (provider default)']];
     var THINKING_MODES = [
@@ -1821,14 +1972,22 @@
     loaders.models = loadMappings;
 
     // ------------------------------------------------------------------ credentials tab
+    var credentialCache = [];
+
+    function findCredential(name) {
+        for (var i = 0; i < credentialCache.length; i++) if (credentialCache[i].name === name) return credentialCache[i];
+        return null;
+    }
+
     function loadCredentials() {
         api('GET', '/api/credentials').then(function (list) {
+            credentialCache = list || [];
             var $tbody = $('#credential-table tbody').empty();
-            if (!list.length) {
+            if (!credentialCache.length) {
                 $tbody.append($('<tr>').append($('<td colspan="5" class="muted">').text('No credentials stored.')));
                 return;
             }
-            list.forEach(function (c) {
+            credentialCache.forEach(function (c) {
                 var $edit = $('<button type="button">').text('Edit').on('click', function () { credentialDialog(c); });
                 var $del = $('<button type="button" class="danger">').text('Delete').on('click', function () {
                     confirmDialog('Delete credential', 'Delete credential "' + c.name + '"? Mappings referencing it will lose authentication.', function () {
@@ -1836,6 +1995,7 @@
                     });
                 });
                 $tbody.append($('<tr>')
+                    .attr('data-name', c.name)
                     .append($('<td>').text(c.name))
                     .append($('<td>').text(c.description || '—'))
                     .append($('<td>').text(c.username || '—'))
@@ -1955,6 +2115,18 @@
 
     loaders.credentials = loadCredentials;
 
+    // Right-click menu for a credential row, mirroring the Windows Credentials list menu: the same
+    // Edit command the double-click and button use, plus a copy of the visible row text (secrets
+    // are never displayed, so Copy cannot leak them).
+    function openCredentialContextMenu(event, c, $row) {
+        if (!c) return;
+        showContextMenu(event, [
+            { label: 'Edit', action: function () { credentialDialog(c); } },
+            { separator: true },
+            { label: 'Copy', action: function () { copyTableRow($row, 'Credential row copied to clipboard.'); } }
+        ]);
+    }
+
     // ------------------------------------------------------------------ instructions tab
     function loadInstructions() {
         api('GET', '/api/instructions').then(function (list) {
@@ -1983,8 +2155,13 @@
                         });
                 });
                 $tbody.append($('<tr>')
-                    .append($('<td>').text(s.name))
-                    .append($('<td>').text(s.description || '\u2014'))
+                    // The name clips at ~42 characters and the description wraps to at most two
+                    // lines (see #instruction-table in app.css); the title attributes carry the
+                    // full text on hover so nothing is unreachable, and the table never grows a
+                    // horizontal scrollbar because of long text.
+                    .append($('<td class="cell-name">').attr('title', s.name).text(s.name))
+                    .append($('<td class="cell-desc">').attr('title', s.description || '')
+                        .append($('<div class="clamp-2">').text(s.description || '\u2014')))
                     .append($('<td>').append($preview).append(' ').append($edit).append(' ').append($del)));
             });
         });
@@ -3620,6 +3797,15 @@
         $('#mapping-table').on('dblclick', 'tbody tr[data-id]', function () {
             selectMapping(Number($(this).attr('data-id')));
             configureSelectedMapping();
+        });
+        $('#mapping-table').on('contextmenu', 'tbody tr[data-id]', function (e) {
+            e.preventDefault();
+            selectMapping(Number($(this).attr('data-id')));
+            openMappingContextMenu(e.originalEvent, findMapping(selectedMappingId), $(this));
+        });
+        $('#credential-table').on('contextmenu', 'tbody tr[data-name]', function (e) {
+            e.preventDefault();
+            openCredentialContextMenu(e.originalEvent, findCredential($(this).attr('data-name')), $(this));
         });
         $('#btn-add-instruction').on('click', function () { instructionDialog(); });
         $('#btn-refresh-instructions').on('click', loadInstructions);
