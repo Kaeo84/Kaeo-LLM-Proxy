@@ -146,22 +146,26 @@ public sealed class RequestBodyCompressionTests
     }
 
     [Fact]
-    public async Task CompressionMigration_RewritesExistingPlainBodies_AndRunsOnce()
+    public async Task CompressionMigration_RewritesExistingPlainBodiesInBatches_AndRunsOnce()
     {
         string path = NewDatabasePath();
         DateTime timestamp = new(2026, 9, 27, 14, 45, 0, DateTimeKind.Local);
         string legacyBody = LargeText("legacy");
+        const int rowCount = 25;
 
         using (AppDatabase database = OpenDatabase(path))
         {
-            database.Insert(new RequestLog
+            for (int i = 0; i < rowCount; i++)
             {
-                Timestamp = timestamp,
-                Method = "POST",
-                OllamaPath = "/v1/chat/completions",
-                StatusCode = 200,
-                Status = RequestStatus.Success,
-            });
+                database.Insert(new RequestLog
+                {
+                    Timestamp = timestamp.AddMinutes(i),
+                    Method = "POST",
+                    OllamaPath = "/v1/chat/completions",
+                    StatusCode = 200,
+                    Status = RequestStatus.Success,
+                });
+            }
 
             // Settle the fresh-database pass so its scan and ledger write cannot race the plain
             // value injected below or the ledger row dropped below.
@@ -180,7 +184,7 @@ public sealed class RequestBodyCompressionTests
             Assert.NotNull(upgraded.BodyCompressionBackfillTask);
             await upgraded.BodyCompressionBackfillTask!;
 
-            Assert.Equal("blob", ScalarText(path, "SELECT typeof(request_body) FROM requests"));
+            Assert.Equal(rowCount, ScalarLong(path, "SELECT COUNT(*) FROM requests WHERE typeof(request_body) = 'blob'"));
 
             RequestLog? full = upgraded.LoadFullLogEntry(timestamp);
 
@@ -229,6 +233,27 @@ public sealed class RequestBodyCompressionTests
         using AppDatabase reopened = OpenDatabase(path);
 
         Assert.Null(reopened.BodyCompressionBackfillTask);
+    }
+
+    [Fact]
+    public async Task OpeningExistingDatabase_DoesNotRebuildItToChangeAutoVacuumMode()
+    {
+        string path = NewDatabasePath();
+        using (SqliteConnection connection = new($"Data Source={path}"))
+        {
+            connection.Open();
+            using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = "PRAGMA auto_vacuum = NONE; CREATE TABLE preserved (value TEXT NOT NULL); INSERT INTO preserved VALUES ('keep');";
+            command.ExecuteNonQuery();
+        }
+
+        using (AppDatabase database = OpenDatabase(path))
+        {
+            Assert.Equal(0, ScalarLong(path, "PRAGMA auto_vacuum"));
+            Assert.Equal("keep", ScalarText(path, "SELECT value FROM preserved"));
+            Assert.NotNull(database.BodyCompressionBackfillTask);
+            await database.BodyCompressionBackfillTask!;
+        }
     }
 
     [Fact]

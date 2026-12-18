@@ -1601,6 +1601,10 @@ internal sealed class AppDatabase : IDisposable
         {
             using SqliteConnection connection = OpenConnection();
 
+            // Set incremental auto-vacuum before creating tables. SQLite can apply this cheaply to
+            // a new database; converting an existing database would require a full-file VACUUM, so
+            // that operation is deliberately never part of startup.
+            ConfigureIncrementalAutoVacuumForNewDatabase(connection);
             EnsureWalJournalMode(connection);
 
             // One transaction for the whole DDL batch: a concurrent instance sees either the old
@@ -2390,12 +2394,8 @@ internal sealed class AppDatabase : IDisposable
                     MigratePerKeyGrantsToUsers(connection);
                     MigrateBodyRedactionToOptIn(connection);
 
-                    // Auto-vacuum runs synchronously: its one-time VACUUM needs brief exclusive
-                    // access, and startup — before this process serves traffic — is the safe
-                    // window for it. The body backfill then runs as a throttled background task
-                    // so a large plain-text backlog never delays startup or holds the write lock
-                    // for more than one small batch at a time.
-                    MigrateEnableAutoVacuum(connection);
+                    // The body backfill runs as a throttled background task. Existing database
+                    // files are never rebuilt with VACUUM during startup.
                     StartBodyCompressionBackfill(connection);
                 }
 
@@ -2550,9 +2550,6 @@ internal sealed class AppDatabase : IDisposable
     /// <summary>Identifier for <see cref="RunBodyCompressionBackfillAsync"/> in the migration ledger.</summary>
     internal const string RequestBodyCompressionMigrationId = "request-body-compression-v1";
 
-    /// <summary>Identifier for <see cref="MigrateEnableAutoVacuum"/> in the migration ledger.</summary>
-    internal const string AutoVacuumMigrationId = "database-auto-vacuum-v1";
-
     /// <summary>Rows rewritten per backfill transaction; small batches keep write locks short.</summary>
     private const int BodyBackfillBatchSize = 10;
 
@@ -2601,17 +2598,23 @@ internal sealed class AppDatabase : IDisposable
             using SqliteConnection connection = OpenConnection();
             foreach (string table in StoredBodyLogTables)
             {
-                List<long> pendingIds = ScanPendingPlainBodyRows(connection, table);
-
-                for (int offset = 0; offset < pendingIds.Count; offset += BodyBackfillBatchSize)
+                long lastId = 0;
+                while (true)
                 {
-                    using SqliteTransaction transaction = connection.BeginTransaction();
-                    int end = Math.Min(offset + BodyBackfillBatchSize, pendingIds.Count);
-                    for (int index = offset; index < end; index++)
-                        valuesCompressed += CompressStoredRow(connection, transaction, table, pendingIds[index]);
-                    transaction.Commit();
+                    List<long> pendingIds = ScanPendingPlainBodyRows(
+                        connection, table, lastId, BodyBackfillBatchSize);
+                    if (pendingIds.Count == 0)
+                        break;
 
-                    rowsRewritten += end - offset;
+                    using (SqliteTransaction transaction = connection.BeginTransaction())
+                    {
+                        foreach (long id in pendingIds)
+                            valuesCompressed += CompressStoredRow(connection, transaction, table, id);
+                        transaction.Commit();
+                    }
+
+                    lastId = pendingIds[^1];
+                    rowsRewritten += pendingIds.Count;
                     RunIncrementalVacuum(connection);
                     await Task.Delay(BodyBackfillBatchDelayMs);
                 }
@@ -2631,22 +2634,27 @@ internal sealed class AppDatabase : IDisposable
         }
     }
 
-    /// <summary>Collects the ids of rows still holding at least one plain-text body/header value worth compressing.</summary>
-    private static List<long> ScanPendingPlainBodyRows(SqliteConnection connection, string table)
+    /// <summary>Reads at most one batch of rows still holding a plain-text body/header value worth compressing.</summary>
+    private static List<long> ScanPendingPlainBodyRows(SqliteConnection connection, string table, long lastId, int batchSize)
     {
         List<long> pendingIds = [];
         using SqliteCommand scan = connection.CreateCommand();
         scan.CommandText =
             $"""
             SELECT id FROM {table}
-            WHERE (typeof(request_body) = 'text' AND length(request_body) >= $threshold)
-               OR (typeof(upstream_request_body) = 'text' AND length(upstream_request_body) >= $threshold)
-               OR (typeof(response_body) = 'text' AND length(response_body) >= $threshold)
-               OR (typeof(upstream_response_body) = 'text' AND length(upstream_response_body) >= $threshold)
-               OR (typeof(request_headers) = 'text' AND length(request_headers) >= $threshold)
-               OR (typeof(response_headers) = 'text' AND length(response_headers) >= $threshold);
+            WHERE id > $lastId
+                AND ((typeof(request_body) = 'text' AND length(request_body) >= $threshold)
+                  OR (typeof(upstream_request_body) = 'text' AND length(upstream_request_body) >= $threshold)
+                  OR (typeof(response_body) = 'text' AND length(response_body) >= $threshold)
+                  OR (typeof(upstream_response_body) = 'text' AND length(upstream_response_body) >= $threshold)
+                  OR (typeof(request_headers) = 'text' AND length(request_headers) >= $threshold)
+                  OR (typeof(response_headers) = 'text' AND length(response_headers) >= $threshold))
+            ORDER BY id
+            LIMIT $batchSize;
             """;
+        scan.Parameters.AddWithValue("$lastId", lastId);
         scan.Parameters.AddWithValue("$threshold", BodyCompressionThresholdBytes);
+        scan.Parameters.AddWithValue("$batchSize", batchSize);
         using SqliteDataReader reader = scan.ExecuteReader();
         while (reader.Read())
             pendingIds.Add(reader.GetInt64(0));
@@ -2703,61 +2711,30 @@ internal sealed class AppDatabase : IDisposable
         return compressed;
     }
 
-    /// <summary>
-    /// Switches the database to incremental auto-vacuum so pages freed by retention prunes are
-    /// handed back to the OS instead of accumulating as dead space. Switching modes on a populated
-    /// database only takes effect through a VACUUM, which also reclaims the space previous prunes
-    /// already lost in one pass.
-    /// </summary>
+    /// <summary>Enables incremental auto-vacuum when this is a new, empty database.</summary>
     /// <remarks>
-    /// Runs synchronously at startup, before the process serves traffic: the VACUUM needs brief
-    /// exclusive access, and startup is the only window where this instance is guaranteed not to
-    /// be writing. The ledger row is written only if the VACUUM succeeds — a concurrent instance
-    /// or a full disk makes it retry on a later start, and until then <c>PRAGMA
-    /// incremental_vacuum</c> is a harmless no-op. Pages freed later by the background body
-    /// backfill are handed back continuously by the per-batch incremental vacuums.
+    /// SQLite can change auto-vacuum mode without rebuilding only before schema objects are created.
+    /// Existing databases are left untouched: converting them would require a full-file VACUUM, which
+    /// is an explicit offline maintenance operation and must never block application startup.
     /// </remarks>
-    private static void MigrateEnableAutoVacuum(SqliteConnection connection)
+    private static void ConfigureIncrementalAutoVacuumForNewDatabase(SqliteConnection connection)
     {
-        if (HasAppliedMigration(connection, AutoVacuumMigrationId))
-            return;
-
         try
         {
-            using (SqliteCommand mode = connection.CreateCommand())
-            {
-                mode.CommandText = "PRAGMA auto_vacuum = INCREMENTAL;";
-                mode.ExecuteNonQuery();
-            }
-
-            using (SqliteCommand vacuum = connection.CreateCommand())
-            {
-                vacuum.CommandText = "VACUUM;";
-                vacuum.ExecuteNonQuery();
-            }
-
-            using (SqliteCommand checkpoint = connection.CreateCommand())
-            {
-                checkpoint.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
-                checkpoint.ExecuteNonQuery();
-            }
-
-            MarkMigrationApplied(connection, AutoVacuumMigrationId);
-
-            Log.Information(
-                "Database auto_vacuum is now INCREMENTAL: pages freed by retention prunes are returned to the OS automatically.");
+            using SqliteCommand mode = connection.CreateCommand();
+            mode.CommandText = "PRAGMA auto_vacuum = INCREMENTAL;";
+            mode.ExecuteNonQuery();
         }
         catch (Exception ex) when (ex is SqliteException or IOException)
         {
-            Log.Warning(ex, "Could not rebuild the database with incremental auto_vacuum; the migration retries on the next start.");
+            Log.Warning(ex, "Could not configure incremental auto-vacuum for a new database; startup will continue.");
         }
     }
 
     /// <summary>
-    /// Maintenance that follows a prune or clear: hands the pages the delete freed back to the OS.
-    /// Only does work once <see cref="MigrateEnableAutoVacuum"/> has switched the database to
-    /// INCREMENTAL mode; before that it is a harmless no-op. Failures are logged and swallowed — a
-    /// concurrent instance may hold the file, and a skipped vacuum must never fail the prune that
+    /// Maintenance that follows a prune or clear: hands the pages the delete freed back to the OS
+    /// when the database was created with INCREMENTAL auto-vacuum enabled; otherwise it is a no-op.
+    /// Failures are logged and swallowed — a concurrent instance may hold the file, and a skipped vacuum must never fail the prune that
     /// just completed.
     /// </summary>
     private static void RunIncrementalVacuum(SqliteConnection connection)

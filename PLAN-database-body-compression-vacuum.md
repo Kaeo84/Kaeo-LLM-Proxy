@@ -1,4 +1,4 @@
-# Plan: Compress Stored Request Bodies/Headers + Automatic Space Reclamation (VACUUM)
+# Plan: Compress Stored Request Bodies/Headers + Incremental Space Reclamation
 
 **Repository:** `Kaeo84/Kaeo-LLM-Proxy` (C# / .NET 10)
 **Date:** 2026-12-17
@@ -94,39 +94,41 @@ the existing file. The rewrite runs as a **throttled background task** started d
 reconcile, so a multi-gigabyte backlog never delays startup and never holds the write lock for
 more than one small batch:
 
-1. When the ledger row is absent, a fire-and-forget task opens its own connection and, per table,
-   collects the ids of rows where any of the six columns is a non-null `text` value of length ≥
-   threshold (`typeof(col) = 'text' AND length(col) >= 256`).
+1. When the ledger row is absent, a fire-and-forget task opens its own connection and queries each
+   table for at most 10 pending row IDs at a time, using an `id > lastId` keyset cursor and
+   `LIMIT 10`. It does not collect the entire backlog in memory. A row is pending when any of the six
+   columns is a non-null `text` value of length ≥ threshold (`typeof(col) = 'text' AND length(col) >= 256`).
 2. Rows are rewritten 10 per transaction (one `UPDATE ... SET col = $blob WHERE id = $id` per
-   affected column) with a 250 ms pause between batches — a low duty cycle that is invisible next
-   to normal request logging. Each batch commits independently, so an interruption (including
-   shutdown) loses at most one batch.
+   affected column) with a 250 ms pause between batches. Each batch commits independently, so an
+   interruption (including shutdown) loses at most one batch.
 3. `PRAGMA incremental_vacuum` runs after every batch, so pages freed by the rewrite are handed
-   back to the OS continuously while the backfill progresses.
+   back to the OS continuously when the database supports incremental auto-vacuum.
 4. The ledger row is written only after a clean full pass; failure or interruption logs a warning
-   and resumes on the next start (same logs-and-continues pattern as `MigrateBodyRedactionToOptIn`).
+   and resumes on the next start.
 5. Rows inserted concurrently by an *old* binary during the window stay plain — the type-based read
    path handles them transparently; they simply remain uncompressed until pruned by retention.
 
 The task is exposed internally (`BodyCompressionBackfillTask`) so tests await completion instead of
 polling the database.
 
-### 3.5 Space reclamation — VACUUM as normal maintenance
+### 3.5 Space reclamation — no full VACUUM during startup
 
-- **One-time migration `database-auto-vacuum-v1` (runs first, synchronously):** `PRAGMA auto_vacuum
-  = INCREMENTAL;` then `VACUUM;` then `PRAGMA wal_checkpoint(TRUNCATE);`. It runs at startup before
-  the process serves traffic — the one window where this instance is guaranteed not to be writing,
-  since `VACUUM` needs brief exclusive access. It applies the new `auto_vacuum` mode and reclaims
-  the accumulated dead space (the ~563 MB) in one pass; pages freed later by the background
-  backfill are reclaimed continuously by its per-batch incremental vacuums. The ledger row is
-  written **only if `VACUUM` succeeds** — a concurrent instance (`AllowMultipleInstances`) or a
-  full disk makes it retry on a later start; the failure is logged, never fatal.
+- **New databases:** set `PRAGMA auto_vacuum = INCREMENTAL` before creating schema objects; this is
+  a lightweight startup operation and lets later incremental-vacuum calls reclaim pages.
+- **Existing databases:** never run `VACUUM` automatically. Changing an existing file's auto-vacuum
+  mode requires rebuilding the entire database, which can take a long time, monopolize disk I/O, and
+  needs temporary disk space. The former synchronous startup migration is removed; an existing DB
+  whose `auto_vacuum` mode is NONE continues to use SQLite's freelist after compression/prunes, and
+  may be compacted only through deliberate offline maintenance with a backup and adequate free space.
 - **Ongoing:** after `DeleteOlderThan`, `ClearLogs`, and `PruneSystemLogs` commit, run
-  `PRAGMA incremental_vacuum;` on the same connection. In `INCREMENTAL` mode this hands the freed
-  pages back to the OS immediately and cheaply (page moves, no rebuild), so the file tracks live
-  data instead of ratcheting to the high-water mark. Until the one-time migration succeeds it is a
-  harmless no-op. Wrapped in `try/catch (SqliteException or IOException)` → log and degrade, per the
-  concurrent-instance convention used throughout the file.
+  `PRAGMA incremental_vacuum;` on the same connection. For databases already in INCREMENTAL mode this
+  hands freed pages back without a rebuild; for older NONE-mode databases it is a harmless no-op.
+  Failures are logged and skipped so maintenance cannot block logging.
+
+The compression migration commits in batches and does not hold a long write transaction, but total
+backfill time remains proportional to the number and size of stored body/header values. The scan is
+keyset-paginated so its ID buffer is capped at one batch; it still performs sequential database I/O
+in the background.
 
 ### 3.6 Retention at 90 days
 
@@ -170,8 +172,9 @@ the steady-state file tracks live data at any retention window.
 
 | Risk | Mitigation |
 |---|---|
-| `VACUUM` needs exclusive access; another instance may hold the file | Ledger marks applied only on success → automatic retry next start; all failures logged-and-continued |
-| `VACUUM` temporarily needs ~file-size free space | Runs once at upgrade; incremental vacuum afterwards needs no extra space |
+| Full `VACUUM` can monopolize I/O and delay service availability | Never run it automatically at startup; existing databases require deliberate offline maintenance |
+| Full `VACUUM` temporarily needs space comparable to the database file | Require a backup and adequate free disk before any operator-initiated offline compaction |
+| Backfill scans and compresses a large historical database | Run asynchronously in 10-row transactions with pauses; keyset paging caps the ID buffer at 10 rows |
 | CPU cost of gzip on the insert path (~10–20 ms/MB) | Persistence is already off the request hot path via the bounded channel in `StatisticsService` |
 | Corrupt/truncated gzip value | `ReadBodyText` catches `InvalidDataException` and returns a short placeholder instead of crashing the detail view |
 | Mixed-version concurrent inserts stay plain | Type-based read path handles both formats indefinitely; retention prunes them naturally |
@@ -180,23 +183,25 @@ the steady-state file tracks live data at any retention window.
 
 ## 7. Verification Results
 
-All 5 new tests plus the full suite pass (1,424 passed, 0 failed, 1 opt-in skip).
+The original implementation passed its tests and was measured against a **1.32 GB copy** of the
+production database. That check did not validate the current 33 GB production database scale and
+was insufficient evidence for running a full-file VACUUM automatically at startup. The current
+implementation therefore avoids any automatic full VACUUM and keeps backfill ID buffering bounded.
 
-The opt-in real-database check (`RealDatabaseVerificationTests`, `KAEO_VERIFY_DB`) was run against a
-**copy of the actual 1.32 GB production database**. One open of the copy ran the schema reconcile,
-the auto-vacuum migration, and the read path end-to-end, with the body backfill completing as a
-throttled background task:
+The historical opt-in real-database check (`RealDatabaseVerificationTests`, `KAEO_VERIFY_DB`) on the
+1.32 GB copy reported the following results:
 
 | Check | Result |
 |---|---|
 | File size | **1,417,756,672 → 160,284,672 bytes (1.32 GB → 152.9 MB, −89%)** |
-| Constructor (reconcile + one-time VACUUM) | 10.3 s, one-time and before traffic; later starts are fast |
-| Background backfill | 35.3 s throttled (10 rows / 250 ms pauses); startup not blocked |
+| Constructor (reconcile + one-time VACUUM, historical behavior) | 10.3 s on the 1.32 GB test copy; this full VACUUM has since been removed from startup |
+| Background backfill | 35.3 s on the 1.32 GB test copy (10 rows / 250 ms pauses); current scan buffers only 10 row IDs at once |
 | Storage types (`requests`) | `blob` for all five large columns on the largest row; `response_headers` stayed `text` (below the 256-byte threshold, as designed) |
 | Rows compressed | 437 of 444 (the rest have null or sub-threshold bodies) |
 | `PRAGMA auto_vacuum` | `2` (INCREMENTAL) |
-| Migration ledger | both `request-body-compression-v1` and `database-auto-vacuum-v1` recorded once |
+| Migration ledger | `request-body-compression-v1` recorded once; the automatic `database-auto-vacuum-v1` migration has been removed |
 | Round-trip on real data | largest stored blob (274 KB) gunzipped back to its original 1.28 MB JSON chat payload |
 
-The end state is identical whether the backfill runs synchronously or in the background; only the
-startup profile differs.
+The historical end-state comparison above is from a 1.32 GB copy. For an existing database with
+`auto_vacuum = NONE`, compressed pages remain on SQLite's freelist until deliberate offline
+compaction; startup does not rebuild the file.
