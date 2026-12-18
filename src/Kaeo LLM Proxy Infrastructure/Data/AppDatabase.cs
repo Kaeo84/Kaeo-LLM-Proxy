@@ -1207,7 +1207,9 @@ internal sealed class AppDatabase : IDisposable
                     SUM(completion_tokens),
                     SUM(CASE WHEN total_tokens > 0 THEN total_tokens ELSE prompt_tokens + completion_tokens END),
                     SUM(cached_prompt_tokens),
-                    SUM(reasoning_tokens)
+                    SUM(reasoning_tokens),
+                    SUM(CASE WHEN prompt_tokens_per_second > 0 THEN prompt_tokens_per_second ELSE 0 END),
+                    SUM(CASE WHEN prompt_tokens_per_second > 0 THEN 1 ELSE 0 END)
                 FROM requests
                 WHERE timestamp_utc >= $from AND timestamp_utc < $to
                     AND (prompt_tokens > 0 OR completion_tokens > 0 OR total_tokens > 0)
@@ -1234,7 +1236,9 @@ internal sealed class AppDatabase : IDisposable
                     reader.GetInt64(5),
                     reader.GetInt64(6),
                     reader.GetInt64(7),
-                    reader.GetInt64(8)));
+                    reader.GetInt64(8),
+                    reader.GetDouble(9),
+                    reader.GetInt64(10)));
             }
 
             return rows;

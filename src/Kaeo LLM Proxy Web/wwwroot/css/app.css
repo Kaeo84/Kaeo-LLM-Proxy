@@ -187,10 +187,8 @@ textarea { width: 100%; resize: vertical; font-family: Consolas, "SF Mono", mono
 
 /* ---- cards ---- */
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
-/* Usage summary: five stat cards that must all share one row. The track floor fits the widest
-   number the cards ever show (99,999,999,999) at the reduced .usage-big size, so Cache hit no
-   longer wraps onto a second row and leaves three quarters of the width empty. */
-#usage-summary { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+/* Usage summary cards share the available row when there is room; narrower screens wrap them. */
+#usage-summary { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
 .card {
     background: var(--bg-panel);
     border: 1px solid var(--border);

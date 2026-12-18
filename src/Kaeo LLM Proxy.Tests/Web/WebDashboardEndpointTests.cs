@@ -683,7 +683,7 @@ public sealed class WebDashboardEndpointTests
     }
 
     private static void SeedUsage(AppDatabase database, DateTime timestamp, string model, int? userId,
-             int prompt, int completion, int total, int cached = 0) =>
+             int prompt, int completion, int total, int cached = 0, double promptTokensPerSecond = 0) =>
              database.Insert(new RequestLog
              {
                  Timestamp = timestamp,
@@ -695,9 +695,10 @@ public sealed class WebDashboardEndpointTests
                  UserId = userId,
                  PromptTokens = prompt,
                  CompletionTokens = completion,
-                 TotalTokens = total,
-                 CachedPromptTokens = cached,
-             });
+                     TotalTokens = total,
+                     CachedPromptTokens = cached,
+                     PromptTokensPerSecond = promptTokensPerSecond,
+                 });
 
     private static string DayString(DateTime day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
@@ -865,6 +866,53 @@ public sealed class WebDashboardEndpointTests
         JsonElement bucketM1 = Assert.Single(bucket.GetProperty("byModel").EnumerateArray(),
             m => m.GetProperty("model").GetString() == "m1");
         Assert.Equal(900, bucketM1.GetProperty("cachedPromptTokens").GetInt64());
+    }
+
+    [Fact]
+    public async Task Usage_ReportsWeightedAveragePromptSpeedAtEveryAggregationLevel()
+    {
+        await using Bundle b = await CreateBundleAsync();
+        HttpResponseMessage created = await b.Client.PostAsJsonAsync("/api/users", new { name = "Speed Consumer" });
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
+        using JsonDocument createdDoc = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+        int consumerId = createdDoc.RootElement.GetProperty("id").GetInt32();
+        ProxyUser admin = b.Database.LoadProxyUsers().Single(u => u.DashboardUsername == DashboardTestSession.AdminUsername);
+
+        DateTime today = DateTime.Today.AddHours(9);
+        SeedUsage(b.Database, today, "m1", admin.Id, 100, 10, 110, promptTokensPerSecond: 100);
+        SeedUsage(b.Database, today.AddMinutes(1), "m1", admin.Id, 100, 10, 110, promptTokensPerSecond: 300);
+        SeedUsage(b.Database, today, "m1", consumerId, 100, 10, 110, promptTokensPerSecond: 50);
+        SeedUsage(b.Database, today, "m2", consumerId, 100, 10, 110);
+
+        using JsonDocument doc = JsonDocument.Parse(await b.Client.GetStringAsync("/api/usage"));
+        JsonElement root = doc.RootElement;
+        Assert.Equal(150, root.GetProperty("totals").GetProperty("averagePromptTokensPerSecond").GetDouble());
+
+        JsonElement adminRow = Assert.Single(root.GetProperty("byUser").EnumerateArray(),
+            u => u.GetProperty("userId").GetInt32() == admin.Id);
+        Assert.Equal(200, adminRow.GetProperty("averagePromptTokensPerSecond").GetDouble());
+        JsonElement consumerRow = Assert.Single(root.GetProperty("byUser").EnumerateArray(),
+            u => u.GetProperty("userId").GetInt32() == consumerId);
+        Assert.Equal(50, consumerRow.GetProperty("averagePromptTokensPerSecond").GetDouble());
+
+        JsonElement day = Assert.Single(root.GetProperty("days").EnumerateArray());
+        Assert.Equal(150, day.GetProperty("averagePromptTokensPerSecond").GetDouble());
+        JsonElement dayM1 = Assert.Single(day.GetProperty("models").EnumerateArray(),
+            m => m.GetProperty("model").GetString() == "m1");
+        Assert.Equal(150, dayM1.GetProperty("averagePromptTokensPerSecond").GetDouble());
+        JsonElement dayM2 = Assert.Single(day.GetProperty("models").EnumerateArray(),
+            m => m.GetProperty("model").GetString() == "m2");
+        Assert.Equal(0, dayM2.GetProperty("averagePromptTokensPerSecond").GetDouble());
+
+        JsonElement dayConsumer = Assert.Single(day.GetProperty("users").EnumerateArray(),
+            u => u.GetProperty("userId").GetInt32() == consumerId);
+        Assert.Equal(50, dayConsumer.GetProperty("averagePromptTokensPerSecond").GetDouble());
+        JsonElement bucket = Assert.Single(root.GetProperty("buckets").EnumerateArray(),
+            x => x.GetProperty("key").GetString() == DayString(DateTime.Today));
+        Assert.Equal(150, bucket.GetProperty("averagePromptTokensPerSecond").GetDouble());
+        JsonElement bucketM1 = Assert.Single(bucket.GetProperty("byModel").EnumerateArray(),
+            m => m.GetProperty("model").GetString() == "m1");
+        Assert.Equal(150, bucketM1.GetProperty("averagePromptTokensPerSecond").GetDouble());
     }
 
     [Fact]

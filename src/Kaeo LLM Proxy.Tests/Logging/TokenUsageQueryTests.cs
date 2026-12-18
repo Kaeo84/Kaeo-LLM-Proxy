@@ -22,7 +22,8 @@ public class TokenUsageQueryTests
         new(new LoggingSettings { ApplicationDatabasePath = path });
 
     private static RequestLog Row(DateTime timestamp, string model, int? userId,
-        int prompt = 0, int completion = 0, int total = 0, int cached = 0, int reasoning = 0) =>
+        int prompt = 0, int completion = 0, int total = 0, int cached = 0, int reasoning = 0,
+        double promptTokensPerSecond = 0) =>
         new()
         {
             Timestamp = timestamp,
@@ -37,6 +38,7 @@ public class TokenUsageQueryTests
             TotalTokens = total,
             CachedPromptTokens = cached,
             ReasoningTokens = reasoning,
+            PromptTokensPerSecond = promptTokensPerSecond,
         };
 
     private static IReadOnlyList<TokenUsageRow> QueryAll(AppDatabase database) =>
@@ -47,8 +49,8 @@ public class TokenUsageQueryTests
     {
         string path = NewDatabasePath();
         using AppDatabase database = Open(path);
-        database.Insert(Row(Day1, "alpha", 1, prompt: 10, completion: 4, total: 14, cached: 3, reasoning: 2));
-        database.Insert(Row(Day1.AddHours(2), "alpha", 1, prompt: 20, completion: 6, total: 26, cached: 1, reasoning: 1));
+        database.Insert(Row(Day1, "alpha", 1, prompt: 10, completion: 4, total: 14, cached: 3, reasoning: 2, promptTokensPerSecond: 10));
+        database.Insert(Row(Day1.AddHours(2), "alpha", 1, prompt: 20, completion: 6, total: 26, cached: 1, reasoning: 1, promptTokensPerSecond: 20));
         database.Insert(Row(Day1, "beta", 1, prompt: 5, completion: 1, total: 6));
         database.Insert(Row(Day1, "alpha", 2, prompt: 7, completion: 2, total: 9));
         database.Insert(Row(Day2, "alpha", 1, prompt: 1, completion: 1, total: 2));
@@ -63,6 +65,8 @@ public class TokenUsageQueryTests
         Assert.Equal(40, merged.TotalTokens);
         Assert.Equal(4, merged.CachedPromptTokens);
         Assert.Equal(3, merged.ReasoningTokens);
+        Assert.Equal(30, merged.PromptTokensPerSecondSum);
+        Assert.Equal(2, merged.PromptTokensPerSecondSamples);
         Assert.Contains(rows, r => r.Day == Day2.ToString("yyyy-MM-dd") && r.Model == "alpha");
     }
 

@@ -109,6 +109,7 @@ internal static partial class DashboardEndpoints
                             completionTokens = g.Sum(r => r.CompletionTokens),
                             totalTokens = g.Sum(r => r.TotalTokens),
                             cachedPromptTokens = g.Sum(r => r.CachedPromptTokens),
+                            averagePromptTokensPerSecond = AveragePromptTokensPerSecond(g),
                         })
                         .OrderByDescending(u => u.totalTokens)
                         .ToList(),
@@ -121,6 +122,7 @@ internal static partial class DashboardEndpoints
                         // Cached prompt tokens are a subset of the prompt tokens, so the dashboard's
                         // cache hit rate is cachedPromptTokens / promptTokens.
                         cachedPromptTokens = rows.Sum(r => r.CachedPromptTokens),
+                        averagePromptTokensPerSecond = AveragePromptTokensPerSecond(rows),
                     },
                 });
             }
@@ -139,6 +141,19 @@ internal static partial class DashboardEndpoints
     private static DateTime StartOfWeek(DateTime day) =>
         day.Date.AddDays(-(((int)day.DayOfWeek + 6) % 7));
 
+    private static double AveragePromptTokensPerSecond(IEnumerable<TokenUsageRow> rows)
+    {
+        double speedSum = 0;
+        long samples = 0;
+        foreach (TokenUsageRow row in rows)
+        {
+            speedSum += row.PromptTokensPerSecondSum;
+            samples += row.PromptTokensPerSecondSamples;
+        }
+
+        return samples == 0 ? 0 : speedSum / samples;
+    }
+
     private static object BuildDays(IReadOnlyList<TokenUsageRow> rows, Dictionary<int, string> userNames) =>
         rows.GroupBy(r => r.Day)
             .OrderBy(g => g.Key, StringComparer.Ordinal)
@@ -150,6 +165,7 @@ internal static partial class DashboardEndpoints
                 completionTokens = g.Sum(r => r.CompletionTokens),
                 totalTokens = g.Sum(r => r.TotalTokens),
                 cachedPromptTokens = g.Sum(r => r.CachedPromptTokens),
+                averagePromptTokensPerSecond = AveragePromptTokensPerSecond(g),
                 models = g.GroupBy(r => r.Model)
                     .Select(mg => new
                     {
@@ -160,6 +176,7 @@ internal static partial class DashboardEndpoints
                         totalTokens = mg.Sum(r => r.TotalTokens),
                         cachedPromptTokens = mg.Sum(r => r.CachedPromptTokens),
                         reasoningTokens = mg.Sum(r => r.ReasoningTokens),
+                        averagePromptTokensPerSecond = AveragePromptTokensPerSecond(mg),
                     })
                     .OrderByDescending(m => m.totalTokens)
                     .ToList(),
@@ -173,6 +190,7 @@ internal static partial class DashboardEndpoints
                         completionTokens = ug.Sum(r => r.CompletionTokens),
                         totalTokens = ug.Sum(r => r.TotalTokens),
                         cachedPromptTokens = ug.Sum(r => r.CachedPromptTokens),
+                        averagePromptTokensPerSecond = AveragePromptTokensPerSecond(ug),
                     })
                     .OrderByDescending(u => u.totalTokens)
                     .ToList(),
@@ -236,6 +254,7 @@ internal static partial class DashboardEndpoints
                 completionTokens = bucketRows.Sum(r => r.CompletionTokens),
                 totalTokens = bucketRows.Sum(r => r.TotalTokens),
                 cachedPromptTokens = bucketRows.Sum(r => r.CachedPromptTokens),
+                averagePromptTokensPerSecond = AveragePromptTokensPerSecond(bucketRows),
                 byModel = bucketRows.GroupBy(r => r.Model)
                     .Select(g => new
                     {
@@ -245,6 +264,7 @@ internal static partial class DashboardEndpoints
                         completionTokens = g.Sum(r => r.CompletionTokens),
                         totalTokens = g.Sum(r => r.TotalTokens),
                         cachedPromptTokens = g.Sum(r => r.CachedPromptTokens),
+                        averagePromptTokensPerSecond = AveragePromptTokensPerSecond(g),
                     })
                     .OrderByDescending(m => m.totalTokens)
                     .ToList(),
