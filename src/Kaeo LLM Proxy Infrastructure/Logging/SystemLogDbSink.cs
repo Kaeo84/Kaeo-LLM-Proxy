@@ -1,5 +1,12 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using Microsoft.Data.Sqlite;
+using Serilog;
 using Serilog.Core;
 using Serilog.Debugging;
 using Serilog.Events;
@@ -11,7 +18,10 @@ namespace Kaeo.LlmProxy.Infrastructure;
 /// SQLite database. Events are handed to a bounded in-memory queue and written by a single
 /// background task, so <see cref="Emit"/> never blocks on database IO. When the database is
 /// unavailable (locked, corrupted, missing), events are written to a fallback CLEF file instead.
-/// The sink periodically retries the database to recover automatically.
+/// The sink periodically retries the database to recover automatically, releases the fallback
+/// file as soon as the database is healthy again, and replays fallback-file events back into
+/// the database (deleting the file once fully imported) shortly after startup and periodically
+/// thereafter.
 /// </summary>
 internal sealed class SystemLogDbSink : ILogEventSink, IDisposable
 {
@@ -41,8 +51,20 @@ internal sealed class SystemLogDbSink : ILogEventSink, IDisposable
     private long _fallbackBytesWritten;
     private bool _dbHealthy = true;
 
+    // Fallback replay: a startup-delayed, then periodic, sweep that imports fallback-file events
+    // back into the database and deletes the file once fully imported, so events written while
+    // the database was down are reported like any other log instead of stranded in a flat file.
+    private readonly System.Threading.Timer _replayTimer;
+    private int _replayInProgress;
+    internal static readonly TimeSpan ReplayInitialDelay = TimeSpan.FromMinutes(5);
+    internal static readonly TimeSpan ReplayInterval = TimeSpan.FromMinutes(15);
+    private const int MaxReplayFilesPerTick = 5;
+    private const string ReplayPendingSuffix = ".replay";
+    private const string ReplayFailedSuffix = ".failed";
+    private const string ReplayDoneSuffix = ".replay.done";
+
     /// <summary>
-    /// Soft cap on the fallback log file. The file holds rendered log events in plaintext —
+    /// Soft cap on the fallback log file. The file holds rendered log events as CLEF JSON lines —
     /// potentially including sensitive payload text — and would otherwise grow unbounded while the
     /// database is down. At most one rolled generation (.old) is kept, capping plaintext exposure
     /// at roughly twice this size.
@@ -82,6 +104,11 @@ internal sealed class SystemLogDbSink : ILogEventSink, IDisposable
             SingleWriter = false,
         });
         _writerTask = Task.Run(ProcessQueueAsync);
+
+        // Replay any events stranded in the fallback file shortly after startup, then re-check
+        // periodically in case the database degrades later in the session.
+        _replayTimer = new System.Threading.Timer(
+            _ => ReplayPendingFallbackFiles(), null, ReplayInitialDelay, ReplayInterval);
     }
 
     /// <summary>True when events are being routed to the database; false when in file-fallback mode.</summary>
@@ -147,16 +174,19 @@ internal sealed class SystemLogDbSink : ILogEventSink, IDisposable
                 _tableEnsured = true;
             }
 
-            using SqliteCommand command = connection.CreateCommand();
-            command.CommandText =
-                "INSERT INTO system_logs (timestamp_utc, level, message, exception, source_context) " +
-                "VALUES ($ts, $level, $msg, $ex, $ctx)";
-            command.Parameters.AddWithValue("$ts", logEvent.Timestamp.UtcDateTime.ToString("O"));
-            command.Parameters.AddWithValue("$level", logEvent.Level.ToString());
-            command.Parameters.AddWithValue("$msg", logEvent.RenderMessage());
-            command.Parameters.AddWithValue("$ex", (object?)logEvent.Exception?.ToString() ?? DBNull.Value);
-            command.Parameters.AddWithValue("$ctx", (object?)GetSourceContext(logEvent) ?? DBNull.Value);
-            command.ExecuteNonQuery();
+            InsertSystemLogRow(
+                connection,
+                transaction: null,
+                logEvent.Timestamp.UtcDateTime.ToString("O"),
+                logEvent.Level.ToString(),
+                logEvent.RenderMessage(),
+                logEvent.Exception?.ToString(),
+                GetSourceContext(logEvent));
+
+            // An earlier isolated failure may have left the fallback writer open; the database is
+            // healthy now, so release the file instead of holding a lock nobody needs.
+            if (_fallbackWriter is not null)
+                CloseFallbackWriter();
         }
         catch (Exception ex)
         {
@@ -195,6 +225,9 @@ internal sealed class SystemLogDbSink : ILogEventSink, IDisposable
                     _dbFailureTimesUtc.Clear();
                     _recoveryProbeSuccesses = 0;
                     CloseFallbackWriter();
+                    // The database is back — import anything stranded in the fallback file now
+                    // rather than waiting for the next periodic sweep.
+                    Task.Run(ReplayPendingFallbackFiles);
                     WriteToDb(logEvent);
                     return;
                 }
@@ -232,9 +265,7 @@ internal sealed class SystemLogDbSink : ILogEventSink, IDisposable
 
     private void EmitToFallbackInternal(LogEvent logEvent)
     {
-        string line = $"[{logEvent.Timestamp:O}] [{logEvent.Level}] {logEvent.RenderMessage()}";
-        if (logEvent.Exception is not null)
-            line += " " + logEvent.Exception.ToString();
+        string line = ToClefLine(logEvent);
 
         try
         {
@@ -243,9 +274,11 @@ internal sealed class SystemLogDbSink : ILogEventSink, IDisposable
             _fallbackWriter?.Flush();
 
             // Approximate byte count (char count is close enough for a soft cap); when the file
-            // reaches the cap, close it so the next event reopens and rolls it over.
+            // reaches the cap, close it so the next event reopens and rolls it over. The writer
+            // is also released whenever the database is healthy — an isolated failure must not
+            // leave a handle open on the fallback file once the database is taking writes again.
             _fallbackBytesWritten += line.Length + Environment.NewLine.Length;
-            if (_fallbackBytesWritten >= MaxFallbackFileBytes)
+            if (_dbHealthy || _fallbackBytesWritten >= MaxFallbackFileBytes)
                 CloseFallbackWriter();
         }
         catch
@@ -336,8 +369,389 @@ internal sealed class SystemLogDbSink : ILogEventSink, IDisposable
         }
     }
 
+    // ── Fallback replay ────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Imports events from any pending fallback file into the database and deletes the file once
+    /// every line was imported. Runs on a startup-delayed timer and every
+    /// <see cref="ReplayInterval"/> thereafter, fires when the sink recovers from fallback mode,
+    /// and is invoked directly by tests. Each file is renamed to a <c>.replay</c> sidecar before
+    /// processing so new fallback events cannot interleave with the replay and a crash mid-replay
+    /// retries the same file without duplicating committed rows (the insert is one transaction).
+    /// A file with unparseable lines is preserved as <c>.failed</c> instead of deleted, and a
+    /// named mutex keeps concurrent instances (AllowMultipleInstances) from replaying the same
+    /// shared fallback file twice.
+    /// </summary>
+    internal void ReplayPendingFallbackFiles()
+    {
+        if (_disposed || Interlocked.CompareExchange(ref _replayInProgress, 1, 0) != 0)
+            return;
+
+        try
+        {
+            using Mutex? mutex = TryOpenReplayMutex();
+            if (mutex is null || !mutex.WaitOne(0))
+                return;
+
+            try
+            {
+                CleanupStaleDoneFiles();
+                for (int i = 0; i < MaxReplayFilesPerTick; i++)
+                {
+                    if (_disposed || !TryReplayNextFile())
+                        break;
+                }
+            }
+            finally
+            {
+                mutex.ReleaseMutex();
+            }
+        }
+        catch (Exception ex)
+        {
+            SelfLog.WriteLine("SystemLogDbSink replay sweep failed: {0}", ex);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _replayInProgress, 0);
+        }
+    }
+
+    /// <returns>true when a file was processed and the sweep may continue with another one.</returns>
+    private bool TryReplayNextFile()
+    {
+        string pendingPath = _fallbackFilePath + ReplayPendingSuffix;
+
+        if (!File.Exists(pendingPath))
+        {
+            if (!File.Exists(_fallbackFilePath))
+                return false;
+
+            // Claim the file under the writer lock so the writer cannot open it mid-rename. The
+            // rename doubles as the cross-instance gate: it fails while another instance's
+            // fallback writer holds the file open, and this sweep then simply skips.
+            lock (_lock)
+            {
+                CloseFallbackWriter();
+                if (!TryMove(_fallbackFilePath, pendingPath))
+                    return false;
+            }
+        }
+
+        string[] lines;
+        try
+        {
+            lines = File.ReadAllLines(pendingPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SelfLog.WriteLine("SystemLogDbSink could not read {0} for replay: {1}", pendingPath, ex.Message);
+            return false;
+        }
+
+        List<ReplayedEvent> events = new(lines.Length);
+        int skipped = ParseFallbackLines(lines, events);
+
+        if (events.Count > 0 && !TryInsertReplayedEvents(events))
+            return false; // Database unavailable or the insert failed — retry the same file next sweep.
+
+        if (skipped > 0)
+        {
+            // Keep the raw file for inspection rather than deleting evidence; the parseable
+            // events were already imported above.
+            string failedPath = _fallbackFilePath + ReplayFailedSuffix;
+            if (!TryMove(pendingPath, failedPath))
+            {
+                Log.Warning("SystemLogDbSink replayed {Imported} fallback log event(s) but could not set aside {Path}; it may be imported again on the next sweep", events.Count, pendingPath);
+                return false;
+            }
+
+            Log.Warning("SystemLogDbSink replayed {Imported} of {Total} fallback log event(s); {Skipped} line(s) could not be parsed and the original was preserved as {FailedPath}", events.Count, lines.Length, skipped, failedPath);
+            return true;
+        }
+
+        // Fully imported: move out of the pending name first so no later sweep can re-import the
+        // file, then delete it (a lingering .done file is cleaned up by the next sweep).
+        string donePath = _fallbackFilePath + ReplayDoneSuffix;
+        if (!TryMove(pendingPath, donePath))
+        {
+            Log.Warning("SystemLogDbSink replayed {Count} fallback log event(s) but could not set aside {Path}; it may be imported again on the next sweep", events.Count, pendingPath);
+            return false;
+        }
+
+        TryDelete(donePath);
+
+        if (events.Count > 0)
+            Log.Information("SystemLogDbSink replayed {Count} fallback log event(s) into the database", events.Count);
+
+        return true;
+    }
+
+    private bool TryInsertReplayedEvents(List<ReplayedEvent> events)
+    {
+        try
+        {
+            using SqliteConnection connection = new(_connectionString);
+            connection.Open();
+            EnsureTableExists(connection);
+
+            using SqliteTransaction transaction = connection.BeginTransaction();
+            foreach (ReplayedEvent replayed in events)
+            {
+                InsertSystemLogRow(
+                    connection,
+                    transaction,
+                    replayed.Timestamp.UtcDateTime.ToString("O"),
+                    replayed.Level,
+                    replayed.Message,
+                    replayed.Exception,
+                    replayed.SourceContext);
+            }
+
+            transaction.Commit();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "SystemLogDbSink could not replay {Count} fallback log event(s); they stay in the fallback file and will be retried", events.Count);
+            return false;
+        }
+    }
+
+    private static int ParseFallbackLines(string[] lines, List<ReplayedEvent> events)
+    {
+        int skipped = 0;
+        ReplayedEvent? legacyEvent = null;
+
+        foreach (string line in lines)
+        {
+            if (string.IsNullOrWhiteSpace(line))
+                continue;
+
+            if (TryParseClefLine(line, out ReplayedEvent? clef))
+            {
+                events.Add(clef);
+                // CLEF events are single-line, so a following plain line is garbage rather than
+                // a continuation of anything.
+                legacyEvent = null;
+            }
+            else if (TryParseLegacyLine(line, out string? timestamp, out string? level, out string? rest))
+            {
+                if (!Enum.TryParse(level, ignoreCase: true, out LogEventLevel legacyLevel))
+                {
+                    skipped++;
+                    continue;
+                }
+
+                // Legacy pre-CLEF format: one "[timestamp] [LEVEL] message" header per event with
+                // the exception text concatenated after the message, plus raw continuation lines
+                // for multi-line content. The concatenated exception stays part of the message.
+                ReplayedEvent parsed = new()
+                {
+                    Timestamp = DateTimeOffset.Parse(timestamp, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+                    Level = legacyLevel.ToString(),
+                    Message = rest,
+                };
+                events.Add(parsed);
+                legacyEvent = parsed;
+            }
+            else if (legacyEvent is not null)
+            {
+                legacyEvent.Message += Environment.NewLine + line;
+            }
+            else
+            {
+                skipped++;
+            }
+        }
+
+        return skipped;
+    }
+
+    private static bool TryParseClefLine(string line, [NotNullWhen(true)] out ReplayedEvent? replayed)
+    {
+        replayed = null;
+        if (!line.StartsWith('{'))
+            return false;
+
+        try
+        {
+            Dictionary<string, JsonElement>? payload = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(line);
+            if (payload is null
+                || !payload.TryGetValue("@t", out JsonElement timestamp) || timestamp.ValueKind != JsonValueKind.String
+                || !payload.TryGetValue("@l", out JsonElement level) || level.ValueKind != JsonValueKind.String
+                || !payload.TryGetValue("@m", out JsonElement message) || message.ValueKind != JsonValueKind.String
+                || !DateTimeOffset.TryParse(timestamp.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset parsedTimestamp)
+                || !Enum.TryParse(level.GetString(), ignoreCase: true, out LogEventLevel parsedLevel))
+                return false;
+
+            payload.TryGetValue("@x", out JsonElement exception);
+            payload.TryGetValue(SourceContextKey, out JsonElement sourceContext);
+
+            replayed = new ReplayedEvent
+            {
+                Timestamp = parsedTimestamp,
+                Level = parsedLevel.ToString(),
+                Message = message.GetString()!,
+                Exception = exception.ValueKind == JsonValueKind.String ? exception.GetString() : null,
+                SourceContext = sourceContext.ValueKind == JsonValueKind.String ? sourceContext.GetString() : null,
+            };
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static readonly Regex LegacyFallbackLine = new(
+        @"^\[(?<timestamp>[^\]]+)\] \[(?<level>[A-Za-z]+)\] (?<rest>.*)$",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static bool TryParseLegacyLine(
+        string line,
+        [NotNullWhen(true)] out string? timestamp,
+        [NotNullWhen(true)] out string? level,
+        [NotNullWhen(true)] out string? rest)
+    {
+        timestamp = level = rest = null;
+        Match match = LegacyFallbackLine.Match(line);
+        if (!match.Success || !DateTimeOffset.TryParse(match.Groups["timestamp"].Value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out _))
+            return false;
+
+        timestamp = match.Groups["timestamp"].Value;
+        level = match.Groups["level"].Value;
+        rest = match.Groups["rest"].Value;
+        return true;
+    }
+
+    /// <summary>
+    /// Renders one event as a compact JSON (CLEF) line — the format the replay parser reads back.
+    /// </summary>
+    private static string ToClefLine(LogEvent logEvent)
+    {
+        Dictionary<string, string> payload = new()
+        {
+            ["@t"] = logEvent.Timestamp.UtcDateTime.ToString("O"),
+            ["@l"] = logEvent.Level.ToString(),
+            ["@m"] = logEvent.RenderMessage(),
+        };
+
+        if (logEvent.Exception is not null)
+            payload["@x"] = logEvent.Exception.ToString();
+
+        string? sourceContext = GetSourceContext(logEvent);
+        if (sourceContext is not null)
+            payload[SourceContextKey] = sourceContext;
+
+        return JsonSerializer.Serialize(payload);
+    }
+
+    private static void InsertSystemLogRow(
+        SqliteConnection connection,
+        SqliteTransaction? transaction,
+        string timestampUtc,
+        string level,
+        string message,
+        string? exception,
+        string? sourceContext)
+    {
+        using SqliteCommand command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText =
+            "INSERT INTO system_logs (timestamp_utc, level, message, exception, source_context) " +
+            "VALUES ($ts, $level, $msg, $ex, $ctx)";
+        command.Parameters.AddWithValue("$ts", timestampUtc);
+        command.Parameters.AddWithValue("$level", level);
+        command.Parameters.AddWithValue("$msg", message);
+        command.Parameters.AddWithValue("$ex", (object?)exception ?? DBNull.Value);
+        command.Parameters.AddWithValue("$ctx", (object?)sourceContext ?? DBNull.Value);
+        command.ExecuteNonQuery();
+    }
+
+    private Mutex? TryOpenReplayMutex()
+    {
+        try
+        {
+            // Per-database name (hashed to stay short and free of characters that are illegal in
+            // kernel object names) so two instances sharing one fallback file never replay it
+            // twice; Local scope keeps different user sessions independent.
+            string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(_connectionString)))[..16];
+            return new Mutex(initiallyOwned: false, @"Local\Kaeo.SystemLogReplay." + hash);
+        }
+        catch (Exception ex)
+        {
+            SelfLog.WriteLine("SystemLogDbSink could not open the replay mutex: {0}", ex);
+            return null;
+        }
+    }
+
+    private void CleanupStaleDoneFiles()
+    {
+        try
+        {
+            string? directory = Path.GetDirectoryName(_fallbackFilePath);
+            if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
+                return;
+
+            foreach (string donePath in Directory.EnumerateFiles(directory, Path.GetFileName(_fallbackFilePath) + ReplayDoneSuffix + "*"))
+            {
+                try
+                {
+                    File.Delete(donePath);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Retried on the next sweep.
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Best effort — the sweep must never throw from cleanup.
+        }
+    }
+
+    private static bool TryMove(string fromPath, string toPath)
+    {
+        try
+        {
+            File.Move(fromPath, toPath, overwrite: true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SelfLog.WriteLine("SystemLogDbSink could not move {0} to {1}: {2}", fromPath, toPath, ex.Message);
+            return false;
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SelfLog.WriteLine("SystemLogDbSink could not delete {0}: {1}", path, ex.Message);
+        }
+    }
+
+    private sealed class ReplayedEvent
+    {
+        public required DateTimeOffset Timestamp { get; init; }
+        public required string Level { get; init; }
+        public required string Message { get; set; }
+        public string? Exception { get; init; }
+        public string? SourceContext { get; init; }
+    }
+
     public void Dispose()
     {
+        _replayTimer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        _replayTimer.Dispose();
+
         lock (_lock)
         {
             if (_disposed) return;
