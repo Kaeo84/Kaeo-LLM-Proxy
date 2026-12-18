@@ -89,6 +89,21 @@ public sealed class WebDashboardEndpointTests
     }
 
     [Fact]
+    public async Task UsageUi_RendersPromptSpeedFromTheUsageApi()
+    {
+        await using Bundle b = await CreateBundleAsync();
+
+        string html = await b.Client.GetStringAsync("/");
+        string appJs = await b.Client.GetStringAsync("/js/app.js");
+
+        Assert.Contains("Avg P tok/s", html);
+        Assert.Contains("fmtPromptSpeed(t.averagePromptTokensPerSecond)", appJs);
+        Assert.Contains("fmtPromptSpeed(u.averagePromptTokensPerSecond)", appJs);
+        Assert.Contains("fmtPromptSpeed(d.averagePromptTokensPerSecond)", appJs);
+        Assert.Contains("fmtPromptSpeed(m.averagePromptTokensPerSecond)", appJs);
+    }
+
+    [Fact]
     public async Task Logs_IncrementalPoll_ReturnsEntriesThenEmptyAfterCursor()
     {
         await using Bundle b = await CreateBundleAsync();
