@@ -265,6 +265,63 @@ public class RequestPayloadParityTests
     }
 
     [Fact]
+    public void GlobalIncludeUsageInjectionMatchesLegacy()
+    {
+        AppSettings settings = SettingsWith(s => s.EnableIncludeUsage = true);
+        AddMapping(settings, "m");
+
+        AssertParity(ChatBody("m", "user", "hi"), settings);
+
+        RequestPayloadPipeline.Result result = RequestPayloadPipeline.Run(
+            ChatBody("m", "user", "hi"), settings, new RequestLog(), RequestPayloadPipeline.DefaultSteps);
+        Assert.True(result.InjectIncludeUsage);
+        Assert.True(JsonNode.Parse(result.Body)!["stream_options"]!["include_usage"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public void PerModelIncludeUsageInjectionMatchesLegacy()
+    {
+        // The pipeline must honor the mapping's per-model flag exactly like the legacy writer,
+        // otherwise UseIrTranslation would silently drop the per-model opt-in.
+        AppSettings settings = SettingsWith();
+        AddMapping(settings, "m", mapping => mapping.EnableIncludeUsage = true);
+
+        AssertParity(ChatBody("m", "user", "hi"), settings);
+
+        RequestPayloadPipeline.Result result = RequestPayloadPipeline.Run(
+            ChatBody("m", "user", "hi"), settings, new RequestLog(), RequestPayloadPipeline.DefaultSteps);
+        Assert.True(result.InjectIncludeUsage);
+        Assert.True(JsonNode.Parse(result.Body)!["stream_options"]!["include_usage"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public void IncludeUsageInjectionReplacesClientBlockMatchesLegacy()
+    {
+        // Global setting on + Copilot compatibility + a client block that asks for no usage: both
+        // paths must replace the client's block with include_usage:true.
+        AppSettings settings = SettingsWith(s => s.EnableIncludeUsage = true);
+        AddMapping(settings, "m");
+
+        string body = new JsonObject
+        {
+            ["model"] = "m",
+            ["stream"] = true,
+            ["stream_options"] = new JsonObject { ["include_usage"] = false },
+            ["messages"] = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = "hi" }),
+        }.ToJsonString();
+
+        AssertParity(body, settings);
+
+        RequestPayloadPipeline.Result result = RequestPayloadPipeline.Run(
+            body, settings, new RequestLog(), RequestPayloadPipeline.DefaultSteps);
+        Assert.True(result.StreamOptions.Stripped);
+        // The client asked for no usage chunk, so the proxy has nothing to synthesize; the
+        // injected upstream block makes the upstream report usage on its own.
+        Assert.False(result.StreamOptions.MustSynthesizeUsage);
+        Assert.True(JsonNode.Parse(result.Body)!["stream_options"]!["include_usage"]!.GetValue<bool>());
+    }
+
+    [Fact]
     public void ConsecutiveLeadingSystemMessagesAreMergedMatchesLegacy()
     {
         AppSettings settings = SettingsWith();

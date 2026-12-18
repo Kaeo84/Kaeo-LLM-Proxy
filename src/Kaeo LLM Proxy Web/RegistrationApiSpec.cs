@@ -317,6 +317,11 @@ internal static class RegistrationApiSpec
                   },
                   "temperature": { "type": "number", "format": "double", "default": 0.7 },
                   "contextWindowTokens": { "type": "integer", "format": "int32", "description": "Context window used for compaction decisions. 0 means unknown." },
+                  "enableIncludeUsage": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Injects stream_options:{\"include_usage\":true} into the upstream-bound request for this model so it reports real token counts. Effective when either this flag or the global EnableIncludeUsage setting is on; any stream_options block the client sent is replaced."
+                  },
                   "autoManaged": {
                     "type": "boolean",
                     "default": false,

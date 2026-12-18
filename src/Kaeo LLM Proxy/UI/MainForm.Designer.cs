@@ -1766,7 +1766,7 @@ partial class MainForm
         _chkIncludeUsage.Margin = new Padding(4, 4, 4, 4);
         _chkIncludeUsage.Name = "_chkIncludeUsage";
         _chkIncludeUsage.MaximumSize = new Size(600, 0);
-        _chkIncludeUsage.Text = "Request usage in upstream replies (adds stream_options.include_usage to every streamed request so real token counts come back)";
+        _chkIncludeUsage.Text = "Request usage in upstream replies (adds stream_options.include_usage to streamed requests so real token counts come back; individual models can also enable this in the model editor)";
 
         // _grpNonProxiedCapture — one toggle per category of request the proxy answers without
         // calling a model, replacing the old all-or-nothing switch. Rejected requests default on

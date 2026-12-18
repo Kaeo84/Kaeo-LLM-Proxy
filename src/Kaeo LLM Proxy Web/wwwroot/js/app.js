@@ -1588,6 +1588,7 @@
         var $enableApiTranslation = boolField($shaping, 'Enable API translation', base.enableApiTranslation, true, 'Translate between client wire formats (OpenAI ↔ Ollama ↔ Anthropic) and the upstream.');
         var $forwardClientAuthorization = boolField($shaping, 'Forward client authorization', base.forwardClientAuthorization, false, 'Pass the client\'s own Authorization header upstream instead of the stored credential.');
         var $enableCopilotCompatibility = boolField($shaping, 'Copilot compatibility', base.enableCopilotCompatibility, true, 'Apply GitHub Copilot-specific request compatibility fixes.');
+        var $enableIncludeUsage = boolField($shaping, 'Inject include_usage', base.enableIncludeUsage, false, 'Add stream_options.include_usage:true to the upstream request so it reports real token counts. The global setting on the Settings tab enables this for every model.');
 
         // ── Thinking and reasoning ──
         var $thinking = section('Thinking and reasoning');
@@ -1757,6 +1758,7 @@
             merged.enableApiTranslation = $enableApiTranslation.prop('checked');
             merged.forwardClientAuthorization = $forwardClientAuthorization.prop('checked');
             merged.enableCopilotCompatibility = $enableCopilotCompatibility.prop('checked');
+            merged.enableIncludeUsage = $enableIncludeUsage.prop('checked');
 
             merged.enableThinkingCompatibility = $enableThinkingCompatibility.prop('checked');
             merged.thinkingMode = parseInt($thinkingMode.val(), 10);

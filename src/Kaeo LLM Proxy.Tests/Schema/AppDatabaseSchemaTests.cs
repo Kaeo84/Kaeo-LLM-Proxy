@@ -385,6 +385,7 @@ public class AppDatabaseSchemaTests
             ProactiveOverflowPercent = 85,
             ProactiveOverflowTokens = 12000,
             EnableCopilotCompatibility = false,
+            EnableIncludeUsage = true,
         };
         mapping.EnsureId();
 
@@ -405,6 +406,7 @@ public class AppDatabaseSchemaTests
         Assert.Equal(85, reloaded.ProactiveOverflowPercent);
         Assert.Equal(12000, reloaded.ProactiveOverflowTokens);
         Assert.False(reloaded.EnableCopilotCompatibility);
+        Assert.True(reloaded.EnableIncludeUsage);
     }
 
     [Fact]

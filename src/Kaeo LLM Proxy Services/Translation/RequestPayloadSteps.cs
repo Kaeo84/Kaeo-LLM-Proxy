@@ -272,13 +272,16 @@ internal sealed class ReasoningEffortStep : IRequestPayloadStep
 }
 
 /// <summary>
-/// Drops the <c>stream_options</c> block when Copilot compatibility applies, reporting what the
-/// client asked for through <see cref="RequestPayloadContext.StreamOptions"/> so the response path
-/// can synthesize the terminal usage chunk many servers never deliver.
+/// Owns the <c>stream_options</c> member: drops the block when Copilot compatibility applies, and
+/// injects <c>stream_options.include_usage: true</c> when the global setting or the mapping's
+/// per-model flag asks for it, matching the legacy writer's replace-the-client's-block behavior so
+/// a client cannot defeat the setting with <c>include_usage: false</c>. What the client asked for
+/// is reported through <see cref="RequestPayloadContext.StreamOptions"/> so the response path can
+/// synthesize the terminal usage chunk many servers never deliver.
 /// </summary>
 internal sealed class StreamOptionsStep : IRequestPayloadStep
 {
-    public string Name => "strip-stream-options";
+    public string Name => "stream-options";
 
     public bool Applies(RequestPayloadContext context)
     {
@@ -286,8 +289,13 @@ internal sealed class StreamOptionsStep : IRequestPayloadStep
         (bool hadStreamOptions, bool includeUsage) = RequestPayloadReads.ReadStreamOptions(context.Payload);
         bool strip = copilotCompatible && hadStreamOptions;
 
+        // Usage injection is effective when either the global setting or the mapping's per-model
+        // flag is on, mirroring the legacy normalizer's decision.
+        context.InjectIncludeUsage = context.Settings.EnableIncludeUsage
+            || (context.Mapping?.EnableIncludeUsage ?? false);
+
         context.StreamOptions = new StreamOptionsInfo(hadStreamOptions, includeUsage, strip);
-        return strip;
+        return strip || context.InjectIncludeUsage;
     }
 
     public void Apply(RequestPayloadContext context)
@@ -296,14 +304,25 @@ internal sealed class StreamOptionsStep : IRequestPayloadStep
             .Select(pair => pair.Key)
             .FirstOrDefault(k => k.Equals("stream_options", StringComparison.OrdinalIgnoreCase));
 
-        if (key is not null)
+        if (context.InjectIncludeUsage)
+        {
+            // The legacy writer replaces whatever block the client sent with the proxy's own, so a
+            // client's include_usage:false cannot defeat the setting.
+            context.Payload[key ?? "stream_options"] = new JsonObject
+            {
+                ["include_usage"] = true,
+            };
+        }
+        else if (key is not null)
+        {
             context.Payload.Remove(key);
 
-        context.Rewritten = true;
+            Log.Debug(
+                "Stripping stream_options from the upstream request for {Model} (include_usage={IncludeUsage}); the proxy will synthesize the terminal usage chunk",
+                context.EffectiveModel, context.StreamOptions.IncludeUsage);
+        }
 
-        Log.Debug(
-            "Stripping stream_options from the upstream request for {Model} (include_usage={IncludeUsage}); the proxy will synthesize the terminal usage chunk",
-            context.EffectiveModel, context.StreamOptions.IncludeUsage);
+        context.Rewritten = true;
     }
 }
 

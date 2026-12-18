@@ -961,6 +961,20 @@ internal sealed class ModelMapping
     public bool ForwardClientAuthorization { get; set; }
 
     /// <summary>
+    /// When true, the proxy injects <c>stream_options: {"include_usage": true}</c> into the
+    /// upstream-bound request for this mapping so the upstream reports real token counts (e.g. LM
+    /// Studio, which only emits usage when asked). Default: false.
+    /// </summary>
+    /// <remarks>
+    /// Per-model opt-in companion to the global <see cref="RuntimeSettings.EnableIncludeUsage"/>:
+    /// injection is effective when either the global setting or this flag is on, so the global
+    /// setting stays the master switch and this flag turns it on for a single model. When injected,
+    /// any <c>stream_options</c> block the client sent is replaced, so a client cannot defeat the
+    /// setting with <c>include_usage: false</c>.
+    /// </remarks>
+    public bool EnableIncludeUsage { get; set; }
+
+    /// <summary>
     /// Resolves the effective proactive overflow threshold in tokens, or 0 if the feature is disabled.
     /// Absolute token count takes precedence over percentage.
     /// </summary>
@@ -1070,6 +1084,7 @@ internal sealed class ModelMapping
             RedirectManualCompaction = RedirectManualCompaction,
             EnableCopilotCompatibility = EnableCopilotCompatibility,
             ForwardClientAuthorization = ForwardClientAuthorization,
+            EnableIncludeUsage = EnableIncludeUsage,
         };
 
         clone.EnsureId();

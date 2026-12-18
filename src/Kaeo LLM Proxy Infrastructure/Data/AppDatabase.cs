@@ -350,7 +350,8 @@ internal sealed class AppDatabase : IDisposable
                     auto_managed,
                     auto_missing_since_utc,
                     auto_disabled_utc,
-                    auto_disabled_reason
+                    auto_disabled_reason,
+                    enable_include_usage
                 FROM model_mappings
                 ORDER BY proxy_name;
                 """;
@@ -437,7 +438,8 @@ internal sealed class AppDatabase : IDisposable
                         auto_managed,
                         auto_missing_since_utc,
                         auto_disabled_utc,
-                        auto_disabled_reason
+                        auto_disabled_reason,
+                        enable_include_usage
                     )
                     VALUES (
                         $id,
@@ -481,7 +483,8 @@ internal sealed class AppDatabase : IDisposable
                         $autoManaged,
                         $autoMissingSinceUtc,
                         $autoDisabledUtc,
-                        $autoDisabledReason
+                        $autoDisabledReason,
+                        $enableIncludeUsage
                     );
                     """;
 
@@ -1818,7 +1821,8 @@ internal sealed class AppDatabase : IDisposable
                     auto_managed INTEGER NOT NULL DEFAULT 0,
                     auto_missing_since_utc TEXT NULL,
                     auto_disabled_utc TEXT NULL,
-                    auto_disabled_reason TEXT NULL
+                    auto_disabled_reason TEXT NULL,
+                    enable_include_usage INTEGER NOT NULL DEFAULT 0
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_model_mappings_model_name ON model_mappings(model_name);
@@ -2219,6 +2223,7 @@ internal sealed class AppDatabase : IDisposable
                                 ("model_mappings", "auto_missing_since_utc", "TEXT NULL"),
                                 ("model_mappings", "auto_disabled_utc", "TEXT NULL"),
                                 ("model_mappings", "auto_disabled_reason", "TEXT NULL"),
+                                ("model_mappings", "enable_include_usage", "INTEGER NOT NULL DEFAULT 0"),
 
                                 // ── runtime_settings ──────────────────────────────────────────
                                 ("runtime_settings", "auto_start_proxy", "INTEGER NOT NULL DEFAULT 1"),
@@ -2802,6 +2807,7 @@ internal sealed class AppDatabase : IDisposable
         command.Parameters.AddWithValue("$autoDisabledUtc",
             mapping.AutoDisabledUtc.HasValue ? ToUtcText(mapping.AutoDisabledUtc.Value) : DBNull.Value);
         command.Parameters.AddWithValue("$autoDisabledReason", DbValue(mapping.AutoDisabledReason));
+        command.Parameters.AddWithValue("$enableIncludeUsage", ToSqliteBoolean(mapping.EnableIncludeUsage));
     }
 
     /// <summary>
@@ -2896,6 +2902,10 @@ internal sealed class AppDatabase : IDisposable
         mapping.AutoMissingSinceUtc = reader.IsDBNull(39) ? null : ReadUtc(reader, 39);
         mapping.AutoDisabledUtc = reader.IsDBNull(40) ? null : ReadUtc(reader, 40);
         mapping.AutoDisabledReason = reader.IsDBNull(41) ? null : reader.GetString(41);
+
+        // Per-model usage injection, appended after the auto-discovery block so every ordinal
+        // above stays stable.
+        mapping.EnableIncludeUsage = ReadBoolean(reader, 42);
         return mapping;
     }
 

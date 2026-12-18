@@ -105,6 +105,7 @@ internal sealed class ModelMappingDialog : Form
     private readonly TableLayoutPanel _tlpCopilotCompat = new();
     private readonly CheckBox _chkEnableCopilotCompatibility = new();
     private readonly CheckBox _chkForwardClientAuthorization = new();
+    private readonly CheckBox _chkEnableIncludeUsage = new();
     private readonly CheckBox _chkEnableApiTranslation = new();
     private readonly GroupBox _grpApiTranslation = new();
     private readonly TableLayoutPanel _tlpApiTranslation = new();
@@ -462,6 +463,13 @@ internal sealed class ModelMappingDialog : Form
     {
         get => _chkForwardClientAuthorization.Checked;
         set => _chkForwardClientAuthorization.Checked = value;
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    private bool EnableIncludeUsage
+    {
+        get => _chkEnableIncludeUsage.Checked;
+        set => _chkEnableIncludeUsage.Checked = value;
     }
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -832,7 +840,7 @@ internal sealed class ModelMappingDialog : Form
         _tlpMain.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         // Every row sizes to its content. The table lives inside a scrollable panel so all
         // settings stay reachable when the content is taller than the dialog.
-        _tlpMain.RowCount = 26;
+        _tlpMain.RowCount = 27;
         for (int i = 0; i < _tlpMain.RowCount; i++)
             _tlpMain.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         _tlpMain.AutoSize = true;
@@ -947,6 +955,11 @@ internal sealed class ModelMappingDialog : Form
 
         _tlpMain.SetColumnSpan(_grpApiTranslation, 3);
         _tlpMain.Controls.Add(_grpApiTranslation, 0, 25);
+
+        // Usage injection sits at the end of the streaming/compatibility options: like Copilot
+        // compatibility it reshapes the upstream-bound request rather than the client-facing one.
+        _tlpMain.SetColumnSpan(_chkEnableIncludeUsage, 3);
+        _tlpMain.Controls.Add(_chkEnableIncludeUsage, 0, 26);
 
         _lblProxyName.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         _lblProxyName.AutoSize = true;
@@ -1344,6 +1357,18 @@ internal sealed class ModelMappingDialog : Form
         _tlpCopilotCompat.Controls.Add(_lblCopilotCompatStatus, 0, 1);
 
         _grpCopilotCompat.Controls.Add(_tlpCopilotCompat);
+
+        _chkEnableIncludeUsage.AutoSize = true;
+        _chkEnableIncludeUsage.Margin = new Padding(0, 2, 0, 2);
+        _chkEnableIncludeUsage.Text = "Request usage in upstream replies (injects stream_options.include_usage so real token counts come back)";
+        _toolTip.SetToolTip(
+            _chkEnableIncludeUsage,
+            "Adds stream_options: {\"include_usage\": true} to the upstream-bound request for this\n"
+            + "model so the upstream reports real token counts (e.g. LM Studio only emits usage when\n"
+            + "asked). Any stream_options block the client sent is replaced, so a client cannot\n"
+            + "defeat the setting with include_usage: false.\n\n"
+            + "The global 'Request usage in upstream replies' setting on the Settings tab enables\n"
+            + "this for every model; this checkbox turns it on for this model alone.");
 
         _lblTemperature.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         _lblTemperature.AutoSize = true;
@@ -2214,6 +2239,7 @@ internal sealed class ModelMappingDialog : Form
 
         dlg.EnableSseKeepAlive = mapping.EnableSseKeepAlive;
         dlg.EnableCopilotCompatibility = mapping.EnableCopilotCompatibility;
+        dlg.EnableIncludeUsage = mapping.EnableIncludeUsage;
         dlg.EnableHeartbeats = mapping.EnableHeartbeats;
         dlg.UpstreamTimeoutSeconds = mapping.UpstreamTimeoutSeconds;
         dlg.ContextWindowTokens = mapping.ContextWindowTokens;
@@ -2272,6 +2298,7 @@ internal sealed class ModelMappingDialog : Form
 
         mapping.EnableSseKeepAlive = dlg.EnableSseKeepAlive;
         mapping.EnableCopilotCompatibility = dlg.EnableCopilotCompatibility;
+        mapping.EnableIncludeUsage = dlg.EnableIncludeUsage;
         mapping.EnableHeartbeats = dlg.EnableHeartbeats;
         mapping.UpstreamTimeoutSeconds = dlg.UpstreamTimeoutSeconds;
         mapping.ContextWindowTokens = dlg.ContextWindowTokens;

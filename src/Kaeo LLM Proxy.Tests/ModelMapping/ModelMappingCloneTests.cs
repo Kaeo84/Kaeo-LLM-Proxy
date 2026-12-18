@@ -65,6 +65,18 @@ public class ModelMappingCloneTests
     }
 
     [Fact]
+    public void ClonePreservesEnableIncludeUsage()
+    {
+        // The per-model usage-injection flag is off by default, so a clone that dropped it would
+        // silently reset the opt-in when the settings grid commits; pin it explicitly.
+        ModelMapping original = new() { ProxyName = "main", EnableIncludeUsage = true };
+
+        ModelMapping clone = original.Clone();
+
+        Assert.True(clone.EnableIncludeUsage);
+    }
+
+    [Fact]
     public void ClonePreservesHidden()
     {
         // Hidden only affects discovery, but a clone that dropped it would silently re-list a
@@ -367,6 +379,7 @@ public class ModelMappingCloneTests
             RedirectManualCompaction = true,
             EnableCopilotCompatibility = false,
             ForwardClientAuthorization = true,
+            EnableIncludeUsage = true,
         };
         m.Capabilities.AddRange(["vision", "function_calling"]);
         m.EnsureId();

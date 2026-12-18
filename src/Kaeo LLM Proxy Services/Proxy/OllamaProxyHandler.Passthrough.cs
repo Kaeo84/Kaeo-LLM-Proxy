@@ -2455,6 +2455,10 @@ partial class OllamaProxyHandler
     ///         <see cref="ModelMapping.EnableCopilotCompatibility"/> applies to the effective model,
     ///         reporting it through <paramref name="streamOptions"/> so the response path can
     ///         synthesize what the client asked for.</item>
+    ///   <item>Injects <c>stream_options: {"include_usage": true}</c> when the global
+    ///         <c>EnableIncludeUsage</c> setting or the effective model's
+    ///         <see cref="ModelMapping.EnableIncludeUsage"/> flag is on, replacing any block the
+    ///         client sent, so the upstream reports real token counts.</item>
     /// </list>
     /// Returns the original text unchanged if the body isn't valid JSON.
     /// </summary>
@@ -2519,6 +2523,11 @@ partial class OllamaProxyHandler
             (bool hadStreamOptions, bool includeUsage) = ReadStreamOptions(root);
             bool stripStreamOptions = copilotCompatible && hadStreamOptions;
 
+            // Usage injection is effective when either the global setting or the mapping's per-model
+            // flag is on, so the global setting stays the master switch and the flag opts a single
+            // model in.
+            bool injectIncludeUsage = settings.EnableIncludeUsage || (normalizeMapping?.EnableIncludeUsage ?? false);
+
             streamOptions = new StreamOptionsInfo(hadStreamOptions, includeUsage, stripStreamOptions);
 
             if (stripStreamOptions)
@@ -2567,33 +2576,8 @@ partial class OllamaProxyHandler
                 && repeatPriority == SamplingPriority.ClientApp
                 && !rewriteReasoningEffort
                 && !stripStreamOptions
-                && !settings.EnableIncludeUsage)
+                && !injectIncludeUsage)
                 return json;
-
-            // When the EnableIncludeUsage setting is on, inject stream_options.include_usage: true
-            // even when nothing else needs rewriting, so the upstream reports real token counts.
-            if (settings.EnableIncludeUsage)
-            {
-                using var usageMs = new System.IO.MemoryStream();
-                using var usageWriter = new Utf8JsonWriter(usageMs, new JsonWriterOptions { Indented = false });
-                usageWriter.WriteStartObject();
-                foreach (JsonProperty prop in root.EnumerateObject())
-                {
-                    if (prop.Name.Equals("stream_options", StringComparison.OrdinalIgnoreCase))
-                        continue;
-
-                    if (prop.Name.Equals("model", StringComparison.OrdinalIgnoreCase))
-                        usageWriter.WriteString("model", resolved);
-                    else
-                        prop.WriteTo(usageWriter);
-                }
-                usageWriter.WriteStartObject("stream_options");
-                usageWriter.WriteBoolean("include_usage", true);
-                usageWriter.WriteEndObject();
-                usageWriter.WriteEndObject();
-                usageWriter.Flush();
-                return System.Text.Encoding.UTF8.GetString(usageMs.ToArray());
-            }
 
             using var ms = new System.IO.MemoryStream();
             using var writer = new Utf8JsonWriter(ms, new JsonWriterOptions { Indented = false });
@@ -2705,9 +2689,10 @@ partial class OllamaProxyHandler
                 {
                     // Copilot compatibility strips the block (see stripStreamOptions); the proxy then
                     // synthesizes the terminal usage chunk the client asked for. When the mapping opted
-                    // out, forward it unchanged so the upstream stays responsible. When EnableIncludeUsage
-                    // is on, the flag is injected below, so skip the client's block to avoid a duplicate.
-                    if (!stripStreamOptions && !settings.EnableIncludeUsage)
+                    // out, forward it unchanged so the upstream stays responsible. When usage injection
+                    // is effective, the flag is injected below, so skip the client's block to avoid a
+                    // duplicate (and so a client's include_usage:false cannot defeat the setting).
+                    if (!stripStreamOptions && !injectIncludeUsage)
                         prop.WriteTo(writer);
                 }
                 else if (prop.Name.Equals("messages", StringComparison.OrdinalIgnoreCase)
@@ -2775,11 +2760,11 @@ partial class OllamaProxyHandler
                     WriteChatTemplateKwargsObject(writer, proxyReasoningEffort);
             }
 
-            // When the EnableIncludeUsage setting is on, inject stream_options.include_usage: true
-            // so the upstream reports real token counts (e.g. LM Studio). The client's own
-            // stream_options block is already stripped by Copilot compatibility; this re-adds the
-            // flag the upstream needs to report usage.
-            if (settings.EnableIncludeUsage)
+            // When usage injection is effective (global setting or per-model flag), inject
+            // stream_options.include_usage: true so the upstream reports real token counts (e.g. LM
+            // Studio). The client's own stream_options block is already skipped above; this re-adds
+            // the flag the upstream needs to report usage.
+            if (injectIncludeUsage)
             {
                 writer.WriteStartObject("stream_options");
                 writer.WriteBoolean("include_usage", true);

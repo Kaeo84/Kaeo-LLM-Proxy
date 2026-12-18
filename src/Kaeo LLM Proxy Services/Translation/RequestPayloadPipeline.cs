@@ -44,6 +44,13 @@ internal sealed class RequestPayloadContext
     /// <summary>What the client asked for in stream_options, and whether the proxy took it over.</summary>
     public StreamOptionsInfo StreamOptions { get; set; } = StreamOptionsInfo.None;
 
+    /// <summary>
+    /// True when <c>stream_options.include_usage: true</c> must be injected into the upstream
+    /// request: the global <c>EnableIncludeUsage</c> setting or the mapping's per-model flag is on.
+    /// Recorded by <see cref="StreamOptionsStep"/> so the debug summary can report the decision.
+    /// </summary>
+    public bool InjectIncludeUsage { get; set; }
+
     /// <summary>Set once the leading-system and prefill scan has run.</summary>
     public bool HasConsecutiveSystemMessages { get; set; }
 

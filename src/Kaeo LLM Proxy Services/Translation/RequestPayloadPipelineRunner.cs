@@ -25,7 +25,8 @@ internal static class RequestPayloadPipeline
     /// <summary>The outcome of a pipeline run.</summary>
     /// <param name="Body">The upstream-bound body: the rewritten JSON, or the original text.</param>
     /// <param name="StreamOptions">What the client asked for in <c>stream_options</c>, for the response path.</param>
-    internal readonly record struct Result(string Body, StreamOptionsInfo StreamOptions);
+    /// <param name="InjectIncludeUsage">Whether <c>stream_options.include_usage: true</c> was injected into the body.</param>
+    internal readonly record struct Result(string Body, StreamOptionsInfo StreamOptions, bool InjectIncludeUsage);
 
     /// <summary>
     /// Runs <paramref name="steps"/> over the client's body. Returns the rewritten JSON, or the
@@ -41,11 +42,11 @@ internal static class RequestPayloadPipeline
         catch (JsonException)
         {
             // Non-JSON or malformed body: forward untouched, matching the legacy behaviour.
-            return new Result(json, StreamOptionsInfo.None);
+            return new Result(json, StreamOptionsInfo.None, false);
         }
 
         if (payload is null)
-            return new Result(json, StreamOptionsInfo.None);
+            return new Result(json, StreamOptionsInfo.None, false);
 
         RequestPayloadContext context = new()
         {
@@ -78,14 +79,14 @@ internal static class RequestPayloadPipeline
         }
 
         if (!context.Rewritten)
-            return new Result(json, context.StreamOptions);
+            return new Result(json, context.StreamOptions, context.InjectIncludeUsage);
 
         // Debug mode: record every settings-driven override the steps applied, plus any notes the
         // steps collected. The order matches the legacy summary so existing logs stay comparable.
         if (settings.DebugMode)
             log.DebugSummary = BuildDebugSummary(context);
 
-        return new Result(payload.ToJsonString(PayloadWriteOptions), context.StreamOptions);
+        return new Result(payload.ToJsonString(PayloadWriteOptions), context.StreamOptions, context.InjectIncludeUsage);
     }
 
     /// <summary>
