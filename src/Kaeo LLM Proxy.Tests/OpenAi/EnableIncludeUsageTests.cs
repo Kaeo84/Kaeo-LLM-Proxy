@@ -59,6 +59,7 @@ public class EnableIncludeUsageTests
             CreateSettings(enableIncludeUsage: true));
 
         JsonElement root = JsonDocument.Parse(result).RootElement;
+        Assert.Equal("upstream-model", root.GetProperty("model").GetString());
         Assert.True(root.TryGetProperty("stream_options", out JsonElement streamOptions));
         Assert.True(streamOptions.GetProperty("include_usage").GetBoolean());
     }

@@ -2581,7 +2581,11 @@ partial class OllamaProxyHandler
                 {
                     if (prop.Name.Equals("stream_options", StringComparison.OrdinalIgnoreCase))
                         continue;
-                    prop.WriteTo(usageWriter);
+
+                    if (prop.Name.Equals("model", StringComparison.OrdinalIgnoreCase))
+                        usageWriter.WriteString("model", resolved);
+                    else
+                        prop.WriteTo(usageWriter);
                 }
                 usageWriter.WriteStartObject("stream_options");
                 usageWriter.WriteBoolean("include_usage", true);
