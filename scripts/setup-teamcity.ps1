@@ -1,0 +1,269 @@
+<#
+.SYNOPSIS
+  Idempotently provisions the Kaeo LLM Proxy CI project on a TeamCity server.
+
+.DESCRIPTION
+  Creates or updates:
+	- _Root shared parameters for the build-output share: its location
+	  (teamcity.output.share), credentials (env.SHARE_USER, env.SHARE_PASSWORD
+	  stored as a typed password parameter) and retention (stage.keepVersions).
+	  These live on _Root so any project can reuse the same output share.
+	- Project "Kaeo LLM Proxy" (id KaeoLlmProxy) with an output.subfolder
+	  parameter naming the subfolder this project stages into.
+	- A VCS root for the GitHub repository (anonymous checkout; repo is public).
+	- Build configuration "Build": build number pattern 1.0.0.<counter>, four
+	  PowerShell steps (build / test / publish / stage), a VCS trigger on every
+	  push to main, TRX test-report import, and a Windows-agent requirement.
+
+  Safe to re-run: existing objects are updated in place; steps, triggers,
+  features and agent requirements are replaced wholesale.
+
+  The API token and share password are used in memory only and are never
+  written to disk or echoed.
+
+.PARAMETER TeamCityUrl
+  Server base URL, e.g. https://teamcity.kaeo.us
+
+.PARAMETER Token
+  TeamCity API token (Bearer authentication).
+
+.PARAMETER SharePassword
+  Password for the build-output share account.
+
+.EXAMPLE
+  $tok = Read-Host 'TeamCity token'
+  $pwd = Read-Host 'Share password'
+  .\setup-teamcity.ps1 -TeamCityUrl https://teamcity.kaeo.us -Token $tok -SharePassword $pwd
+#>
+[CmdletBinding()]
+param(
+	[Parameter(Mandatory)][string]$TeamCityUrl,
+	[Parameter(Mandatory)][string]$Token,
+	[Parameter(Mandatory)][string]$SharePassword,
+	[string]$ShareRoot = '\\WIN25-SERVER\TeamCity Build Output',
+	[string]$ShareUser = 'teamcity',
+	[string]$GitHubUrl = 'https://github.com/Kaeo84/Kaeo-LLM-Proxy.git',
+	[string]$Branch = 'refs/heads/main',
+	[string]$ProjectId = 'KaeoLlmProxy',
+	[string]$ProjectName = 'Kaeo LLM Proxy',
+	[string]$OutputSubfolder = 'Kaeo LLM Proxy',
+	[int]$KeepVersions = 10
+)
+
+$ErrorActionPreference = 'Stop'
+$base = $TeamCityUrl.TrimEnd('/') + '/app/rest/latest'
+$headers = @{ Authorization = "Bearer $Token"; Accept = 'application/json' }
+
+function Invoke-TcRest {
+	param(
+		[Parameter(Mandatory)][string]$Method,
+		[Parameter(Mandatory)][string]$Path,
+		[string]$Body,
+		[string]$ContentType = 'application/json',
+		[string]$Accept = 'application/json',
+		[switch]$AllowNotFound
+	)
+	try {
+		$h = @{ Authorization = $headers.Authorization; Accept = $Accept }
+		if ($Body) {
+			return Invoke-RestMethod -Method $Method -Uri "$base$Path" -Headers $h -ContentType $ContentType -Body $Body
+		}
+		return Invoke-RestMethod -Method $Method -Uri "$base$Path" -Headers $h
+	}
+	catch {
+		$code = $null
+		if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
+		if ($AllowNotFound -and $code -eq 404) { return $null }
+		throw
+	}
+}
+
+function Set-ProjectParameter {
+	param([string]$ProjectLocator, [string]$Name, [string]$Value, [string]$Type)
+	$existing = Invoke-TcRest -Method Get -Path "/projects/$ProjectLocator/parameters/$Name" -AllowNotFound
+	$prop = @{ name = $Name; value = $Value }
+	if ($Type) { $prop.type = @{ rawValue = $Type } }
+	$json = $prop | ConvertTo-Json -Depth 5
+	if ($existing) {
+		Invoke-TcRest -Method Put -Path "/projects/$ProjectLocator/parameters/$Name" -Body $json | Out-Null
+	}
+	else {
+		Invoke-TcRest -Method Post -Path "/projects/$ProjectLocator/parameters" -Body $json | Out-Null
+	}
+}
+
+# 0. Connectivity check.
+$server = Invoke-TcRest -Method Get -Path '/server'
+Write-Host "Connected to TeamCity $($server.version) at $TeamCityUrl"
+
+# 1. _Root shared parameters: the output share and its credentials, reusable
+#    by any project. The password is a typed password parameter.
+Set-ProjectParameter -ProjectLocator 'id:_Root' -Name 'teamcity.output.share' -Value $ShareRoot
+Set-ProjectParameter -ProjectLocator 'id:_Root' -Name 'env.SHARE_USER' -Value $ShareUser
+Set-ProjectParameter -ProjectLocator 'id:_Root' -Name 'env.SHARE_PASSWORD' -Value $SharePassword -Type 'password'
+Set-ProjectParameter -ProjectLocator 'id:_Root' -Name 'stage.keepVersions' -Value ([string]$KeepVersions)
+Write-Host "Root parameters set (share location, credentials, retention)."
+
+# 2. Project.
+$project = Invoke-TcRest -Method Get -Path "/projects/id:$ProjectId" -AllowNotFound
+if (-not $project) {
+	try {
+		$project = Invoke-TcRest -Method Post -Path '/projects' -Body (@{ name = $ProjectName; id = $ProjectId } | ConvertTo-Json)
+	}
+	catch {
+		$project = Invoke-TcRest -Method Post -Path '/projects' -Body (@{ name = $ProjectName } | ConvertTo-Json)
+	}
+	Write-Host "Created project $($project.id)"
+}
+else {
+	Write-Host "Project $($project.id) already exists."
+}
+Set-ProjectParameter -ProjectLocator "id:$ProjectId" -Name 'output.subfolder' -Value $OutputSubfolder
+
+# 3. VCS root (anonymous checkout; the repository is public).
+# The vcs-roots list view omits properties, so fetch each candidate in full
+# and match on its url property.
+$vcsRoot = $null
+$listEntries = Invoke-TcRest -Method Get -Path "/vcs-roots?locator=project:(id:$ProjectId)"
+foreach ($entry in (@($listEntries.'vcs-root') | Where-Object { $_ })) {
+	$full = Invoke-TcRest -Method Get -Path "/vcs-roots/id:$($entry.id)"
+	if (@($full.properties.property) | Where-Object { $_.name -eq 'url' -and $_.value -eq $GitHubUrl }) {
+		$vcsRoot = $full
+		break
+	}
+}
+if (-not $vcsRoot) {
+	$vcsBody = @{
+		name = "$ProjectName ($Branch)"
+		vcsName = 'jetbrains.git'
+		project = @{ id = $ProjectId }
+		properties = @{ property = @(
+			@{ name = 'url'; value = $GitHubUrl },
+			@{ name = 'branch'; value = $Branch },
+			@{ name = 'teamcity:branchSpec'; value = "+:$Branch" },
+			@{ name = 'authMethod'; value = 'ANONYMOUS' },
+			@{ name = 'ignoreKnownHosts'; value = 'true' },
+			@{ name = 'useAlternates'; value = 'true' },
+			@{ name = 'submoduleCheckout'; value = 'CHECKOUT' }
+		) }
+	} | ConvertTo-Json -Depth 6
+	$vcsRoot = Invoke-TcRest -Method Post -Path '/vcs-roots' -Body $vcsBody
+	Write-Host "Created VCS root $($vcsRoot.id)"
+}
+else {
+	Write-Host "VCS root $($vcsRoot.id) already exists."
+}
+
+# 4. Build configuration.
+$buildTypes = Invoke-TcRest -Method Get -Path "/buildTypes?locator=project:(id:$ProjectId)"
+$bt = @($buildTypes.buildType) | Where-Object { $_.name -eq 'Build' } | Select-Object -First 1
+if (-not $bt) {
+	$bt = Invoke-TcRest -Method Post -Path "/projects/id:$ProjectId/buildTypes" -Body (@{ name = 'Build' } | ConvertTo-Json)
+	Write-Host "Created build configuration $($bt.id)"
+}
+else {
+	Write-Host "Build configuration $($bt.id) already exists."
+}
+$btId = $bt.id
+
+Invoke-TcRest -Method Put -Path "/buildTypes/id:$btId/settings/buildNumberPattern" -Body '1.0.0.%build.counter%' -ContentType 'text/plain' -Accept 'text/plain' | Out-Null
+$artifactRules = @"
+artifacts/publish/tray/** => "Kaeo LLM Proxy %build.number% win-x64.zip"
+artifacts/publish/headless/** => "Kaeo LLM Proxy Headless %build.number% win-x64.zip"
+artifacts/vsix/*.vsix => vsix
+artifacts/test-results/*.trx => test-results
+artifacts/BUILD-INFO.txt => BUILD-INFO.txt
+"@
+Invoke-TcRest -Method Put -Path "/buildTypes/id:$btId/settings/artifactRules" -Body $artifactRules -ContentType 'text/plain' -Accept 'text/plain' | Out-Null
+try {
+	Invoke-TcRest -Method Put -Path "/buildTypes/id:$btId/description" -Body 'Build on every push to main; stages distributables to the TeamCity build-output share.' -ContentType 'text/plain' -Accept 'text/plain' | Out-Null
+}
+catch { }
+
+# 4a. VCS root attachment.
+$entries = Invoke-TcRest -Method Get -Path "/buildTypes/id:$btId/vcs-root-entries"
+$attached = @($entries.'vcs-root-entry') | Where-Object { $_.'vcs-root'.id -eq $vcsRoot.id }
+if (-not $attached) {
+	Invoke-TcRest -Method Post -Path "/buildTypes/id:$btId/vcs-root-entries" -Body (@{ 'vcs-root' = @{ id = $vcsRoot.id } } | ConvertTo-Json -Depth 5) | Out-Null
+}
+
+# 4b. Steps (replaced wholesale so re-runs stay deterministic).
+$steps = @(
+	@{ Name = 'Build';               Content = 'powershell -NoProfile -ExecutionPolicy Bypass -File ci\steps\build.ps1 -BuildNumber %teamcity.build.counter%' },
+	@{ Name = 'Test';                Content = 'powershell -NoProfile -ExecutionPolicy Bypass -File ci\steps\test.ps1' },
+	@{ Name = 'Publish';             Content = 'powershell -NoProfile -ExecutionPolicy Bypass -File ci\steps\publish.ps1 -BuildNumber %teamcity.build.counter%' },
+	@{ Name = 'Stage to output share'; Content = 'powershell -NoProfile -ExecutionPolicy Bypass -File ci\steps\stage-output.ps1 -ShareRoot "%teamcity.output.share%" -Subfolder "%output.subfolder%" -BuildNumber %teamcity.build.counter% -KeepVersions %stage.keepVersions%' }
+)
+$existingSteps = Invoke-TcRest -Method Get -Path "/buildTypes/id:$btId/steps"
+if ($existingSteps.step) {
+	foreach ($s in @($existingSteps.step)) {
+		Invoke-TcRest -Method Delete -Path "/buildTypes/id:$btId/steps/$($s.id)" | Out-Null
+	}
+}
+foreach ($s in $steps) {
+	$body = @{
+		name = $s.Name
+		type = 'simpleRunner'
+		properties = @{ property = @(
+			@{ name = 'script.content'; value = $s.Content },
+			@{ name = 'use.custom.script'; value = 'true' }
+		) }
+	} | ConvertTo-Json -Depth 6
+	Invoke-TcRest -Method Post -Path "/buildTypes/id:$btId/steps" -Body $body | Out-Null
+}
+Write-Host "Steps configured: $($steps.Name -join ', ')."
+
+# 4c. Trigger: build on every push (VCS trigger, per-checkin triggering).
+$triggers = Invoke-TcRest -Method Get -Path "/buildTypes/id:$btId/triggers"
+if ($triggers.trigger) {
+	foreach ($t in @($triggers.trigger)) {
+		Invoke-TcRest -Method Delete -Path "/buildTypes/id:$btId/triggers/$($t.id)" | Out-Null
+	}
+}
+Invoke-TcRest -Method Post -Path "/buildTypes/id:$btId/triggers" -Body (@{
+	type = 'vcsTrigger'
+	properties = @{ property = @( @{ name = 'perCheckinTriggering'; value = 'true' } ) }
+} | ConvertTo-Json -Depth 6) | Out-Null
+
+# 4d. Feature: import the TRX test report into the Tests tab.
+$features = Invoke-TcRest -Method Get -Path "/buildTypes/id:$btId/features"
+if ($features.feature) {
+	foreach ($f in @($features.feature)) {
+		Invoke-TcRest -Method Delete -Path "/buildTypes/id:$btId/features/$($f.id)" | Out-Null
+	}
+}
+Invoke-TcRest -Method Post -Path "/buildTypes/id:$btId/features" -Body (@{
+	type = 'xml-report-plugin'
+	properties = @{ property = @(
+		@{ name = 'xmlReportParsing.reportType'; value = 'trx' },
+		@{ name = 'xmlReportParsing.reportDirs'; value = '+:artifacts/test-results/*.trx' }
+	) }
+} | ConvertTo-Json -Depth 6) | Out-Null
+
+# 4e. Agent requirement: this is a Windows-only application (WinForms tests,
+#     net48 VSIX, SMB staging), so only Windows agents qualify.
+$reqs = Invoke-TcRest -Method Get -Path "/buildTypes/id:$btId/agent-requirements"
+if ($reqs.'agent-requirement') {
+	foreach ($r in @($reqs.'agent-requirement')) {
+		Invoke-TcRest -Method Delete -Path "/buildTypes/id:$btId/agent-requirements/$($r.id)" | Out-Null
+	}
+}
+Invoke-TcRest -Method Post -Path "/buildTypes/id:$btId/agent-requirements" -Body (@{
+	type = 'starts-with'
+	properties = @{ property = @(
+		@{ name = 'property-name'; value = 'teamcity.agent.jvm.os.name' },
+		@{ name = 'property-value'; value = 'Windows' }
+	) }
+} | ConvertTo-Json -Depth 6) | Out-Null
+
+Write-Host ''
+Write-Host 'Provisioning complete.'
+Write-Host "  Project:           $TeamCityUrl/admin/editProject.html?projectId=$ProjectId"
+Write-Host "  Build config:      $TeamCityUrl/buildConfiguration/$btId"
+Write-Host '  Output share root: ' -NoNewline
+Write-Host $ShareRoot
+Write-Host "  Output subfolder:  $OutputSubfolder"
+Write-Host ''
+Write-Host 'NOTE: the build configuration requires a Windows agent. Until one is'
+Write-Host 'connected and authorized, builds will wait with no compatible agents.'
+Write-Host 'See docs/TEAMCITY-CI.md for agent setup instructions.'

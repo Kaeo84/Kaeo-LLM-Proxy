@@ -142,6 +142,33 @@
 	</Target>
 
 	<!-- ═══════════════════════════════════════════════════════════════════
+		 Target for HOST project: carry the Modules/ folder into the publish
+		 output. CopyModulesToHostOutput runs AfterTargets="Build" and writes to
+		 $(OutputPath)Modules, which the SDK publish pipeline does not treat as a
+		 publish item — so a plain `dotnet publish` produced a host with no
+		 modules. This runs after publish completes and mirrors the populated
+		 bin Modules folder (including any runtimes/{rid}/native substructure)
+		 into $(PublishDir)Modules.
+		 ═══════════════════════════════════════════════════════════════════ -->
+	<Target Name="CopyModulesToPublishOutput"
+			AfterTargets="Publish"
+			Condition="'$(CopyModulesToHost)' == 'true' AND Exists('$(OutputPath)Modules')">
+
+	<ItemGroup>
+		<_ModulePublishFiles Include="$(OutputPath)Modules\**\*.*" />
+	</ItemGroup>
+
+	<MakeDir Directories="@(_ModulePublishFiles->'$(PublishDir)Modules\%(RecursiveDir)')" />
+
+	<Copy SourceFiles="@(_ModulePublishFiles)"
+			DestinationFiles="@(_ModulePublishFiles->'$(PublishDir)Modules\%(RecursiveDir)%(Filename)%(Extension)')"
+			SkipUnchangedFiles="true" />
+
+	<Message Importance="Normal"
+		Text="ModuleBuild: Copied @(_ModulePublishFiles->Count()) module files to $(PublishDir)Modules" />
+	</Target>
+
+	<!-- ═══════════════════════════════════════════════════════════════════
 		 Target for MODULE projects: copy this module's own build output into the
 		 WinForms tray host's Modules/ folder. Runs only for the Windows-TFM inner build:
 		 the tray host consumes the Windows module output, while the portable net10.0 inner

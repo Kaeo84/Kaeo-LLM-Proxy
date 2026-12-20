@@ -1,0 +1,131 @@
+# TeamCity CI
+
+Continuous integration for Kaeo LLM Proxy on the self-hosted TeamCity server at
+`https://teamcity.kaeo.us`. Every push to `main` runs a build; there is no
+automated deployment. Build outputs are staged to a network share so a release
+is a manual copy step you control.
+
+## What runs, and when
+
+| | |
+|---|---|
+| Server | `https://teamcity.kaeo.us` (TeamCity 2026.3) |
+| Project | `Kaeo LLM Proxy` (id `KaeoLlmProxy`) |
+| Build configuration | `Build` (id `KaeoLlmProxy_Build`) |
+| Trigger | VCS trigger on `refs/heads/main` — fires on every push, per-checkin triggering enabled |
+| Build number | `1.0.0.<counter>` (matches `src/Version.props`) |
+| Agent requirement | Windows only (see [Windows agent](#windows-agent-required)) |
+
+## Pipeline steps
+
+All steps are plain PowerShell scripts checked into the repo under `ci/steps/`,
+so the pipeline definition lives in version control and TeamCity only invokes
+them.
+
+1. **Build** — `ci/steps/build.ps1`: `dotnet restore` + `dotnet build` of
+   `Kaeo LLM Proxy.slnx` (Release), including the net48 VS extension.
+2. **Test** — `ci/steps/test.ps1`: `dotnet test` of
+   `src\Kaeo LLM Proxy.Tests` with a TRX logger; results land in
+   `artifacts\test-results` and are imported into the TeamCity Tests tab.
+3. **Publish** — `ci/steps/publish.ps1`: `dotnet publish` (framework-dependent,
+   `win-x64`) of the tray app and the headless host — both already contain the
+   web dashboard, since both reference the Web project — plus collection of the
+   built `.vsix`.
+4. **Stage to output share** — `ci/steps/stage-output.ps1`: zips the publish
+   outputs, copies the VSIX, writes `BUILD-INFO.txt`, and prunes old versions.
+
+The version stamp (`-p:KaeoBuildNumber`) is passed as
+`%teamcity.build.counter%` because `Directory.Build.props` only accepts a
+plain integer for the revision part.
+
+## Build output share
+
+The share root is configured once on the `_Root` project so any TeamCity
+project can reuse it; this project stages into a subfolder of it.
+
+| Parameter | Scope | Value |
+|---|---|---|
+| `teamcity.output.share` | `_Root` (shared) | `\\WIN25-SERVER\TeamCity Build Output` |
+| `env.SHARE_USER` | `_Root` (shared) | `teamcity` |
+| `env.SHARE_PASSWORD` | `_Root` (shared) | typed **password** parameter |
+| `stage.keepVersions` | `_Root` (shared) | `10` |
+| `output.subfolder` | `KaeoLlmProxy` | `Kaeo LLM Proxy` |
+
+Each build produces:
+
+```
+\\WIN25-SERVER\TeamCity Build Output\Kaeo LLM Proxy\<1.0.0.N>\
+	Kaeo LLM Proxy <1.0.0.N> win-x64.zip
+	Kaeo LLM Proxy Headless <1.0.0.N> win-x64.zip
+	Kaeo VS Extension<...>.vsix
+	BUILD-INFO.txt
+```
+
+`BUILD-INFO.txt` records the build number, VCS revision, configuration,
+runtime, agent, and staging time. Folders older than the newest
+`stage.keepVersions` builds are pruned automatically (only folders whose names
+look like `1.0.0.N` are ever touched).
+
+The same files are also archived as TeamCity build artifacts, so any build can
+be retrieved from the server even after the share copy is gone.
+
+### Promoting a release
+
+When you want to upgrade, copy the contents of the version folder you want to
+the deployment location. Nothing is deployed automatically.
+
+## Re-provisioning
+
+`scripts/setup-teamcity.ps1` is idempotent — re-running it updates the existing
+project, VCS root, and build configuration in place (steps, trigger, feature,
+and agent requirements are replaced wholesale). Run it from any machine that
+can reach the server:
+
+```powershell
+$token = Read-Host 'TeamCity API token'
+$sharePassword = Read-Host 'Share password'
+.\scripts\setup-teamcity.ps1 -TeamCityUrl https://teamcity.kaeo.us -Token $token -SharePassword $sharePassword
+```
+
+Defaults (share root, subfolder, GitHub URL, branch, retention) can be
+overridden with the script's parameters. The token and share password are used
+in memory only — never written to disk, logs, or the repository.
+
+## Windows agent (required)
+
+This application is Windows-only, and both agents currently attached to the
+server are Linux containers, so the build configuration waits with
+*"no compatible agents"* until a Windows agent is connected. The Windows agent
+needs:
+
+- Windows 10/11 or Windows Server with SMB access to
+  `\\WIN25-SERVER\TeamCity Build Output`
+- .NET SDK 10 or 11 (`winget install Microsoft.DotNet.SDK.10` or a direct
+  installer)
+- .NET Framework 4.8 Developer Pack (for the net48 VS extension project) — or
+  Visual Studio 2026 Build Tools with the ".NET desktop build tools" workload,
+  which supplies it
+- A TeamCity agent itself: download the installer/zip from
+  `https://teamcity.kaeo.us/admin/agents.html` → *Install build agents*, then
+  run `agent.bat install` (or the `.exe` installer) as the service account that
+  can reach the share, and authorize the agent in the TeamCity UI
+
+> **Note:** installing the agent and its prerequisites is a manual step for the
+> machine's owner. The assistant that set up this pipeline does not install
+> software on your machines without your explicit permission.
+
+## Testing the steps locally
+
+The step scripts run outside TeamCity too (from the repo root, with the .NET
+SDK installed):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File ci\steps\build.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File ci\steps\test.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File ci\steps\publish.ps1
+$env:SHARE_USER = 'teamcity'; $env:SHARE_PASSWORD = '...'
+powershell -NoProfile -ExecutionPolicy Bypass -File ci\steps\stage-output.ps1 `
+	-ShareRoot '\\WIN25-SERVER\TeamCity Build Output' -Subfolder 'Kaeo LLM Proxy' -BuildNumber 1.0.0.0
+```
+
+`artifacts\` is git-ignored, so local runs never pollute the repository.
