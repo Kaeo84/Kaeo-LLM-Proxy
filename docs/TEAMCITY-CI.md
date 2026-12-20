@@ -71,6 +71,10 @@ TFM), and the VS extension are Windows-only and are not built there, and
 nothing is staged to the output share. Its value is catching cross-platform
 compile breaks before they reach a release.
 
+The modules are built with `-p:TargetFrameworks=net10.0` rather than
+`-f net10.0`: `-f` restricts only the build, while restore still evaluates the
+Windows flavor and fails on Linux with `NETSDK1100`.
+
 The Linux agents need the .NET SDK installed (same requirement as the Windows
 agent's SDK step).
 

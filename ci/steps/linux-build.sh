@@ -3,9 +3,12 @@
 #
 # The headless host (net10.0) pulls in Core, Infrastructure, Services, and Web.
 # The modules multi-target net10.0 + net10.0-windows; only the portable flavor
-# builds on Linux (the Windows flavor carries WinForms UI), so each module is
-# built with -f net10.0. The tray app, tests, and VS extension are Windows-only
-# and are not part of this build.
+# builds on Linux (the Windows flavor carries WinForms UI). -f net10.0 alone is
+# not enough: it restricts the build but restore still evaluates the Windows
+# flavor, which fails on Linux with NETSDK1100 — so TargetFrameworks is
+# overridden instead, keeping restore and build on the portable flavor only.
+# The tray app, tests, and VS extension are Windows-only and are not part of
+# this build.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
@@ -22,7 +25,7 @@ for module in \
 	"src/Kaeo LLM Proxy Module Web Search/Kaeo LLM Proxy Module Web Search.csproj"
 do
 	echo "Building $(basename "$module" .csproj) (net10.0)..."
-	dotnet build "$module" -c "$CONFIGURATION" -f net10.0
+	dotnet build "$module" -c "$CONFIGURATION" -p:TargetFrameworks=net10.0
 done
 
 echo "Linux build complete."
