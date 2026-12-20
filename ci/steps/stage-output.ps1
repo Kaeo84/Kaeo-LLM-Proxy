@@ -3,6 +3,7 @@
 # Layout produced under <ShareRoot>\<Subfolder>\<build number>\:
 #   Kaeo LLM Proxy <build number> win-x64.zip
 #   Kaeo LLM Proxy Headless <build number> win-x64.zip
+#   Kaeo LLM Proxy Headless <build number> linux-x64.tar.gz
 #   *.vsix
 #   BUILD-INFO.txt
 # Versioned folders beyond -KeepVersions are pruned (newest kept).
@@ -68,6 +69,16 @@ try {
 		if (Test-Path $z.Source) {
 			Compress-Archive -Path (Join-Path $z.Source '*') -DestinationPath (Join-Path $dest $z.Name) -Force
 		}
+	}
+
+	$linuxPublish = Join-Path $publishRoot 'headless-linux-x64'
+	if (Test-Path $linuxPublish) {
+		$linuxTar = Join-Path $RepoRoot 'artifacts\headless-linux-x64.tar.gz'
+		# bsdtar ships with Windows 10+; -C keeps entries at the archive root,
+		# matching how the win-x64 zips are laid out.
+		tar -czf $linuxTar -C $linuxPublish .
+		if ($LASTEXITCODE -ne 0) { throw "tar failed with exit code $LASTEXITCODE" }
+		Copy-Item $linuxTar -Destination (Join-Path $dest "Kaeo LLM Proxy Headless $version linux-x64.tar.gz") -Force
 	}
 
 	$vsixDir = Join-Path $RepoRoot 'artifacts\vsix'

@@ -26,6 +26,15 @@ foreach ($p in $projects) {
 	if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
+# The headless host is the cross-platform entry point, so the CI output also
+# carries a Linux distributable. A framework-dependent net10.0 app publishes
+# for linux-x64 from a Windows agent (the SDK pulls the linux runtime packs
+# from NuGet), and the output is what a Linux publish would produce.
+$linuxOut = Join-Path $publishRoot 'headless-linux-x64'
+Write-Host "Publishing src\Kaeo LLM Proxy Headless\Kaeo LLM Proxy Headless.csproj -> $linuxOut (linux-x64)"
+dotnet publish 'src\Kaeo LLM Proxy Headless\Kaeo LLM Proxy Headless.csproj' -c $Configuration -r linux-x64 --self-contained false @msbArgs -o $linuxOut
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 $vsixDir = Join-Path $RepoRoot 'artifacts\vsix'
 New-Item -ItemType Directory -Force -Path $vsixDir | Out-Null
 Get-ChildItem (Join-Path $RepoRoot 'src\Kaeo VS Extension') -Recurse -Filter *.vsix |

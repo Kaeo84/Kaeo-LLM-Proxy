@@ -175,6 +175,7 @@ Invoke-TcRest -Method Put -Path "/buildTypes/id:$btId/settings/buildNumberPatter
 $artifactRules = @"
 artifacts/publish/tray/** => Kaeo LLM Proxy %build.number% win-x64.zip
 artifacts/publish/headless/** => Kaeo LLM Proxy Headless %build.number% win-x64.zip
+artifacts/headless-linux-x64.tar.gz => Kaeo LLM Proxy Headless %build.number% linux-x64.tar.gz
 artifacts/vsix/*.vsix => vsix
 artifacts/test-results/*.trx => test-results
 artifacts/BUILD-INFO.txt => BUILD-INFO.txt

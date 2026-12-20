@@ -78,6 +78,23 @@ Windows flavor and fails on Linux with `NETSDK1100`.
 The Linux agents need the .NET SDK installed (same requirement as the Windows
 agent's SDK step).
 
+### The Linux distributable
+
+The Linux *package* is not produced by this build: the Windows build
+cross-publishes the headless host for `linux-x64` (a framework-dependent
+net10.0 app publishes identically from a Windows agent — the SDK pulls the
+linux runtime packs from NuGet) and stages it as
+`Kaeo LLM Proxy Headless <1.0.0.N> linux-x64.tar.gz` into the same versioned
+share folder as the Windows zips. Keeping the share write on the Windows agent
+avoids coupling the two builds — a Linux compile break never blocks Windows
+staging.
+
+The tar.gz is framework-dependent: the target machine needs the .NET 10
+runtime (ASP.NET Core included). Because the archive is created on Windows,
+the apphost may lack the executable bit after extraction — run
+`chmod +x "Kaeo LLM Proxy Headless"` or start the app with
+`dotnet "Kaeo LLM Proxy Headless.dll"`.
+
 ## Build output share
 
 The share root is configured once on the `_Root` project so any TeamCity
@@ -97,6 +114,7 @@ Each build produces:
 \\WIN25-SERVER\TeamCity Build Output\Kaeo LLM Proxy\<1.0.0.N>\
 	Kaeo LLM Proxy <1.0.0.N> win-x64.zip
 	Kaeo LLM Proxy Headless <1.0.0.N> win-x64.zip
+	Kaeo LLM Proxy Headless <1.0.0.N> linux-x64.tar.gz
 	Kaeo VS Extension<...>.vsix
 	BUILD-INFO.txt
 ```
