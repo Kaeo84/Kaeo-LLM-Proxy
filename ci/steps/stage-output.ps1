@@ -15,6 +15,7 @@ param(
 	[Parameter(Mandatory = $true)][string]$Subfolder,
 	[string]$BuildNumber,
 	[int]$KeepVersions = 10,
+	[string]$AgentName,
 	[string]$Configuration = 'Release',
 	[string]$Runtime = 'win-x64'
 )
@@ -74,12 +75,13 @@ try {
 		Get-ChildItem $vsixDir -Filter *.vsix | ForEach-Object { Copy-Item $_.FullName -Destination $dest -Force }
 	}
 
+	$agentName = if ($AgentName) { $AgentName } else { $env:AGENT_NAME }
 	$infoLines = @(
 		"Build number:  $version",
 		"VCS revision:  $env:BUILD_VCS_NUMBER",
 		"Configuration: $Configuration",
 		"Runtime:       $Runtime",
-		"Agent:         $env:AGENT_NAME",
+		"Agent:         $agentName",
 		"Staged (UTC):  $((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss'))"
 	)
 	$infoPath = Join-Path $dest 'BUILD-INFO.txt'

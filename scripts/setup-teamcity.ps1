@@ -194,7 +194,7 @@ $steps = @(
 	@{ Name = 'Build';               Content = 'powershell -NoProfile -ExecutionPolicy Bypass -File ci\steps\build.ps1 -BuildNumber %build.counter%' },
 	@{ Name = 'Test';                Content = 'powershell -NoProfile -ExecutionPolicy Bypass -File ci\steps\test.ps1' },
 	@{ Name = 'Publish';             Content = 'powershell -NoProfile -ExecutionPolicy Bypass -File ci\steps\publish.ps1 -BuildNumber %build.counter%' },
-	@{ Name = 'Stage to output share'; Content = 'powershell -NoProfile -ExecutionPolicy Bypass -File ci\steps\stage-output.ps1 -ShareRoot "%teamcity.output.share%" -Subfolder "%output.subfolder%" -BuildNumber %build.counter% -KeepVersions %stage.keepVersions%' }
+	@{ Name = 'Stage to output share'; Content = 'powershell -NoProfile -ExecutionPolicy Bypass -File ci\steps\stage-output.ps1 -ShareRoot "%teamcity.output.share%" -Subfolder "%output.subfolder%" -BuildNumber %build.number% -AgentName "%teamcity.agent.name%" -KeepVersions %stage.keepVersions%' }
 )
 $existingSteps = Invoke-TcRest -Method Get -Path "/buildTypes/id:$btId/steps"
 if ($existingSteps.step) {
@@ -215,7 +215,7 @@ foreach ($s in $steps) {
 }
 Write-Host "Steps configured: $($steps.Name -join ', ')."
 
-# 4c. Trigger: build on every push (VCS trigger, per-checkin triggering).
+# 4c. Trigger: build on every push (plain VCS trigger, no quiet period).
 $triggers = Invoke-TcRest -Method Get -Path "/buildTypes/id:$btId/triggers"
 if ($triggers.trigger) {
 	foreach ($t in @($triggers.trigger)) {
@@ -224,7 +224,7 @@ if ($triggers.trigger) {
 }
 Invoke-TcRest -Method Post -Path "/buildTypes/id:$btId/triggers" -Body (@{
 	type = 'vcsTrigger'
-	properties = @{ property = @( @{ name = 'perCheckinTriggering'; value = 'true' } ) }
+	properties = @{ property = @( @{ name = 'quietPeriod'; value = '0' } ) }
 } | ConvertTo-Json -Depth 6) | Out-Null
 
 # 4d. Feature: import the TRX test report into the Tests tab.
