@@ -81,9 +81,12 @@ public sealed class ProxyHostControllerLifecycleTests : IAsyncDisposable
     [Fact]
     public void StartProxy_OnBindFailure_RaisesProxyStartFailed_AndErrorStatus()
     {
-        // An unresolvable host makes HttpListener.Start throw synchronously; the controller must
-        // swallow it, log it, and surface it via events rather than crashing the host.
-        _settings.ListenAddress = "no-such-host.invalid";
+        // Occupying the port makes HttpListener.Start throw synchronously on any machine
+        // (an unresolvable-host name can still resolve on some networks); the controller
+        // must swallow it, log it, and surface it via events rather than crashing the host.
+        using TcpListener blocker = new(IPAddress.Loopback, _settings.ListenPort);
+        blocker.Start();
+
         Exception? captured = null;
         List<string> statuses = [];
         _controller.ProxyStartFailed += (_, ex) => captured = ex;

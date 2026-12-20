@@ -189,10 +189,10 @@ if (-not $attached) {
 
 # 4b. Steps (replaced wholesale so re-runs stay deterministic).
 $steps = @(
-	@{ Name = 'Build';               Content = 'powershell -NoProfile -ExecutionPolicy Bypass -File ci\steps\build.ps1 -BuildNumber %teamcity.build.counter%' },
+	@{ Name = 'Build';               Content = 'powershell -NoProfile -ExecutionPolicy Bypass -File ci\steps\build.ps1 -BuildNumber %build.counter%' },
 	@{ Name = 'Test';                Content = 'powershell -NoProfile -ExecutionPolicy Bypass -File ci\steps\test.ps1' },
-	@{ Name = 'Publish';             Content = 'powershell -NoProfile -ExecutionPolicy Bypass -File ci\steps\publish.ps1 -BuildNumber %teamcity.build.counter%' },
-	@{ Name = 'Stage to output share'; Content = 'powershell -NoProfile -ExecutionPolicy Bypass -File ci\steps\stage-output.ps1 -ShareRoot "%teamcity.output.share%" -Subfolder "%output.subfolder%" -BuildNumber %teamcity.build.counter% -KeepVersions %stage.keepVersions%' }
+	@{ Name = 'Publish';             Content = 'powershell -NoProfile -ExecutionPolicy Bypass -File ci\steps\publish.ps1 -BuildNumber %build.counter%' },
+	@{ Name = 'Stage to output share'; Content = 'powershell -NoProfile -ExecutionPolicy Bypass -File ci\steps\stage-output.ps1 -ShareRoot "%teamcity.output.share%" -Subfolder "%output.subfolder%" -BuildNumber %build.counter% -KeepVersions %stage.keepVersions%' }
 )
 $existingSteps = Invoke-TcRest -Method Get -Path "/buildTypes/id:$btId/steps"
 if ($existingSteps.step) {
