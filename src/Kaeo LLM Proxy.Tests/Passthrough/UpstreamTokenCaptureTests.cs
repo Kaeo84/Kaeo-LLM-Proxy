@@ -152,4 +152,68 @@ public class UpstreamTokenCaptureTests
         Assert.Equal(0, log.PromptTokens);
         Assert.Equal(0, log.CompletionTokens);
     }
+
+    [Fact]
+    public void PrefillFallbackUsesOnlyThePromptTokensProcessedInThisRequest()
+    {
+        // Upstreams that report no llama.cpp timings (MLX and other OpenAI-compatible servers) and
+        // llama.cpp batches that report prompt_per_second: 0 leave the prompt rate unknown. The
+        // measured prefill window supplies an estimate, counting only the newly processed tokens
+        // so a cached prefix does not inflate it.
+        RequestLog log = new() { PromptTokens = 53, CachedPromptTokens = 49 };
+
+        OllamaProxyHandler.ApplyPromptRateFallback(log, 0.25);
+
+        Assert.Equal(4 / 0.25, log.PromptTokensPerSecond, 3);
+    }
+
+    [Fact]
+    public void PrefillFallbackDoesNotOverrideAnUpstreamReportedRate()
+    {
+        RequestLog log = new() { PromptTokens = 53, CachedPromptTokens = 49, PromptTokensPerSecond = 480.5 };
+
+        OllamaProxyHandler.ApplyPromptRateFallback(log, 0.25);
+
+        Assert.Equal(480.5, log.PromptTokensPerSecond, 3);
+    }
+
+    [Fact]
+    public void PrefillFallbackLeavesAFullyCachedPromptUnknown()
+    {
+        // Nothing was processed during prefill, so there is no prompt rate to report; the UI shows
+        // a dash rather than a misleading 0.0 or an inflated cached-token figure.
+        RequestLog log = new() { PromptTokens = 53, CachedPromptTokens = 53 };
+
+        OllamaProxyHandler.ApplyPromptRateFallback(log, 0.25);
+
+        Assert.Equal(0, log.PromptTokensPerSecond);
+    }
+
+    [Fact]
+    public void PrefillFallbackAppliesWhenNoCachedTokensWereReported()
+    {
+        RequestLog log = new() { PromptTokens = 120 };
+
+        OllamaProxyHandler.ApplyPromptRateFallback(log, 0.4);
+
+        Assert.Equal(120 / 0.4, log.PromptTokensPerSecond, 3);
+    }
+
+    [Fact]
+    public void FirstTokenCallbackFiresOnceOnTheFirstContentFrame()
+    {
+        // The role-only opening frame llama.cpp sends when prompt processing starts is not a token;
+        // it must not end the prefill window.
+        const string roleOnlyFrame =
+            "data: {\"choices\":[{\"finish_reason\":null,\"index\":0,\"delta\":{\"content\":\"\",\"role\":\"assistant\"}}]," +
+            "\"created\":1795825321,\"id\":\"chatcmpl-test\",\"object\":\"chat.completion.chunk\"}";
+
+        int firstTokenCalls = 0;
+        RequestLog log = OllamaProxyHandler.SniffUpstreamTokenCountsForTest(
+            [roleOnlyFrame, DeltaFrame, DeltaFrame, TimingsFrame(cacheN: 49, promptN: 4, predictedN: 8), DoneFrame],
+            () => firstTokenCalls++);
+
+        Assert.Equal(1, firstTokenCalls);
+        Assert.Equal(53, log.PromptTokens);
+    }
 }

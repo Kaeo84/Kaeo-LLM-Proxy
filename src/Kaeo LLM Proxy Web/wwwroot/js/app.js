@@ -1040,7 +1040,7 @@
             .append($('<td class="num">').text((e.durationMs || 0).toFixed(0)))
             .append($('<td class="num">').text(fmt(e.promptTokens)))
             .append($('<td class="num">').text(fmt(e.completionTokens)))
-            .append($('<td class="num">').text((e.promptTokensPerSecond || 0).toFixed(1)))
+            .append($('<td class="num">').text(fmtPromptSpeed(e.promptTokensPerSecond)))
             .append($('<td class="num">').text((e.completionTokensPerSecond || 0).toFixed(1)));
         $row.on('click', function () { logDetail(e); });
         return $row[0];
@@ -1067,7 +1067,7 @@
             ['Duration', (e.durationMs || 0).toFixed(1) + ' ms'], ['Streaming', e.streaming ? 'yes' : 'no'],
             ['Prompt tokens', fmt(e.promptTokens)], ['Completion tokens', fmt(e.completionTokens)],
             ['Cached prompt', fmt(e.cachedPromptTokens)], ['Reasoning tokens', fmt(e.reasoningTokens)],
-            ['Prompt tok/s', (e.promptTokensPerSecond || 0).toFixed(2)],
+            ['Prompt tok/s', fmtPromptSpeed(e.promptTokensPerSecond, 2)],
             ['Completion tok/s', (e.completionTokensPerSecond || 0).toFixed(2)],
             ['Stop reason', e.stopReason],
             ['Request bytes', fmt(e.requestBytes)], ['Response bytes', e.responseBytes < 0 ? 'unknown' : fmt(e.responseBytes)],
@@ -2865,8 +2865,8 @@
         });
     }
 
-    function fmtPromptSpeed(value) {
-        return value > 0 ? Number(value).toFixed(1) : '\u2014';
+    function fmtPromptSpeed(value, digits) {
+        return value > 0 ? Number(value).toFixed(digits === undefined ? 1 : digits) : '\u2014';
     }
 
     function renderUsageByUser(data) {

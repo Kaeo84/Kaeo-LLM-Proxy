@@ -609,10 +609,16 @@ partial class OllamaProxyHandler
         }
 
         HttpResponseMessage upstreamResp;
+        // Prefill timing anchors for the prompt-rate fallback: dispatch of the upstream request and
+        // the first streamed token. llama.cpp sends its SSE headers before prompt processing, so the
+        // first upstream byte is not the end of prefill; the first content delta is.
+        long upstreamDispatchTimestamp = 0;
+        long firstTokenTimestamp = 0;
         try
         {
             try
             {
+                upstreamDispatchTimestamp = Stopwatch.GetTimestamp();
                 upstreamResp = await SendUpstreamAsync(
                     upstreamReq, baseUrl, timeout, HttpCompletionOption.ResponseHeadersRead, ct);
             }
@@ -647,6 +653,7 @@ partial class OllamaProxyHandler
 
                 using var retryReq = BuildRetryRequest(requestPathAndQuery, reactive, upstreamReq, apiKey);
 
+                upstreamDispatchTimestamp = Stopwatch.GetTimestamp();
                 upstreamResp = await SendUpstreamAsync(
                     retryReq, baseUrl, timeout, HttpCompletionOption.ResponseHeadersRead, ct);
             }
@@ -715,6 +722,7 @@ partial class OllamaProxyHandler
 
                         using var retryReq = BuildRetryRequest(requestPathAndQuery, reactive, upstreamReq, apiKey);
 
+                        upstreamDispatchTimestamp = Stopwatch.GetTimestamp();
                         upstreamResp = await SendUpstreamAsync(
                             retryReq, baseUrl, timeout, HttpCompletionOption.ResponseHeadersRead, ct);
                     }
@@ -817,6 +825,13 @@ partial class OllamaProxyHandler
         // on every passthrough path without buffering the forwarded body.
         void onUsage(LlamaCppStreamChunk chunk) => FillTokenStats(log, chunk);
 
+        // First generated token marks the end of the prefill window used by the prompt-rate fallback.
+        void onFirstToken()
+        {
+            if (firstTokenTimestamp == 0)
+                firstTokenTimestamp = Stopwatch.GetTimestamp();
+        }
+
         bool collectResponse = _settings.CollectResponseDetails;
         // Debug mode captures the raw upstream response (the "before" of any transformation)
         // independently of the Collect flags, mirroring the /api/chat path.
@@ -859,7 +874,8 @@ partial class OllamaProxyHandler
                     tokenCounts: tokenCounts,
                     session: streamSession,
                     useIrTranslation: _settings.UseIrTranslation,
-                    sanitizerLog: sanitizerLog);
+                    sanitizerLog: sanitizerLog,
+                    onFirstToken: onFirstToken);
 
                 if (rawCapture is not null)
                 {
@@ -884,7 +900,8 @@ partial class OllamaProxyHandler
                     onUsage,
                     streamTerminator,
                     tokenCounts,
-                    session: streamSession);
+                    session: streamSession,
+                    onFirstToken: onFirstToken);
 
                 string forwardedText = captureStream.GetCapturedText();
                 if (collectResponse)
@@ -904,7 +921,8 @@ partial class OllamaProxyHandler
                     onUsage,
                     streamTerminator,
                     tokenCounts,
-                    session: streamSession);
+                    session: streamSession,
+                    onFirstToken: onFirstToken);
             }
         }
         else
@@ -938,6 +956,11 @@ partial class OllamaProxyHandler
                 ? sanitizerNote
                 : log.DebugSummary + "\n" + sanitizerNote;
         }
+
+        // Estimate prompt speed from the measured prefill window when the upstream gave no rate
+        // (MLX and other servers without llama.cpp timings, or a fully-cached batch).
+        if (firstTokenTimestamp > 0)
+            ApplyPromptRateFallback(log, Stopwatch.GetElapsedTime(upstreamDispatchTimestamp, firstTokenTimestamp).TotalSeconds);
 
         log.ResponseBytes = countingStream.BytesWritten;
 
@@ -1422,10 +1445,10 @@ partial class OllamaProxyHandler
     /// that reports <c>timings</c> instead of <c>usage</c> can then be pinned without a live HTTP
     /// response.
     /// </summary>
-    internal static RequestLog SniffUpstreamTokenCountsForTest(IEnumerable<string> sseLines)
+    internal static RequestLog SniffUpstreamTokenCountsForTest(IEnumerable<string> sseLines, Action? onFirstToken = null)
     {
         RequestLog log = new();
-        SseUsageSniffer sniffer = new(chunk => FillTokenStats(log, chunk));
+        SseUsageSniffer sniffer = new(chunk => FillTokenStats(log, chunk), onFirstToken);
         foreach (string line in sseLines)
             sniffer.FeedLine(line);
 
@@ -1460,11 +1483,12 @@ partial class OllamaProxyHandler
         Action<LlamaCppStreamChunk>? onUsage = null,
         OpenAiStreamTerminator? terminator = null,
         Func<(int PromptTokens, int CompletionTokens)>? tokenCounts = null,
-        StreamMonitorSession? session = null)
+        StreamMonitorSession? session = null,
+        Action? onFirstToken = null)
     {
         byte[] buffer = new byte[81920];
         TimeSpan keepAliveInterval = AppSettings.SseKeepAliveInterval(keepAliveIntervalSeconds);
-        SseUsageSniffer? usageSniffer = onUsage is null ? null : new(onUsage);
+        SseUsageSniffer? usageSniffer = onUsage is null ? null : new(onUsage, onFirstToken);
 
         // Tracks whether the bytes forwarded so far end at an SSE frame boundary (a blank line).
         // A keep-alive comment ends with "\n\n"; injecting it mid-frame would terminate a partial
@@ -1608,7 +1632,8 @@ partial class OllamaProxyHandler
         Func<(int PromptTokens, int CompletionTokens)>? tokenCounts = null,
         bool useIrTranslation = false,
         StreamMonitorSession? session = null,
-        ToolCallSanitizerLog? sanitizerLog = null)
+        ToolCallSanitizerLog? sanitizerLog = null,
+        Action? onFirstToken = null)
     {
         using StreamReader reader = new(source, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
         TimeSpan keepAliveInterval = AppSettings.SseKeepAliveInterval(keepAliveIntervalSeconds);
@@ -1631,7 +1656,7 @@ partial class OllamaProxyHandler
             rewriterFlush = legacy.Flush;
         }
 
-        SseUsageSniffer? usageSniffer = onUsage is null ? null : new(onUsage);
+        SseUsageSniffer? usageSniffer = onUsage is null ? null : new(onUsage, onFirstToken);
 
         // Lines of the SSE event being accumulated. An event ends at a blank line; the universal
         // OpenAI shape is a single "data:" line, forwarded byte-for-byte exactly as before (M6).
@@ -1841,9 +1866,10 @@ partial class OllamaProxyHandler
     /// shape has to be sniffed too. A trailing partial line is held until the next
     /// <see cref="Feed"/> call or <see cref="Flush"/> at end of stream.
     /// </summary>
-    private sealed class SseUsageSniffer(Action<LlamaCppStreamChunk> onUsage)
+    private sealed class SseUsageSniffer(Action<LlamaCppStreamChunk> onUsage, Action? onFirstToken = null)
     {
         private readonly StringBuilder _pending = new();
+        private bool _sawContent;
 
         public void Feed(string text)
         {
@@ -1910,7 +1936,19 @@ partial class OllamaProxyHandler
                 return;
 
             string data = trimmed["data:".Length..].Trim();
-            if (data.Length == 0 || !CarriesCounts(data))
+            if (data.Length == 0)
+                return;
+
+            // The role-only opening frame and progress frames are not tokens: only the first frame
+            // carrying generated content ends the prefill window. Checked only until one is found,
+            // so the hot path pays no JSON parse per token.
+            if (!_sawContent && onFirstToken is not null && CarriesContent(data))
+            {
+                _sawContent = true;
+                onFirstToken();
+            }
+
+            if (!CarriesCounts(data))
                 return;
 
             try
@@ -1933,6 +1971,36 @@ partial class OllamaProxyHandler
         private static bool CarriesCounts(string data) =>
             data.Contains("\"usage\"", StringComparison.Ordinal)
             || data.Contains("\"timings\"", StringComparison.Ordinal);
+
+        /// <summary>
+        /// Whether a frame carries generated output (content, reasoning, tool calls, or legacy
+        /// completion text) rather than just the opening role delta or a progress update.
+        /// </summary>
+        private static bool CarriesContent(string data)
+        {
+            try
+            {
+                LlamaCppStreamChunk? chunk = JsonSerializer.Deserialize<LlamaCppStreamChunk>(data, _jsonOptions);
+                if (chunk is null)
+                    return false;
+
+                foreach (LlamaCppChoice choice in chunk.Choices)
+                {
+                    LlamaCppDelta? delta = choice.Delta ?? choice.Message;
+                    if (!string.IsNullOrEmpty(delta?.Content)
+                        || !string.IsNullOrEmpty(delta?.ReasoningContent)
+                        || delta?.ToolCalls is { Count: > 0 }
+                        || !string.IsNullOrEmpty(choice.Text))
+                        return true;
+                }
+
+                return false;
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
+        }
     }
 
     /// <summary>

@@ -90,8 +90,10 @@ internal sealed class RequestLog
 
     /// <summary>
     /// Prompt-processing speed in tokens/second. Exact when the upstream reported llama.cpp
-    /// timings (<c>prompt_n / prompt_ms</c>); otherwise estimated from the total request duration.
-    /// Zero when no prompt tokens are known.
+    /// timings (<c>prompt_n / prompt_ms</c>); for streaming responses without a prompt rate it is
+    /// estimated from the measured prefill window (upstream dispatch to first streamed token) over
+    /// the prompt tokens processed in this request. Zero when unknown (no prompt tokens, a fully
+    /// cached prompt, or a non-streaming upstream that reports no timings).
     /// </summary>
     public double PromptTokensPerSecond { get; set; }
 

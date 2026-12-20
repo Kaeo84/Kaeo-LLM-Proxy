@@ -1349,6 +1349,30 @@ partial class OllamaProxyHandler
             log.TokensPerSecond = log.CompletionTokensPerSecond;
     }
 
+    /// <summary>
+    /// Estimates prompt-processing speed from the measured prefill window (upstream request
+    /// dispatch to the first streamed token) when the upstream gave no prompt rate of its own.
+    /// </summary>
+    /// <remarks>
+    /// Covers two cases the per-phase timings cannot: an upstream that reports no llama.cpp
+    /// <c>timings</c> at all (MLX and other OpenAI-compatible servers) and a llama.cpp build that
+    /// reports <c>prompt_per_second: 0</c> because no prompt tokens were processed in that batch.
+    /// Only the tokens actually processed in this request are counted — the cached prefix is
+    /// excluded, matching <c>prompt_n / prompt_ms</c>; a fully cached prompt processed nothing
+    /// and stays without a rate rather than reporting a meaningless one.
+    /// </remarks>
+    internal static void ApplyPromptRateFallback(RequestLog log, double prefillSeconds)
+    {
+        if (log.PromptTokensPerSecond > 0 || prefillSeconds <= 0 || log.PromptTokens <= 0)
+            return;
+
+        int processed = log.PromptTokens - Math.Clamp(log.CachedPromptTokens, 0, log.PromptTokens);
+        if (processed <= 0)
+            return;
+
+        log.PromptTokensPerSecond = processed / prefillSeconds;
+    }
+
     private static void FillTokenStats(RequestLog log, LlamaCppUsage? usage)
     {
         if (usage is null) return;
