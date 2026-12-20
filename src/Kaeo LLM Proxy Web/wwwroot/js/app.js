@@ -1051,7 +1051,8 @@
         openModal('Request detail', $('<p class="muted">').text('Loading full entry\u2026'), [{ label: 'Close' }], true);
         var url = '/api/logs/detail?source=' + encodeURIComponent(currentSource()) + '&timestamp=' + encodeURIComponent(e.timestamp);
         api('GET', url, undefined, { silent: true })
-            .then(function (full) { renderLogDetail(full && full.requestId ? full : e); })
+            // Persisted entries carry no requestId, so validate on a field every full entry has.
+            .then(function (full) { renderLogDetail(full && full.timestamp ? full : e); })
             .catch(function () { renderLogDetail(e); });
     }
 
