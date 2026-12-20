@@ -167,9 +167,11 @@ else {
 $btId = $bt.id
 
 Invoke-TcRest -Method Put -Path "/buildTypes/id:$btId/settings/buildNumberPattern" -Body '1.0.0.%build.counter%' -ContentType 'text/plain' -Accept 'text/plain' | Out-Null
+# Artifact rules do not support quoted paths - quotes become literal
+# filename characters and break archive creation.
 $artifactRules = @"
-artifacts/publish/tray/** => "Kaeo LLM Proxy %build.number% win-x64.zip"
-artifacts/publish/headless/** => "Kaeo LLM Proxy Headless %build.number% win-x64.zip"
+artifacts/publish/tray/** => Kaeo LLM Proxy %build.number% win-x64.zip
+artifacts/publish/headless/** => Kaeo LLM Proxy Headless %build.number% win-x64.zip
 artifacts/vsix/*.vsix => vsix
 artifacts/test-results/*.trx => test-results
 artifacts/BUILD-INFO.txt => BUILD-INFO.txt
