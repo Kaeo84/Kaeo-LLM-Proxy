@@ -14,6 +14,9 @@
 	- Build configuration "Build": build number pattern 1.0.0.<counter>, four
 	  PowerShell steps (build / test / publish / stage), a VCS trigger on every
 	  push to main, TRX test-report import, and a Windows-agent requirement.
+	- Build configuration "Build (Linux)": cross-platform compile check
+	  (headless host + portable module flavors) on Linux agents, triggered on
+	  every push.
 
   Safe to re-run: existing objects are updated in place; steps, triggers,
   features and agent requirements are replaced wholesale.
@@ -258,14 +261,93 @@ Invoke-TcRest -Method Post -Path "/buildTypes/id:$btId/agent-requirements" -Body
 	) }
 } | ConvertTo-Json -Depth 6) | Out-Null
 
+# 5. Linux build configuration: compiles the cross-platform surface (headless
+#    host + portable module flavors) on the Linux agents. Validation only -
+#    no tests (the test project is Windows-only) and no share staging.
+$buildTypes = Invoke-TcRest -Method Get -Path "/buildTypes?locator=project:(id:$ProjectId)"
+$linuxBt = @($buildTypes.buildType) | Where-Object { $_.name -eq 'Build (Linux)' } | Select-Object -First 1
+if (-not $linuxBt) {
+	$linuxBt = Invoke-TcRest -Method Post -Path "/projects/id:$ProjectId/buildTypes" -Body (@{ name = 'Build (Linux)' } | ConvertTo-Json)
+	Write-Host "Created build configuration $($linuxBt.id)"
+}
+else {
+	Write-Host "Build configuration $($linuxBt.id) already exists."
+}
+$linuxBtId = $linuxBt.id
+
+Invoke-TcRest -Method Put -Path "/buildTypes/id:$linuxBtId/settings/buildNumberPattern" -Body '1.0.0.%build.counter%' -ContentType 'text/plain' -Accept 'text/plain' | Out-Null
+try {
+	Invoke-TcRest -Method Put -Path "/buildTypes/id:$linuxBtId/description" -Body 'Cross-platform compile check (headless host + portable modules) on the Linux agents; runs on every push.' -ContentType 'text/plain' -Accept 'text/plain' | Out-Null
+}
+catch { }
+
+# 5a. Attach the VCS root.
+$entries = Invoke-TcRest -Method Get -Path "/buildTypes/id:$linuxBtId/vcs-root-entries"
+$attached = @($entries.'vcs-root-entry') | Where-Object { $_.'vcs-root'.id -eq $vcsRoot.id }
+if (-not $attached) {
+	Invoke-TcRest -Method Post -Path "/buildTypes/id:$linuxBtId/vcs-root-entries" -Body (@{ 'vcs-root' = @{ id = $vcsRoot.id } } | ConvertTo-Json -Depth 5) | Out-Null
+}
+
+# 5b. Steps.
+$linuxSteps = @(
+	@{ Name = 'Build (cross-platform)'; Content = 'bash ci/steps/linux-build.sh' }
+)
+$existingSteps = Invoke-TcRest -Method Get -Path "/buildTypes/id:$linuxBtId/steps"
+if ($existingSteps.step) {
+	foreach ($s in @($existingSteps.step)) {
+		Invoke-TcRest -Method Delete -Path "/buildTypes/id:$linuxBtId/steps/$($s.id)" | Out-Null
+	}
+}
+foreach ($s in $linuxSteps) {
+	$body = @{
+		name = $s.Name
+		type = 'simpleRunner'
+		properties = @{ property = @(
+			@{ name = 'script.content'; value = $s.Content },
+			@{ name = 'use.custom.script'; value = 'true' }
+		) }
+	} | ConvertTo-Json -Depth 6
+	Invoke-TcRest -Method Post -Path "/buildTypes/id:$linuxBtId/steps" -Body $body | Out-Null
+}
+Write-Host "Linux steps configured: $($linuxSteps.Name -join ', ')."
+
+# 5c. Trigger: build on every push (plain VCS trigger, no quiet period).
+$triggers = Invoke-TcRest -Method Get -Path "/buildTypes/id:$linuxBtId/triggers"
+if ($triggers.trigger) {
+	foreach ($t in @($triggers.trigger)) {
+		Invoke-TcRest -Method Delete -Path "/buildTypes/id:$linuxBtId/triggers/$($t.id)" | Out-Null
+	}
+}
+Invoke-TcRest -Method Post -Path "/buildTypes/id:$linuxBtId/triggers" -Body (@{
+	type = 'vcsTrigger'
+	properties = @{ property = @( @{ name = 'quietPeriod'; value = '0' } ) }
+} | ConvertTo-Json -Depth 6) | Out-Null
+
+# 5d. Agent requirement: Linux agents only.
+$reqs = Invoke-TcRest -Method Get -Path "/buildTypes/id:$linuxBtId/agent-requirements"
+if ($reqs.'agent-requirement') {
+	foreach ($r in @($reqs.'agent-requirement')) {
+		Invoke-TcRest -Method Delete -Path "/buildTypes/id:$linuxBtId/agent-requirements/$($r.id)" | Out-Null
+	}
+}
+Invoke-TcRest -Method Post -Path "/buildTypes/id:$linuxBtId/agent-requirements" -Body (@{
+	type = 'starts-with'
+	properties = @{ property = @(
+		@{ name = 'property-name'; value = 'teamcity.agent.jvm.os.name' },
+		@{ name = 'property-value'; value = 'Linux' }
+	) }
+} | ConvertTo-Json -Depth 6) | Out-Null
+
 Write-Host ''
 Write-Host 'Provisioning complete.'
 Write-Host "  Project:           $TeamCityUrl/admin/editProject.html?projectId=$ProjectId"
 Write-Host "  Build config:      $TeamCityUrl/buildConfiguration/$btId"
+Write-Host "  Linux build:       $TeamCityUrl/buildConfiguration/$linuxBtId"
 Write-Host '  Output share root: ' -NoNewline
 Write-Host $ShareRoot
 Write-Host "  Output subfolder:  $OutputSubfolder"
 Write-Host ''
-Write-Host 'NOTE: the build configuration requires a Windows agent. Until one is'
-Write-Host 'connected and authorized, builds will wait with no compatible agents.'
+Write-Host 'NOTE: the Windows build configuration requires a Windows agent, and the'
+Write-Host 'Linux build requires a Linux agent with the .NET SDK. Until such agents'
+Write-Host 'are connected and authorized, builds wait with no compatible agents.'
 Write-Host 'See docs/TEAMCITY-CI.md for agent setup instructions.'

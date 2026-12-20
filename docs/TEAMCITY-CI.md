@@ -12,6 +12,7 @@ is a manual copy step you control.
 | Server | `https://teamcity.kaeo.us` (TeamCity 2026.3) |
 | Project | `Kaeo LLM Proxy` (id `KaeoLlmProxy`) |
 | Build configuration | `Build` (id `KaeoLlmProxy_Build`) |
+| Linux build | `Build (Linux)` (id `KaeoLlmProxy_BuildLinux`) — cross-platform compile check on the Linux agents |
 | Trigger | VCS trigger on `refs/heads/main` — fires on every push (quiet period 0) |
 | Build number | `1.0.0.<counter>` (matches `src/Version.props`) |
 | Agent requirement | Windows only (see [Windows agent](#windows-agent-required)) |
@@ -57,6 +58,21 @@ TeamCity configuration:
   `New-PSDrive` establishes the SMB session, drive-qualified paths get
   mangled by core cmdlets against UNC roots — always use the full
   `\\server\share\...` path for file operations.
+
+## Linux build
+
+A second build configuration, `Build (Linux)`, runs on every push on the Linux
+agents. It compiles the cross-platform surface — the headless host (which
+pulls in Core, Infrastructure, Services, and Web) plus the portable `net10.0`
+flavor of each module — via `ci/steps/linux-build.sh`.
+
+It is a validation build: the tray app, the test project (WinForms, Windows
+TFM), and the VS extension are Windows-only and are not built there, and
+nothing is staged to the output share. Its value is catching cross-platform
+compile breaks before they reach a release.
+
+The Linux agents need the .NET SDK installed (same requirement as the Windows
+agent's SDK step).
 
 ## Build output share
 
