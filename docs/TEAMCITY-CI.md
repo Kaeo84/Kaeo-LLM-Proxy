@@ -12,7 +12,7 @@ is a manual copy step you control.
 | Server | `https://teamcity.kaeo.us` (TeamCity 2026.3) |
 | Project | `Kaeo LLM Proxy` (id `KaeoLlmProxy`) |
 | Build configuration | `Build` (id `KaeoLlmProxy_Build`) |
-| Trigger | VCS trigger on `refs/heads/main` — fires on every push, per-checkin triggering enabled |
+| Trigger | VCS trigger on `refs/heads/main` — fires on every push (quiet period 0) |
 | Build number | `1.0.0.<counter>` (matches `src/Version.props`) |
 | Agent requirement | Windows only (see [Windows agent](#windows-agent-required)) |
 
@@ -34,9 +34,29 @@ them.
 4. **Stage to output share** — `ci/steps/stage-output.ps1`: zips the publish
    outputs, copies the VSIX, writes `BUILD-INFO.txt`, and prunes old versions.
 
-The version stamp (`-p:KaeoBuildNumber`) is passed as
-`%teamcity.build.counter%` because `Directory.Build.props` only accepts a
-plain integer for the revision part.
+The version stamp (`-p:KaeoBuildNumber`) is passed as `%build.counter%` because
+`Directory.Build.props` only accepts a plain integer for the revision part.
+
+## Gotchas
+
+Lessons learned while setting this up, worth knowing before changing the
+TeamCity configuration:
+
+- **Artifact rules do not support quoted paths.** Writing
+  `=> "Some Name.zip"` makes the quotes literal filename characters and
+  archive creation fails with `InvalidPathException: Illegal char <">`.
+  Spaces in rule paths are fine unquoted.
+- **`%teamcity.build.counter%` is not a parameter** — the build counter is
+  `%build.counter%`. Unknown parameters register as unmet *implicit
+  requirements* and the build silently never gets picked up by an agent.
+- **Don't rely on DNS failures in tests.** The agent's network resolves
+  bogus hostnames (LAN DNS behavior), so tests that expect an unresolvable
+  host to fail must instead force the failure deterministically (e.g.
+  occupy the port with a `TcpListener`).
+- **Operate on UNC paths directly when staging.** After the credentialed
+  `New-PSDrive` establishes the SMB session, drive-qualified paths get
+  mangled by core cmdlets against UNC roots — always use the full
+  `\\server\share\...` path for file operations.
 
 ## Build output share
 
