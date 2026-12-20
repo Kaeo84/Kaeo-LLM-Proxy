@@ -171,11 +171,15 @@ $btId = $bt.id
 
 Invoke-TcRest -Method Put -Path "/buildTypes/id:$btId/settings/buildNumberPattern" -Body '1.0.0.%build.counter%' -ContentType 'text/plain' -Accept 'text/plain' | Out-Null
 # Artifact rules do not support quoted paths - quotes become literal
-# filename characters and break archive creation.
+# filename characters and break archive creation. They do not support
+# comment lines either, so notes live here, not inside the rule block.
+# The linux rule packs the publish output rather than the stage step's
+# tar.gz: a .tar.gz destination makes TeamCity pack the source, which
+# would nest the already-compressed archive.
 $artifactRules = @"
 artifacts/publish/tray/** => Kaeo LLM Proxy %build.number% win-x64.zip
 artifacts/publish/headless/** => Kaeo LLM Proxy Headless %build.number% win-x64.zip
-artifacts/headless-linux-x64.tar.gz => Kaeo LLM Proxy Headless %build.number% linux-x64.tar.gz
+artifacts/publish/headless-linux-x64/** => Kaeo LLM Proxy Headless %build.number% linux-x64.tar.gz
 artifacts/vsix/*.vsix => vsix
 artifacts/test-results/*.trx => test-results
 artifacts/BUILD-INFO.txt => BUILD-INFO.txt
