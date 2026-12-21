@@ -1248,17 +1248,18 @@ internal sealed class WebDashboardSettings
 /// <summary>
 /// Proxy access security. Users and their API keys live in the application database (dashboard
 /// Users tab); this section only controls enforcement. With <see cref="RequireApiKey"/> off the
-/// proxy stays open (today's behavior), but a request that presents a known key still gets that
-/// key's per-model restrictions applied.
+/// proxy stays open, but a request that presents a known key still gets that key's per-model
+/// restrictions applied.
 /// </summary>
 internal sealed class ProxySecuritySettings
 {
     /// <summary>
     /// When true, every proxy request (except the "/" health probe, /api/version, and CORS
     /// preflight) must present a valid, enabled user's API key via <c>Authorization: Bearer</c>
-    /// or <c>x-api-key</c>. Default: false.
+    /// or <c>x-api-key</c>. Default: true — the proxy is locked until an operator deliberately
+    /// turns the requirement off (both GUIs require an explicit acknowledgement to do so).
     /// </summary>
-    public bool RequireApiKey { get; set; } = false;
+    public bool RequireApiKey { get; set; } = true;
 }
 
 /// <summary>Persisted application settings.</summary>
@@ -2613,8 +2614,9 @@ internal sealed class AppSettings
               "ProxySecurity": {
 
                 // Require a valid user API key on every proxy request (health probe, /api/version
-                // and CORS preflight stay public). Manage users and keys in the Users tab.
-                // Default: false
+                // and CORS preflight stay public). Manage users and keys in the Users tab. Turning
+                // this off opens every model to any client that can reach the listen address.
+                // Default: true
                 "RequireApiKey": {{(ProxySecurity.RequireApiKey ? "true" : "false")}}
               },
 

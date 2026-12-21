@@ -65,6 +65,9 @@ public sealed class ProxyAccessGateTests : IAsyncDisposable
             ],
         };
         _settings.Logging.ApplicationDatabasePath = _dbPath;
+        // The production default is now "require a key"; this class exercises open-mode as its
+        // baseline (the RequireApiKey_* tests opt into enforcement explicitly), so pin it off here.
+        _settings.ProxySecurity.RequireApiKey = false;
 
         _database = new AppDatabase(_settings.Logging);
         _moduleHost = new ModuleHost(_database, _settings);

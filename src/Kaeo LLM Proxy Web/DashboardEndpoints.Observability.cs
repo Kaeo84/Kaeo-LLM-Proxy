@@ -7,10 +7,11 @@ using Microsoft.Data.Sqlite;
 namespace Kaeo.LlmProxy.Web;
 
 /// <summary>
-/// System-log and live-stream endpoints — the two observability views the Windows GUI has. Both
-/// stay Admin-only: the log store can contain payload text and the stream monitor exposes the raw
-/// bytes of other users' in-flight requests. The auth middleware rejects sessions that lack the
-/// capability a route needs.
+/// System-log and live-stream endpoints — the two observability views the Windows GUI has. The
+/// system log and the history-clearing stay Admin-only (the log store can contain payload text),
+/// but the live-stream list drops to BrowseStreams: it carries metadata only, and the detail view
+/// — which does expose the raw bytes of other users' in-flight requests — stays Admin-or-owner.
+/// The auth middleware rejects sessions that lack the capability a route needs.
 /// </summary>
 internal static partial class DashboardEndpoints
 {

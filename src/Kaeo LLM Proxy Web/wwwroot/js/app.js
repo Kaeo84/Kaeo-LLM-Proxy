@@ -3063,7 +3063,7 @@
         },
         {
             title: 'Proxy access security', fields: [
-                { path: 'proxySecurity.requireApiKey', label: 'Require API key on proxy requests', type: 'bool', hint: 'Every model request must present a valid user API key (Users tab). Health and version probes stay public.' },
+                { path: 'proxySecurity.requireApiKey', label: 'Require API key on proxy requests', type: 'bool', hint: 'Every model request must present a valid user API key (Users tab). Health and version probes stay public.', confirmOff: 'Turning this off lets any client call the proxy without an API key — every model becomes reachable by anyone who can reach the listen address.\n\nOnly do this on a trusted, loopback-only network.\n\nDisable the API key requirement?' },
                 { path: 'mcpAccess', label: 'MCP server access', type: 'note', hint: 'Always required: every MCP client must present a proxy API key whose user has "Allow MCP server access" (Users tab). Admin users always pass; each user\'s module list scopes the tools their session sees. There is no shared credential — MCP is permissioned per user, like the rest of the proxy.' }
             ]
         },
@@ -3099,6 +3099,15 @@
                     var $boolField = $('<div class="field bool">').append($input).append($('<label>').text(f.label));
                     if (f.hint) $boolField.append($('<span class="hint">').text(f.hint));
                     $input.attr('data-path', f.path).prop('disabled', !!f.readonly);
+                    // A destructive toggle: un-checking it opens the proxy, so require an explicit
+                    // acknowledgement and snap the box back to checked if the operator declines.
+                    if (f.confirmOff) {
+                        $input.on('change', function () {
+                            if (!this.checked && !window.confirm(f.confirmOff)) {
+                                this.checked = true;
+                            }
+                        });
+                    }
                     $grid.append($boolField);
                     return;
                 }

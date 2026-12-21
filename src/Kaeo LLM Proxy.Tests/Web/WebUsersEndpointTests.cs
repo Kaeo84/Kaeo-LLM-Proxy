@@ -488,20 +488,20 @@ public sealed class WebUsersEndpointTests
     }
 
     [Fact]
-    public async Task Settings_ProxySecurity_DefaultsOff_AndTogglesViaPut()
+    public async Task Settings_ProxySecurity_DefaultsOn_AndTogglesViaPut()
     {
         await using Bundle b = await CreateBundleAsync();
 
         using JsonDocument before = JsonDocument.Parse(await (await b.Client.GetAsync("/api/settings")).Content.ReadAsStringAsync());
-        Assert.False(before.RootElement.GetProperty("proxySecurity").GetProperty("requireApiKey").GetBoolean());
+        Assert.True(before.RootElement.GetProperty("proxySecurity").GetProperty("requireApiKey").GetBoolean());
 
         HttpResponseMessage put = await b.Client.PutAsJsonAsync("/api/settings",
-            new { proxySecurity = new { requireApiKey = true } });
+            new { proxySecurity = new { requireApiKey = false } });
         Assert.Equal(HttpStatusCode.OK, put.StatusCode);
 
         using JsonDocument after = JsonDocument.Parse(await (await b.Client.GetAsync("/api/settings")).Content.ReadAsStringAsync());
-        Assert.True(after.RootElement.GetProperty("proxySecurity").GetProperty("requireApiKey").GetBoolean());
-        Assert.True(b.Controller.Settings.ProxySecurity.RequireApiKey);
+        Assert.False(after.RootElement.GetProperty("proxySecurity").GetProperty("requireApiKey").GetBoolean());
+        Assert.False(b.Controller.Settings.ProxySecurity.RequireApiKey);
     }
 
     private static async Task<int> CreateUserAsync(Bundle b, string name)

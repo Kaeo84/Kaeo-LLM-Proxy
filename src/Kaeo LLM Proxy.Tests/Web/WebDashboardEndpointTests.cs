@@ -1367,6 +1367,9 @@ public sealed class WebDashboardEndpointTests
     public async Task Mappings_WebMutation_TakesEffectOnTheRunningProxy_WithoutRestart()
     {
         await using Bundle b = await CreateBundleAsync();
+        // This test is about mapping propagation, not the access gate; the proxy now requires a
+        // key by default, so open it for the duration of the test.
+        b.Controller.Settings.ProxySecurity.RequireApiKey = false;
         b.Controller.StartProxy();
         string proxyBase = $"http://localhost:{b.Controller.Settings.ListenPort}";
         using HttpClient proxy = new();

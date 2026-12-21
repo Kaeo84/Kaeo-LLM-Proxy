@@ -215,6 +215,10 @@ public sealed class WebInstructionsEndpointTests
         await using Bundle b = await CreateBundleAsync();
         using BodyCapturingUpstream upstream = BodyCapturingUpstream.StartOnFreePort();
 
+        // This test is about instruction injection, not the access gate; the proxy now requires a
+        // key by default, so open it for the duration of the test.
+        b.Controller.Settings.ProxySecurity.RequireApiKey = false;
+
         // Start the proxy first: everything below happens while it is already serving.
         b.Controller.StartProxy();
         string proxyBase = $"http://localhost:{b.Controller.Settings.ListenPort}";

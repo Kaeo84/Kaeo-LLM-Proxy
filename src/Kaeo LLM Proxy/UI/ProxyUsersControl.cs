@@ -109,6 +109,30 @@ internal sealed class ProxyUsersControl : UserControl
             return;
 
         bool requested = _requireApiKey.Checked;
+
+        // Turning the requirement off opens every model to any client that can reach the listen
+        // address. Make the operator acknowledge that before it takes effect; a refusal (or a
+        // failed save) snaps the box back to checked.
+        if (!requested)
+        {
+            DialogResult answer = MessageBox.Show(this,
+                "Turning this off lets any client call the proxy without an API key — every model "
+                + "becomes reachable by anyone who can reach the listen address.\n\n"
+                + "Only do this on a trusted, loopback-only network.\n\n"
+                + "Disable the API key requirement?",
+                "Disable API key requirement",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2);
+            if (answer != DialogResult.Yes)
+            {
+                _loadingSecuritySetting = true;
+                _requireApiKey.Checked = true;
+                _loadingSecuritySetting = false;
+                return;
+            }
+        }
+
         if (!_saveRequireApiKey(requested))
         {
             _loadingSecuritySetting = true;
