@@ -262,4 +262,29 @@ public sealed class DashboardRolesTests
             Assert.Same(role, DashboardRoles.Find(role.Key));
         }
     }
+
+    [Fact]
+    public void RequestsReadOnly_SeesTheFullListsButHoldsNoWriteOrControlRights()
+    {
+        // The split: full visibility of the Requests and Live Streams lists, but no usage baseline
+        // and no control/admin rights.
+        Assert.True(DashboardRoles.HasCapability(DashboardRoles.RequestsReadOnly, DashboardCapability.ViewLogs));
+        Assert.True(DashboardRoles.HasCapability(DashboardRoles.RequestsReadOnly, DashboardCapability.BrowseLogs));
+        Assert.True(DashboardRoles.HasCapability(DashboardRoles.RequestsReadOnly, DashboardCapability.BrowseStreams));
+
+        Assert.False(DashboardRoles.HasCapability(DashboardRoles.RequestsReadOnly, DashboardCapability.ViewUsage));
+        Assert.False(DashboardRoles.HasCapability(DashboardRoles.RequestsReadOnly, DashboardCapability.Admin));
+        Assert.False(DashboardRoles.HasCapability(DashboardRoles.RequestsReadOnly, DashboardCapability.ManageUsers));
+        Assert.False(DashboardRoles.HasCapability(DashboardRoles.RequestsReadOnly, DashboardCapability.ManageModels));
+        Assert.False(DashboardRoles.HasCapability(DashboardRoles.RequestsReadOnly, DashboardCapability.DashboardControl));
+    }
+
+    [Fact]
+    public void RequestsReadOnly_ParsesAndDescribesLikeEveryOtherRole()
+    {
+        Assert.Equal([DashboardRoles.RequestsReadOnly], DashboardRoles.Parse("requestsReadOnly"));
+        Assert.Equal("requestsReadOnly", DashboardRoles.Normalize("REQUESTSREADONLY"));
+        Assert.Equal("Requests Read-Only", DashboardRoles.Find(DashboardRoles.RequestsReadOnly)?.Label);
+        Assert.Equal("Requests Read-Only", DashboardRoles.Describe("requestsReadOnly"));
+    }
 }

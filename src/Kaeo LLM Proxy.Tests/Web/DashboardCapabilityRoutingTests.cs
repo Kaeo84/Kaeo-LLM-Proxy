@@ -57,8 +57,11 @@ public sealed class DashboardCapabilityRoutingTests
             ("/api/logs", "GET", DashboardCapability.ViewLogs),
             ("/api/logs/detail", "GET", DashboardCapability.ViewLogs),
             ("/api/syslog", "GET", DashboardCapability.Admin),
-            ("/api/streams", "GET", DashboardCapability.Admin),
-            ("/api/streams/detail", "GET", DashboardCapability.Admin),
+            // The Live Streams list and its detail view open to BrowseStreams (detail still 404s for
+            // a non-owner); clearing the captured history stays Admin-only.
+            ("/api/streams", "GET", DashboardCapability.BrowseStreams),
+            ("/api/streams/detail", "GET", DashboardCapability.BrowseStreams),
+            ("/api/streams/clear-history", "POST", DashboardCapability.Admin),
             ("/api/usage", "GET", DashboardCapability.ViewUsage),
             ("/api/status", "GET", DashboardCapability.ViewDashboard),
             ("/api/stats", "GET", DashboardCapability.ViewDashboard),

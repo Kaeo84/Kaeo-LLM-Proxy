@@ -262,14 +262,20 @@ internal static class DashboardAuth
             return DashboardCapability.ViewLogs;
         }
 
-        // System logs and the live stream monitor expose payload text and other users' in-flight
-        // bytes, so they stay Admin-only rather than following the Requests log grant.
+        // System logs and stream management (clearing history) expose payload text and stay
+        // Admin-only. The Live Streams list and its detail view drop to BrowseStreams: any caller may
+        // see the list, but the detail endpoint still returns 404 for a stream the caller does not
+        // own (see MapObservability), so the split mirrors the Requests log grant.
         if (path.Equals("/api/syslog", StringComparison.OrdinalIgnoreCase)
-            || path.Equals("/api/streams", StringComparison.OrdinalIgnoreCase)
-            || path.Equals("/api/streams/detail", StringComparison.OrdinalIgnoreCase)
             || path.Equals("/api/streams/clear-history", StringComparison.OrdinalIgnoreCase))
         {
             return DashboardCapability.Admin;
+        }
+
+        if (path.Equals("/api/streams", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/api/streams/detail", StringComparison.OrdinalIgnoreCase))
+        {
+            return DashboardCapability.BrowseStreams;
         }
 
         if (path.Equals("/api/auth/roles", StringComparison.OrdinalIgnoreCase))
@@ -318,6 +324,8 @@ internal static class DashboardAuth
         DashboardCapability.ViewOwnModels => "Own Models Read Only",
         DashboardCapability.ViewRegistration => "Registration Read Only",
         DashboardCapability.ManageRegistration => "Registration Read-Write",
+        DashboardCapability.BrowseLogs => "Requests Read-Only",
+        DashboardCapability.BrowseStreams => "Requests Read-Only",
         _ => "Admin",
     };
 }

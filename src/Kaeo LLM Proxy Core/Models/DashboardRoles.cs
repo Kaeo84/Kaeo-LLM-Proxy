@@ -58,6 +58,12 @@ internal enum DashboardCapability
     /// machine-facing registration surface a service account's API key drives.
     /// </summary>
     ManageRegistration = 1 << 12,
+
+    // The Requests Read-Only role splits "seeing the list" from "opening the detail": BrowseLogs
+    // lets a caller see every user's request rows while the detail view stays limited to their own;
+    // BrowseStreams does the same for the Live Streams panel.
+    BrowseLogs = 1 << 13,
+    BrowseStreams = 1 << 14,
 }
 
 /// <summary>
@@ -89,6 +95,7 @@ internal static class DashboardRoles
     public const string TestConsole = "testConsole";
     public const string RegistrationReadOnly = "registrationReadOnly";
     public const string RegistrationReadWrite = "registrationReadWrite";
+    public const string RequestsReadOnly = "requestsReadOnly";
 
     private const DashboardCapability AllCapabilities =
         DashboardCapability.ViewLogs
@@ -103,7 +110,9 @@ internal static class DashboardRoles
         | DashboardCapability.ViewModels
         | DashboardCapability.ViewOwnModels
         | DashboardCapability.ViewRegistration
-        | DashboardCapability.ManageRegistration;
+        | DashboardCapability.ManageRegistration
+        | DashboardCapability.BrowseLogs
+        | DashboardCapability.BrowseStreams;
 
     /// <summary>Roles in display order: the broad ones first, then the additive ones.</summary>
     public static IReadOnlyList<DashboardRoleDefinition> All { get; } =
@@ -155,6 +164,10 @@ internal static class DashboardRoles
             "Registration Read Only plus registering, updating, and unregistering model mappings and " +
             "triggering a discovery scan. For a service account's API key, not a person at the dashboard.",
             DashboardCapability.ViewRegistration | DashboardCapability.ManageRegistration),
+
+        new(RequestsReadOnly, "Requests Read-Only",
+            "See the full Requests and Live Streams lists, but open detail only for rows attributed to this user.",
+            DashboardCapability.ViewLogs | DashboardCapability.BrowseLogs | DashboardCapability.BrowseStreams),
     ];
 
     private static readonly Dictionary<string, DashboardRoleDefinition> ByKey =

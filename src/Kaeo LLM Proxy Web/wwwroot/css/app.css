@@ -521,6 +521,11 @@ table.traffic-table td:first-child { font-weight: 600; }
 #stream-table tbody tr { cursor: pointer; }
 #stream-table tbody tr.selected,
 #stream-table tbody tr.selected:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+/* Rows a caller may not open (not their own, for a browse-only role) look inert. */
+#log-table tbody tr.no-detail,
+#stream-table tbody tr.no-detail { cursor: default; }
+#log-table tbody tr.no-detail:hover,
+#stream-table tbody tr.no-detail:hover { background: transparent; }
 
 /* ---- sys log tab ---- */
 .level-checks { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; }

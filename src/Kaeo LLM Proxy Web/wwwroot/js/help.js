@@ -206,10 +206,11 @@ window.KaeoHelp = {
                     ['Model Admin', 'Read Only plus adding, updating, and removing model mappings.'],
                     ['Test Console', 'The Test Console tab, limited to the models that user can access.'],
                     ['Registration Read Only', 'The model registration API in read-only form. No dashboard tabs; intended for a service account API key.'],
-                    ['Registration Read-Write', 'Registration Read Only plus registering, updating, and removing models and running a model scan. No dashboard tabs; intended for a service account API key.']
+                    ['Registration Read-Write', 'Registration Read Only plus registering, updating, and removing models and running a model scan. No dashboard tabs; intended for a service account API key.'],
+                    ['Requests Read-Only', 'The full Requests log and Live Streams list, but the detail view opens only for rows and streams attributed to that user.']
                 ]
             },
-            note: 'Sys Log, the live stream panes, Settings, Credentials, and Modules stay Admin-only whatever else is granted, because they expose payload text and stored secrets.'
+            note: 'Sys Log, Settings, Credentials, and Modules stay Admin-only whatever else is granted, because they expose payload text and stored secrets. The Live Streams list is reachable by Requests Read-Only, but its detail still opens only for the caller\u2019s own streams, and clearing the captured history stays Admin-only.'
         },
         {
             id: 'testconsole',

@@ -78,7 +78,7 @@ internal static partial class DashboardEndpoints
             });
         });
 
-        app.MapGet("/api/streams/detail", (string? id) =>
+        app.MapGet("/api/streams/detail", (HttpContext context, string? id) =>
         {
             if (string.IsNullOrWhiteSpace(id))
                 return Results.BadRequest(new { error = "A stream id is required." });
@@ -92,6 +92,12 @@ internal static partial class DashboardEndpoints
 
             if (snapshot is null)
                 return Results.Json(new { error = "That stream is no longer available." },
+                    statusCode: StatusCodes.Status404NotFound);
+
+            // Admins see every stream's captured tails; a BrowseStreams caller only their own. A
+            // non-owner gets 404 rather than an existence leak, matching the Requests log detail gate.
+            if (!DashboardAuth.IsAdmin(context) && snapshot.UserId != DashboardAuth.ResolveUserId(context))
+                return Results.Json(new { error = "That stream is not available." },
                     statusCode: StatusCodes.Status404NotFound);
 
             StreamView view = ToStreamView(snapshot, live is not null,

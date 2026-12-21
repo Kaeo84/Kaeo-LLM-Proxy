@@ -301,6 +301,19 @@
         return needed.some(can);
     }
 
+    // A row's detail opens for Admins, and for any other role only when the row is the caller's own.
+    // A role without the browse capability only ever sees its own rows in the list, so every row it
+    // is shown is openable regardless of the id match; the browse roles see the full list and open
+    // only their own. The server enforces the same rule, this just keeps non-owned rows from looking
+    // clickable.
+    function myUserId() { return currentIdentity && currentIdentity.userId; }
+    function rowOpenable(userId, browseCap) {
+        if (can('Admin')) return true;
+        if (!can(browseCap)) return true;
+        var me = myUserId();
+        return me != null && userId != null && userId === me;
+    }
+
         // Mirrors DashboardRoles.All on the server. /api/auth/roles replaces this at boot; the copy is
             // only a fallback so the user editor still renders if that call fails.
             var DASHBOARD_ROLES = [
@@ -314,7 +327,8 @@
                 { key: 'modelAdmin', label: 'Model Admin', description: 'Read Only plus add, update and remove models.' },
                 { key: 'testConsole', label: 'Test Console', description: 'Use the Test Console with the models this user can access.' },
                 { key: 'registrationReadOnly', label: 'Registration Read Only', description: 'The model registration API in read-only form, for a service account API key. No dashboard tabs.' },
-                { key: 'registrationReadWrite', label: 'Registration Read-Write', description: 'Registration Read Only plus registering, updating and removing models by API key. No dashboard tabs.' }
+                { key: 'registrationReadWrite', label: 'Registration Read-Write', description: 'Registration Read Only plus registering, updating and removing models by API key. No dashboard tabs.' },
+                { key: 'requestsReadOnly', label: 'Requests Read-Only', description: 'See the full Requests and Live Streams lists, but open detail only for your own rows.' }
             ];
 
     function setIdentity(identity) {
@@ -1042,7 +1056,11 @@
             .append($('<td class="num">').text(fmt(e.completionTokens)))
             .append($('<td class="num">').text(fmtPromptSpeed(e.promptTokensPerSecond)))
             .append($('<td class="num">').text((e.completionTokensPerSecond || 0).toFixed(1)));
-        $row.on('click', function () { logDetail(e); });
+        if (rowOpenable(e.userId, 'BrowseLogs')) {
+            $row.on('click', function () { logDetail(e); });
+        } else {
+            $row.addClass('no-detail').attr('title', 'Open details for your own requests only.');
+        }
         return $row[0];
     }
 
@@ -1154,9 +1172,13 @@
                 return;
             }
             streamCache.forEach(function (s) {
+                var openable = rowOpenable(s.userId, 'BrowseStreams');
                 $tbody.append($('<tr>')
                     .attr('data-id', s.requestId)
+                    .attr('data-openable', openable ? '1' : '0')
                     .toggleClass('selected', s.requestId === selectedStreamId)
+                    .toggleClass('no-detail', !openable)
+                    .attr('title', openable ? '' : 'Open details for your own streams only.')
                     .append($('<td>').append($('<span class="pill">').addClass(streamStateClass(s.state)).text(s.state)))
                     .append($('<td>').text(new Date(s.startedUtc).toLocaleTimeString()))
                     .append($('<td>').text(s.requestor || ''))
@@ -3786,6 +3808,7 @@
         });
 
         $('#stream-table').on('click', 'tbody tr[data-id]', function () {
+            if ($(this).attr('data-openable') !== '1') return;
             openStreamDetail($(this).attr('data-id'));
         });
         // <details> has no jQuery event; load the first snapshot as the panel opens.

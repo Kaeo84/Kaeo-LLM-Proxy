@@ -39,6 +39,9 @@ internal static partial class DashboardEndpoints
                     .ToList(),
                 capabilities = DashboardRoles.CapabilityNames(roles),
                 username = context.Items[DashboardAuth.UserNameItemKey]?.ToString(),
+                // The caller's own user id lets the front end decide which list rows they may open
+                // (detail is Admin-or-owner); it is their own id, not anyone else's.
+                userId = DashboardAuth.ResolveUserId(context),
                 loginRequired = settings.WebDashboard.RequireLogin,
                 // Only a resolved session is told where the API documents live; the login page has
                 // no use for the topology and must not be able to read it.
@@ -279,11 +282,13 @@ internal static partial class DashboardEndpoints
         // The filter parameters (search/model/status/client/from/to) are evaluated server-side in
         // BOTH modes - see LogQueryFilter - so scrolling into history and live polling agree on
         // what a filter means, and the client never has to hold the whole log to search it.
-        // Only Admin sessions see every user's traffic; every other role is limited to requests
-        // attributed to the signed-in user (via API key), matching what Read Only has always shown.
+        // Admin and BrowseLogs sessions see every user's traffic in the list; every other role is
+        // limited to requests attributed to the signed-in user (via API key), matching what Read
+        // Only has always shown. Detail stays Admin-or-owner regardless (see /api/logs/detail).
         app.MapGet("/api/logs", (HttpContext context, string? source, long? after, int? limit, string? before, string? search, string? model, string? status, string? client, string? from, string? to) =>
         {
-            bool fullVisibility = DashboardAuth.IsAdmin(context);
+            bool fullVisibility = DashboardAuth.IsAdmin(context)
+                || DashboardAuth.Can(context, DashboardCapability.BrowseLogs);
             int? callerId = int.TryParse(context.User.FindFirstValue(ClaimTypes.NameIdentifier), out int parsedId)
                 ? parsedId
                 : null;

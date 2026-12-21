@@ -348,6 +348,49 @@ public sealed class WebDashboardEndpointTests
     }
 
     [Fact]
+    public async Task Logs_RequestsReadOnly_SeesFullList_ButOpensOnlyOwnDetail()
+    {
+        await using Bundle b = await CreateBundleAsync();
+        const string password = "requests readonly password";
+        HttpResponseMessage created = await b.Client.PostAsJsonAsync("/api/users", new
+        {
+            name = "Requests Reader",
+            dashboardLoginEnabled = true,
+            dashboardUsername = "requests.readonly",
+            dashboardPassword = password,
+            dashboardRole = "requestsReadOnly",
+        });
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
+        using JsonDocument createdDoc = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+        int ownerId = createdDoc.RootElement.GetProperty("id").GetInt32();
+        ProxyUser admin = b.Database.LoadProxyUsers().Single(u => u.DashboardUsername == DashboardTestSession.AdminUsername);
+
+        DateTime start = DateTime.Today.AddHours(9);
+        b.Database.Insert(new RequestLog { Timestamp = start, Method = "POST", OllamaPath = "/api/chat", Model = "mine", StatusCode = 200, Status = RequestStatus.Success, UserId = ownerId });
+        b.Database.Insert(new RequestLog { Timestamp = start.AddMinutes(1), Method = "POST", OllamaPath = "/api/chat", Model = "theirs", StatusCode = 200, Status = RequestStatus.Success, UserId = admin.Id });
+
+        HttpResponseMessage login = await b.Anonymous.PostAsJsonAsync("/api/auth/login",
+            new { username = "requests.readonly", password });
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        string cookie = login.Headers.GetValues("Set-Cookie").Single().Split(';', 2)[0];
+
+        // Unlike Read Only, the list shows every user's rows.
+        using HttpRequestMessage list = new(HttpMethod.Get, "/api/logs?source=proxy");
+        list.Headers.Add("Cookie", cookie);
+        using JsonDocument listDoc = JsonDocument.Parse(await (await b.Anonymous.SendAsync(list)).Content.ReadAsStringAsync());
+        Assert.Equal(2, listDoc.RootElement.GetProperty("entries").GetArrayLength());
+
+        // But detail opens only for the reader's own row; another user's row 404s (no existence leak).
+        using HttpRequestMessage ownDetail = new(HttpMethod.Get, $"/api/logs/detail?source=proxy&timestamp={Uri.EscapeDataString(start.ToString("O"))}");
+        ownDetail.Headers.Add("Cookie", cookie);
+        Assert.Equal(HttpStatusCode.OK, (await b.Anonymous.SendAsync(ownDetail)).StatusCode);
+
+        using HttpRequestMessage otherDetail = new(HttpMethod.Get, $"/api/logs/detail?source=proxy&timestamp={Uri.EscapeDataString(start.AddMinutes(1).ToString("O"))}");
+        otherDetail.Headers.Add("Cookie", cookie);
+        Assert.Equal(HttpStatusCode.NotFound, (await b.Anonymous.SendAsync(otherDetail)).StatusCode);
+    }
+
+    [Fact]
     public async Task Logs_RequestorShowsEmailLocalPart_OrBlankWhenUnknown()
     {
         await using Bundle b = await CreateBundleAsync();
@@ -1235,6 +1278,61 @@ public sealed class WebDashboardEndpointTests
             request.Headers.Add("Cookie", cookie);
             Assert.Equal(HttpStatusCode.Forbidden, (await b.Anonymous.SendAsync(request)).StatusCode);
         }
+    }
+
+    [Fact]
+    public async Task Streams_RequestsReadOnly_SeesFullList_ButOpensOnlyOwnDetail()
+    {
+        await using Bundle b = await CreateBundleAsync();
+        const string password = "streams readonly password";
+        HttpResponseMessage created = await b.Client.PostAsJsonAsync("/api/users", new
+        {
+            name = "Stream Reader",
+            dashboardLoginEnabled = true,
+            dashboardUsername = "streams.readonly",
+            dashboardPassword = password,
+            dashboardRole = "requestsReadOnly",
+        });
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
+        using JsonDocument createdDoc = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+        int ownerId = createdDoc.RootElement.GetProperty("id").GetInt32();
+        ProxyUser admin = b.Database.LoadProxyUsers().Single(u => u.DashboardUsername == DashboardTestSession.AdminUsername);
+
+        // One completed stream owned by the reader, one by the admin.
+        string mine;
+        string theirs;
+        using (StreamMonitorSession own = b.Controller.StreamMonitor.Begin(
+            new RequestLog { Timestamp = DateTime.Now, Method = "POST", OllamaPath = "/api/chat", Model = "mine", StatusCode = 200, Status = RequestStatus.Success, UserId = ownerId },
+            StreamKind.Ollama))
+        {
+            mine = own.RequestId;
+        }
+        using (StreamMonitorSession other = b.Controller.StreamMonitor.Begin(
+            new RequestLog { Timestamp = DateTime.Now, Method = "POST", OllamaPath = "/api/chat", Model = "theirs", StatusCode = 200, Status = RequestStatus.Success, UserId = admin.Id },
+            StreamKind.Sse))
+        {
+            theirs = other.RequestId;
+        }
+
+        HttpResponseMessage login = await b.Anonymous.PostAsJsonAsync("/api/auth/login",
+            new { username = "streams.readonly", password });
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        string cookie = login.Headers.GetValues("Set-Cookie").Single().Split(';', 2)[0];
+
+        // The list shows every stream regardless of owner.
+        using HttpRequestMessage list = new(HttpMethod.Get, "/api/streams");
+        list.Headers.Add("Cookie", cookie);
+        using JsonDocument listDoc = JsonDocument.Parse(await (await b.Anonymous.SendAsync(list)).Content.ReadAsStringAsync());
+        Assert.Equal(2, listDoc.RootElement.GetProperty("history").GetArrayLength());
+
+        // Detail opens for the reader's own stream, 404s for the admin's.
+        using HttpRequestMessage ownDetail = new(HttpMethod.Get, $"/api/streams/detail?id={mine}");
+        ownDetail.Headers.Add("Cookie", cookie);
+        Assert.Equal(HttpStatusCode.OK, (await b.Anonymous.SendAsync(ownDetail)).StatusCode);
+
+        using HttpRequestMessage otherDetail = new(HttpMethod.Get, $"/api/streams/detail?id={theirs}");
+        otherDetail.Headers.Add("Cookie", cookie);
+        Assert.Equal(HttpStatusCode.NotFound, (await b.Anonymous.SendAsync(otherDetail)).StatusCode);
     }
 
     [Fact]
