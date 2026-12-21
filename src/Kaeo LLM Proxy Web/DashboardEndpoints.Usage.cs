@@ -110,6 +110,22 @@ internal static partial class DashboardEndpoints
                             totalTokens = g.Sum(r => r.TotalTokens),
                             cachedPromptTokens = g.Sum(r => r.CachedPromptTokens),
                             averagePromptTokensPerSecond = AveragePromptTokensPerSecond(g),
+                            // Per-model breakdown for the dashboard's expandable user row, grouped the
+                            // same way BuildDays groups a single day.
+                            models = g.GroupBy(r => r.Model)
+                                .Select(mg => new
+                                {
+                                    model = mg.Key,
+                                    requests = mg.Sum(r => r.Requests),
+                                    promptTokens = mg.Sum(r => r.PromptTokens),
+                                    completionTokens = mg.Sum(r => r.CompletionTokens),
+                                    totalTokens = mg.Sum(r => r.TotalTokens),
+                                    cachedPromptTokens = mg.Sum(r => r.CachedPromptTokens),
+                                    reasoningTokens = mg.Sum(r => r.ReasoningTokens),
+                                    averagePromptTokensPerSecond = AveragePromptTokensPerSecond(mg),
+                                })
+                                .OrderByDescending(m => m.totalTokens)
+                                .ToList(),
                         })
                         .OrderByDescending(u => u.totalTokens)
                         .ToList(),

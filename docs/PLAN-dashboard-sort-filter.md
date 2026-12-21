@@ -1,8 +1,9 @@
 # Plan: Sortable Tables, Usage Row-Details, Models Filter, Reasoning-Effort Dialog
 
-> **Status: FOR REVIEW — no code changes yet.** All work is in the web dashboard
+> **Status: IMPLEMENTED.** All work is in the web dashboard
 > (`wwwroot/js/app.js`, `wwwroot/index.html`, `wwwroot/css/app.css`) plus one small backend
-> addition in `DashboardEndpoints.Usage.cs`. The Windows GUI is the reference for the
+> addition in `DashboardEndpoints.Usage.cs` (per-user `models[]` breakdown, covered by
+> `Usage_ByUser_IncludesPerModelBreakdown`). The Windows GUI is the reference for the
 > reasoning-effort dialog behavior and is otherwise unchanged.
 
 ---

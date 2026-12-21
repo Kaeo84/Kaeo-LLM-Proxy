@@ -857,6 +857,34 @@ public sealed class WebDashboardEndpointTests
     }
 
     [Fact]
+    public async Task Usage_ByUser_IncludesPerModelBreakdown()
+    {
+        await using Bundle b = await CreateBundleAsync();
+        HttpResponseMessage created = await b.Client.PostAsJsonAsync("/api/users", new { name = "Multi Model" });
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
+        using JsonDocument createdDoc = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+        int userId = createdDoc.RootElement.GetProperty("id").GetInt32();
+
+        DateTime today = DateTime.Today.AddHours(9);
+        SeedUsage(b.Database, today, "big", userId, 100, 40, 140, cached: 20);
+        SeedUsage(b.Database, today, "small", userId, 10, 5, 15);
+
+        using JsonDocument doc = JsonDocument.Parse(await b.Client.GetStringAsync("/api/usage"));
+        JsonElement row = Assert.Single(doc.RootElement.GetProperty("byUser").EnumerateArray(),
+            u => u.GetProperty("userId").GetInt32() == userId);
+        Assert.Equal(155, row.GetProperty("totalTokens").GetInt64());
+
+        // The expandable user row reads this per-model breakdown; it is ordered by totalTokens desc.
+        JsonElement[] models = [.. row.GetProperty("models").EnumerateArray()];
+        Assert.Equal(2, models.Length);
+        Assert.Equal("big", models[0].GetProperty("model").GetString());
+        Assert.Equal(140, models[0].GetProperty("totalTokens").GetInt64());
+        Assert.Equal(20, models[0].GetProperty("cachedPromptTokens").GetInt64());
+        Assert.Equal("small", models[1].GetProperty("model").GetString());
+        Assert.Equal(15, models[1].GetProperty("totalTokens").GetInt64());
+    }
+
+    [Fact]
     public async Task Usage_Admin_ScopesByUser_FiltersByModel_AndBucketsByMonth()
     {
         await using Bundle b = await CreateBundleAsync();

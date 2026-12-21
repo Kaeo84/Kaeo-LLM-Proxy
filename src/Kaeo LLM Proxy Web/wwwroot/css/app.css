@@ -671,4 +671,12 @@ fieldset.group legend { font-weight: 700; padding: 0 6px; }
 .by-day-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .by-day-head h2 { margin-bottom: 8px; }
 .by-day-view { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-muted); }
+
+/* ---- sortable table headers ---- */
+th.sortable { cursor: pointer; user-select: none; }
+th.sortable:hover { color: var(--fg); }
+th.sort-asc, th.sort-desc { color: var(--fg); }
+.sort-caret { color: var(--accent); font-size: 10px; }
+/* The Models toolbar filter box; .toolbar label already lays out the label + input. */
+.mapping-filter input { min-width: 200px; }
 .by-day-view select { padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-panel); color: inherit; }

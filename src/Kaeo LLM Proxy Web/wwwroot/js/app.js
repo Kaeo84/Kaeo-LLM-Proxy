@@ -64,6 +64,64 @@
         try { return JSON.stringify(JSON.parse(text), null, 2); } catch (e) { return text; }
     }
 
+    // ------------------------------------------------------------------ sortable tables
+    // A column descriptor is { key, label, type: 'num'|'text'|'date'|'bool', get(row),
+    // defaultDir?, num?, cls? }. The caller keeps the live { key, dir } in its own variable so a
+    // poll re-render preserves the user's choice, and re-renders its body from sortRows() when the
+    // header is clicked. A null key means "server order" (no sort), which is how a table whose
+    // default is not a single-column sort (Traffic's source order, the Models scoped order) keeps
+    // today's layout until the user clicks.
+    function sortComparator(col) {
+        return function (a, b) {
+            var av = col.get(a), bv = col.get(b);
+            var an = av === null || av === undefined || av === '';
+            var bn = bv === null || bv === undefined || bv === '';
+            if (an && bn) return 0;
+            if (an) return 1;   // empties sort last in both directions
+            if (bn) return -1;
+            if (col.type === 'num') return Number(av) - Number(bv);
+            if (col.type === 'date') return Date.parse(av) - Date.parse(bv);
+            if (col.type === 'bool') return (av ? 1 : 0) - (bv ? 1 : 0);
+            return String(av).localeCompare(String(bv), undefined, { sensitivity: 'base' });
+        };
+    }
+
+    function sortRows(rows, columns, state) {
+        var list = rows.slice();
+        if (!state || !state.key) return list;
+        var col = null;
+        columns.forEach(function (c) { if (c.key === state.key) col = c; });
+        if (!col) return list;
+        var cmp = sortComparator(col);
+        var dir = state.dir === 'asc' ? 1 : -1;
+        return list.sort(function (a, b) { return cmp(a, b) * dir; });
+    }
+
+    // Builds a clickable header row into $tr. Clicking a header sets state = { key, dir } (first
+    // click uses the column's defaultDir, a second click on the same column flips it) and calls
+    // onChange() to re-render the body. A caret marks the active column.
+    function renderSortableHead($tr, columns, state, onChange) {
+        $tr.empty();
+        columns.forEach(function (col) {
+            var $th = $('<th>').attr('data-key', col.key).text(col.label);
+            if (col.num) $th.addClass('num');
+            if (col.cls) $th.addClass(col.cls);
+            // A column with no key is a plain, non-sortable header (the expand caret, the Share bar).
+            if (!col.key) { $tr.append($th); return; }
+            $th.addClass('sortable');
+            if (state && state.key === col.key) {
+                $th.addClass(state.dir === 'asc' ? 'sort-asc' : 'sort-desc');
+                $th.append($('<span class="sort-caret">').text(state.dir === 'asc' ? ' \u25b2' : ' \u25bc'));
+            }
+            $th.on('click', function () {
+                if (state.key === col.key) state.dir = state.dir === 'asc' ? 'desc' : 'asc';
+                else { state.key = col.key; state.dir = col.defaultDir || 'asc'; }
+                onChange();
+            });
+            $tr.append($th);
+        });
+    }
+
     // ------------------------------------------------------------------ toasts
     function toast(message, isError) {
         var $t = $('<div class="toast">').toggleClass('error', !!isError).text(message);
@@ -607,6 +665,20 @@
     // deliberately absent — a rate over a 12-hour window says nothing; the Recent traffic card
     // covers live rates.
     var TRAFFIC_SOURCES = { proxy: 'Proxy', mcp: 'MCP', nonProxied: 'Non-proxied', web: 'Web/API' };
+    // Default key null keeps today's fixed source order (Proxy/MCP/Non-proxied/Web) until a header
+    // is clicked; numeric columns default to descending on first click.
+    var trafficSort = { key: null, dir: 'desc' };
+    var TRAFFIC_COLUMNS = [
+        { key: 'source', label: 'Source', type: 'text', get: function (r) { return TRAFFIC_SOURCES[r.source] || r.source; } },
+        { key: 'requests', label: 'Requests', type: 'num', num: true, defaultDir: 'desc', get: function (r) { return r.requests || 0; } },
+        { key: 'errors', label: 'Errors', type: 'num', num: true, defaultDir: 'desc', get: function (r) { return r.errors || 0; } },
+        { key: 'errorPct', label: 'Error %', type: 'num', num: true, defaultDir: 'desc', get: function (r) { return (r.requests || 0) > 0 ? (r.errors || 0) / r.requests : 0; } },
+        { key: 'promptTokens', label: 'Prompt tokens', type: 'num', num: true, defaultDir: 'desc', get: function (r) { return r.promptTokens || 0; } },
+        { key: 'completionTokens', label: 'Completion tokens', type: 'num', num: true, defaultDir: 'desc', get: function (r) { return r.completionTokens || 0; } },
+        { key: 'totalTokens', label: 'Total tokens', type: 'num', num: true, defaultDir: 'desc', get: function (r) { return r.totalTokens || 0; } },
+        { key: 'avgMs', label: 'Avg ms', type: 'num', num: true, defaultDir: 'desc', get: function (r) { return r.averageDurationMs || 0; } },
+        { key: 'avgCps', label: 'Avg C tok/s', type: 'num', num: true, defaultDir: 'desc', get: function (r) { return r.averageCompletionTokensPerSecond || 0; } }
+    ];
 
     function renderTraffic(traffic) {
         var $wrap = $('#stats-tables').empty();
@@ -614,12 +686,11 @@
             $wrap.append($('<p class="muted">').text('Traffic history is unavailable right now.'));
             return;
         }
-        var $table = $('<table class="traffic-table">').append($('<thead>').append($('<tr>')
-            .append('<th>Source</th><th class="num">Requests</th><th class="num">Errors</th><th class="num">Error %</th>'
-                + '<th class="num">Prompt tokens</th><th class="num">Completion tokens</th><th class="num">Total tokens</th>'
-                + '<th class="num">Avg ms</th><th class="num">Avg C tok/s</th>')));
+        var $table = $('<table class="traffic-table">');
+        var $head = $('<thead>').append($('<tr>'));
+        renderSortableHead($head.children('tr'), TRAFFIC_COLUMNS, trafficSort, function () { renderTraffic(traffic); });
         var $tbody = $('<tbody>');
-        (traffic.sources || []).forEach(function (row) {
+        sortRows(traffic.sources || [], TRAFFIC_COLUMNS, trafficSort).forEach(function (row) {
             var requests = row.requests || 0;
             var errors = row.errors || 0;
             $tbody.append($('<tr>')
@@ -633,7 +704,7 @@
                 .append($('<td class="num">').text((row.averageDurationMs || 0).toFixed(0)))
                 .append($('<td class="num">').text((row.averageCompletionTokensPerSecond || 0).toFixed(1))));
         });
-        $wrap.append($('<div class="table-wrap">').append($table.append($tbody)));
+        $wrap.append($('<div class="table-wrap">').append($table.append($head).append($tbody)));
     }
 
     // ------------------------------------------------------------------ heartbeat section
@@ -653,15 +724,24 @@
         return isNaN(d.getTime()) ? '—' : d.toLocaleString();
     }
 
-    // Newest-first ordering with a model-name tiebreak, matching the Windows grids.
-    function heartbeatSortDesc(field) {
-        return function (a, b) {
-            var at = a[field] ? Date.parse(a[field]) : 0;
-            var bt = b[field] ? Date.parse(b[field]) : 0;
-            if (at !== bt) return bt - at;
-            return String(a.model).localeCompare(String(b.model), undefined, { sensitivity: 'base' });
-        };
-    }
+    // Default sorts match the old heartbeatSortDesc (newest ping / keep-alive first).
+    var heartbeatPingSort = { key: 'lastPingUtc', dir: 'desc' };
+    var heartbeatKaSort = { key: 'lastKeepAliveUtc', dir: 'desc' };
+    var HEARTBEAT_PING_COLUMNS = [
+        { key: 'model', label: 'Model', type: 'text', get: function (r) { return r.model; } },
+        { key: 'pingEnabled', label: 'Enabled', type: 'bool', get: function (r) { return r.pingEnabled; } },
+        { key: 'lastStatus', label: 'Last status', type: 'text', get: function (r) { return r.lastStatus; } },
+        { key: 'pings', label: 'Pings', type: 'num', num: true, defaultDir: 'desc', get: function (r) { return r.pings || 0; } },
+        { key: 'pingFailures', label: 'Failures', type: 'num', num: true, defaultDir: 'desc', get: function (r) { return r.pingFailures || 0; } },
+        { key: 'lastPingUtc', label: 'Last ping', type: 'date', defaultDir: 'desc', get: function (r) { return r.lastPingUtc; } },
+        { key: 'lastError', label: 'Last error', type: 'text', get: function (r) { return r.lastError; } }
+    ];
+    var HEARTBEAT_KA_COLUMNS = [
+        { key: 'model', label: 'Model', type: 'text', get: function (r) { return r.model; } },
+        { key: 'keepAliveEnabled', label: 'Enabled', type: 'bool', get: function (r) { return r.keepAliveEnabled; } },
+        { key: 'keepAlivesSent', label: 'Keep-alives sent', type: 'num', num: true, defaultDir: 'desc', get: function (r) { return r.keepAlivesSent || 0; } },
+        { key: 'lastKeepAliveUtc', label: 'Last keep-alive', type: 'date', defaultDir: 'desc', get: function (r) { return r.lastKeepAliveUtc; } }
+    ];
 
     function renderHeartbeats(data) {
         data = data || {};
@@ -691,11 +771,11 @@
         var $wrap = $('#heartbeat-grids').empty();
 
         // Heartbeat pings grid — "is the model up?"
-        var $pings = $('<table>').append($('<thead>').append($('<tr>')
-            .append('<th>Model</th><th>Enabled</th><th>Last status</th><th class="num">Pings</th>'
-                + '<th class="num">Failures</th><th>Last ping</th><th>Last error</th>')));
+        var $pings = $('<table>');
+        var $pingsHead = $('<thead>').append($('<tr>'));
+        renderSortableHead($pingsHead.children('tr'), HEARTBEAT_PING_COLUMNS, heartbeatPingSort, function () { renderHeartbeats(data); });
         var $pingsBody = $('<tbody>');
-        rows.slice().sort(heartbeatSortDesc('lastPingUtc')).forEach(function (row) {
+        sortRows(rows, HEARTBEAT_PING_COLUMNS, heartbeatPingSort).forEach(function (row) {
             // Mirrors the Windows colouring: a model that has only ever failed is the one that
             // needs attention, so it gets the error colour; a disabled model stays greyed out.
             var failing = row.pingFailures > 0 && !row.pings;
@@ -711,13 +791,14 @@
                 .append($('<td class="truncate">').attr('title', row.lastError || '').text(row.lastError || '—')));
         });
         $wrap.append($('<h3>').text('Heartbeat pings (is the model up?)'))
-            .append($('<div class="table-wrap">').append($pings.append($pingsBody)));
+            .append($('<div class="table-wrap">').append($pings.append($pingsHead).append($pingsBody)));
 
         // SSE keep-alive grid — frames sent to hold streaming chat sessions open.
-        var $ka = $('<table>').append($('<thead>').append($('<tr>')
-            .append('<th>Model</th><th>Enabled</th><th class="num">Keep-alives sent</th><th>Last keep-alive</th>')));
+        var $ka = $('<table>');
+        var $kaHead = $('<thead>').append($('<tr>'));
+        renderSortableHead($kaHead.children('tr'), HEARTBEAT_KA_COLUMNS, heartbeatKaSort, function () { renderHeartbeats(data); });
         var $kaBody = $('<tbody>');
-        rows.slice().sort(heartbeatSortDesc('lastKeepAliveUtc')).forEach(function (row) {
+        sortRows(rows, HEARTBEAT_KA_COLUMNS, heartbeatKaSort).forEach(function (row) {
             $kaBody.append($('<tr>')
                 .toggleClass('muted-row', !row.keepAliveEnabled)
                 .append($('<td>').text(row.model))
@@ -726,7 +807,7 @@
                 .append($('<td>').text(fmtHeartbeatTime(row.lastKeepAliveUtc))));
         });
         $wrap.append($('<h3>').text('SSE keep-alives (streaming sessions held open)'))
-            .append($('<div class="table-wrap">').append($ka.append($kaBody)));
+            .append($('<div class="table-wrap">').append($ka.append($kaHead).append($kaBody)));
 
         if (!rows.length) {
             $wrap.append($('<p class="muted">').text('No models are configured yet, so there is nothing to heartbeat.'));
@@ -1348,44 +1429,84 @@
         updateMappingButtons();
     }
 
+    // Default key null keeps today's server (scoped) order until a header is clicked. mappingFilter
+    // is a case-insensitive substring matched against every displayed column value.
+    var mappingSort = { key: null, dir: 'asc' };
+    var mappingFilter = '';
+    var MAPPING_COLUMNS = [
+        { key: 'isEnabled', label: 'Enabled', type: 'bool', get: function (m) { return m.isEnabled; } },
+        { key: 'proxyName', label: 'Proxy name', type: 'text', get: function (m) { return m.OllamaName; } },
+        { key: 'upstreamModel', label: 'Upstream model', type: 'text', get: function (m) { return m.LlamaCppName; } },
+        { key: 'instructionSet', label: 'Instruction set', type: 'text', get: function (m) { return m.instructionSetName; } },
+        { key: 'type', label: 'Type', type: 'text', get: function (m) { return upstreamTypeName(m.upstreamType); } },
+        { key: 'credential', label: 'Credential', type: 'text', get: function (m) { return m.credentialName; } },
+        { key: 'hidden', label: 'Hidden', type: 'bool', get: function (m) { return m.hidden; } },
+        { key: 'auto', label: 'Auto', type: 'text', get: function (m) { return m.autoManaged ? (m.autoDisabledUtc ? 'off' : 'yes') : ''; } }
+    ];
+
+    // The text a filter row-match runs against: every column's displayed value, lower-cased.
+    function mappingSearchText(m) {
+        return [
+            m.isEnabled ? 'yes' : 'no',
+            m.OllamaName || '', m.LlamaCppName || '', m.instructionSetName || '',
+            upstreamTypeName(m.upstreamType), m.credentialName || '',
+            m.hidden ? 'yes' : 'no',
+            m.autoManaged ? (m.autoDisabledUtc ? 'off' : 'yes') : ''
+        ].join(' \u0001 ').toLowerCase();
+    }
+
     function loadMappings() {
         api('GET', '/api/mappings').then(function (list) {
             mappingCache = list || [];
             if (!findMapping(selectedMappingId)) selectedMappingId = null;
-
-            var $tbody = $('#mapping-table tbody').empty();
-            if (!mappingCache.length) {
-                $tbody.append($('<tr>').append($('<td colspan="8" class="muted">').text('No model mappings yet.')));
-                updateMappingButtons();
-                return;
-            }
-            mappingCache.forEach(function (m) {
-                var model = m.LlamaCppName || '';
-                var $auto = $('<td>');
-                if (m.autoManaged) {
-                    // The title carries why discovery turned it off, which is otherwise invisible.
-                    $auto.append($('<span class="pill">')
-                        .addClass(m.autoDisabledUtc ? 'warn' : 'ok')
-                        .attr('title', m.autoDisabledReason || 'Watched by model auto-management.')
-                        .text(m.autoDisabledUtc ? 'off' : 'yes'));
-                } else {
-                    $auto.text('\u2014');
-                }
-                $tbody.append($('<tr>')
-                    .attr('data-id', m.id)
-                    .toggleClass('selected', m.id === selectedMappingId)
-                    .append($('<td>').append($('<span class="pill">').addClass(m.isEnabled ? 'ok' : '').text(m.isEnabled ? 'yes' : 'no')))
-                    .append($('<td class="truncate">').attr('title', m.OllamaName || '').text(truncateText(m.OllamaName, UPSTREAM_MODEL_MAX_CHARS)))
-                    .append($('<td class="truncate">').attr('title', model).text(truncateText(model, UPSTREAM_MODEL_MAX_CHARS)))
-                    .append($('<td>').text(m.instructionSetName || '\u2014'))
-                    .append($('<td>').text(upstreamTypeName(m.upstreamType)))
-                    .append($('<td>').text(m.credentialName || '\u2014'))
-                    .append($('<td>').text(m.hidden ? 'yes' : 'no'))
-                    .append($auto));
-            });
-            updateMappingButtons();
+            renderMappingRows();
         });
         loadDiscoveryStatus();
+    }
+
+    // Applies the filter and sort to mappingCache and rebuilds the grid. Also re-renders the header
+    // so the active sort caret stays correct; called on load, filter input, and header clicks.
+    function renderMappingRows() {
+        var $table = $('#mapping-table');
+        renderSortableHead($table.find('thead tr'), MAPPING_COLUMNS, mappingSort, renderMappingRows);
+
+        var q = mappingFilter.trim().toLowerCase();
+        var rows = sortRows(
+            mappingCache.filter(function (m) { return !q || mappingSearchText(m).indexOf(q) >= 0; }),
+            MAPPING_COLUMNS, mappingSort);
+
+        var $tbody = $table.find('tbody').empty();
+        if (!rows.length) {
+            $tbody.append($('<tr>').append($('<td colspan="8" class="muted">')
+                .text(mappingCache.length ? 'No models match the filter.' : 'No model mappings yet.')));
+            updateMappingButtons();
+            return;
+        }
+        rows.forEach(function (m) {
+            var model = m.LlamaCppName || '';
+            var $auto = $('<td>');
+            if (m.autoManaged) {
+                // The title carries why discovery turned it off, which is otherwise invisible.
+                $auto.append($('<span class="pill">')
+                    .addClass(m.autoDisabledUtc ? 'warn' : 'ok')
+                    .attr('title', m.autoDisabledReason || 'Watched by model auto-management.')
+                    .text(m.autoDisabledUtc ? 'off' : 'yes'));
+            } else {
+                $auto.text('\u2014');
+            }
+            $tbody.append($('<tr>')
+                .attr('data-id', m.id)
+                .toggleClass('selected', m.id === selectedMappingId)
+                .append($('<td>').append($('<span class="pill">').addClass(m.isEnabled ? 'ok' : '').text(m.isEnabled ? 'yes' : 'no')))
+                .append($('<td class="truncate">').attr('title', m.OllamaName || '').text(truncateText(m.OllamaName, UPSTREAM_MODEL_MAX_CHARS)))
+                .append($('<td class="truncate">').attr('title', model).text(truncateText(model, UPSTREAM_MODEL_MAX_CHARS)))
+                .append($('<td>').text(m.instructionSetName || '\u2014'))
+                .append($('<td>').text(upstreamTypeName(m.upstreamType)))
+                .append($('<td>').text(m.credentialName || '\u2014'))
+                .append($('<td>').text(m.hidden ? 'yes' : 'no'))
+                .append($auto));
+        });
+        updateMappingButtons();
     }
 
     function describeDiscovery(result) {
@@ -1768,9 +1889,27 @@
         var $thinking = section('Thinking and reasoning');
         var $enableThinkingCompatibility = boolField($thinking, 'Thinking compatibility', base.enableThinkingCompatibility, true, 'Advertise thinking/reasoning support in stub responses.');
         var $thinkingMode = selectField($thinking, 'Thinking mode', THINKING_MODES, base.thinkingMode, 0, 'How upstream reasoning text is transformed before it reaches the client.');
-        var $reasoningEffort = field($thinking, 'Reasoning effort value', $('<input type="text">').val(base.reasoningEffort || ''), 'Value injected when the priority is "Proxy value wins", e.g. "medium".');
         var $reasoningEffortPriority = selectField($thinking, 'Reasoning effort priority', SAMPLING_PRIORITIES, base.reasoningEffortPriority, 0);
-        var $reasoningEffortValues = field($thinking, 'Allowed effort values (comma-separated)', $('<input type="text">').val(listToText(base.reasoningEffortValues)), 'Client-sent values outside this list are clamped to the nearest allowed value.');
+        var $reasoningEffortValues = field($thinking, 'Allowed effort values (comma-separated)', $('<input type="text">').val(listToText(base.reasoningEffortValues)), 'Values this model supports, in priority order (highest first). Client values outside the list are clamped to the nearest allowed value.');
+        // The selected value is editable — the datalist offers the allowed values as suggestions, so a
+        // stored value not in the list survives. Mirrors the Windows combo's editable DropDown style.
+        var $effortSuggest = $('<datalist>').attr('id', 'reasoning-effort-suggestions');
+        var $reasoningEffort = field($thinking, 'Selected effort value',
+            $('<input type="text" list="reasoning-effort-suggestions">').val(base.reasoningEffort || ''),
+            'The reasoning_effort sent upstream when priority is "Proxy value wins". Leave empty to send nothing.');
+        $reasoningEffort.after($effortSuggest);
+        function populateEffortSuggestions() {
+            var seen = {};
+            $effortSuggest.empty();
+            textToList($reasoningEffortValues.val()).forEach(function (v) {
+                var k = v.toLowerCase();
+                if (seen[k]) return;
+                seen[k] = true;
+                $('<option>').val(v).appendTo($effortSuggest);
+            });
+        }
+        populateEffortSuggestions();
+        $reasoningEffortValues.on('input', populateEffortSuggestions);
         var formatValue = base.reasoningEffortFormat === undefined || base.reasoningEffortFormat === null ? 1 : base.reasoningEffortFormat;
         var $formatBox = $('<div class="check-row">');
         var $formatChecks = REASONING_EFFORT_FORMATS.map(function (pair) {
@@ -1779,6 +1918,16 @@
             return $cb;
         });
         field($thinking, 'Reasoning effort wire formats', $formatBox, 'How an injected effort value is written into the upstream request; providers disagree on the shape.');
+        // Only "Proxy value wins" injects an effort value, so the values box, the selected value, and
+        // the wire formats are editable only then (matching the Windows dialog).
+        function updateReasoningEffortStates() {
+            var enabled = $reasoningEffortPriority.val() === '1';
+            $reasoningEffortValues.prop('disabled', !enabled);
+            $reasoningEffort.prop('disabled', !enabled);
+            $formatChecks.forEach(function ($cb) { $cb.prop('disabled', !enabled); });
+        }
+        $reasoningEffortPriority.on('change', updateReasoningEffortStates);
+        updateReasoningEffortStates();
 
         // ── Sampling ──
         var $sampling = section('Sampling');
@@ -2891,17 +3040,94 @@
         return value > 0 ? Number(value).toFixed(digits === undefined ? 1 : digits) : '\u2014';
     }
 
+    // Usage table sort state. Defaults reproduce today's server order (by-user/by-model totalTokens
+    // desc, days by day asc), so the first paint is unchanged; clicking a header takes over.
+    var usageByUserSort = { key: 'totalTokens', dir: 'desc' };
+    var usageDaySort = { key: 'day', dir: 'asc' };
+    var usageDayModelSort = { key: 'totalTokens', dir: 'desc' };
+    var usageDayUserSort = { key: 'totalTokens', dir: 'desc' };
+
+    function cacheRatio(o) { return o.promptTokens ? (o.cachedPromptTokens || 0) / o.promptTokens : null; }
+
+    var USAGE_BYUSER_COLUMNS = [
+        { label: '', cls: 'usage-caret' },
+        { key: 'name', label: 'User', type: 'text', get: function (u) { return u.name; } },
+        { key: 'requests', label: 'Requests', type: 'num', num: true, defaultDir: 'desc', get: function (u) { return u.requests || 0; } },
+        { key: 'promptTokens', label: 'Prompt', type: 'num', num: true, defaultDir: 'desc', get: function (u) { return u.promptTokens || 0; } },
+        { key: 'completionTokens', label: 'Completion', type: 'num', num: true, defaultDir: 'desc', get: function (u) { return u.completionTokens || 0; } },
+        { key: 'totalTokens', label: 'Total', type: 'num', num: true, defaultDir: 'desc', get: function (u) { return u.totalTokens || 0; } },
+        { key: 'avgP', label: 'Avg P tok/s', type: 'num', num: true, defaultDir: 'desc', get: function (u) { return u.averagePromptTokensPerSecond || 0; } },
+        { key: 'cacheHit', label: 'Cache hit', type: 'num', num: true, defaultDir: 'desc', get: cacheRatio },
+        { label: 'Share', cls: 'usage-share-col' }
+    ];
+    var USAGE_DAY_COLUMNS = [
+        { label: '', cls: 'usage-caret' },
+        { key: 'day', label: 'Day', type: 'text', defaultDir: 'asc', get: function (d) { return d.day; } },
+        { key: 'requests', label: 'Requests', type: 'num', num: true, defaultDir: 'desc', get: function (d) { return d.requests || 0; } },
+        { key: 'promptTokens', label: 'Prompt', type: 'num', num: true, defaultDir: 'desc', get: function (d) { return d.promptTokens || 0; } },
+        { key: 'completionTokens', label: 'Completion', type: 'num', num: true, defaultDir: 'desc', get: function (d) { return d.completionTokens || 0; } },
+        { key: 'totalTokens', label: 'Total', type: 'num', num: true, defaultDir: 'desc', get: function (d) { return d.totalTokens || 0; } },
+        { key: 'avgP', label: 'Avg P tok/s', type: 'num', num: true, defaultDir: 'desc', get: function (d) { return d.averagePromptTokensPerSecond || 0; } },
+        { key: 'cacheHit', label: 'Cache hit', type: 'num', num: true, defaultDir: 'desc', get: cacheRatio }
+    ];
+    var USAGE_DAY_MODEL_COLUMNS = [
+        { key: 'model', label: 'Model', type: 'text', get: function (m) { return m.model; } },
+        { key: 'requests', label: 'Requests', type: 'num', num: true, defaultDir: 'desc', get: function (m) { return m.requests || 0; } },
+        { key: 'promptTokens', label: 'Prompt', type: 'num', num: true, defaultDir: 'desc', get: function (m) { return m.promptTokens || 0; } },
+        { key: 'completionTokens', label: 'Completion', type: 'num', num: true, defaultDir: 'desc', get: function (m) { return m.completionTokens || 0; } },
+        { key: 'totalTokens', label: 'Total', type: 'num', num: true, defaultDir: 'desc', get: function (m) { return m.totalTokens || 0; } },
+        { key: 'cachedPromptTokens', label: 'Cached prompt', type: 'num', num: true, defaultDir: 'desc', get: function (m) { return m.cachedPromptTokens || 0; } },
+        { key: 'avgP', label: 'Avg P tok/s', type: 'num', num: true, defaultDir: 'desc', get: function (m) { return m.averagePromptTokensPerSecond || 0; } },
+        { key: 'cacheHit', label: 'Cache hit', type: 'num', num: true, defaultDir: 'desc', get: cacheRatio },
+        { key: 'reasoningTokens', label: 'Reasoning', type: 'num', num: true, defaultDir: 'desc', get: function (m) { return m.reasoningTokens || 0; } }
+    ];
+    var USAGE_DAY_USER_COLUMNS = [
+        { key: 'name', label: 'User', type: 'text', get: function (u) { return u.name; } },
+        { key: 'requests', label: 'Requests', type: 'num', num: true, defaultDir: 'desc', get: function (u) { return u.requests || 0; } },
+        { key: 'promptTokens', label: 'Prompt', type: 'num', num: true, defaultDir: 'desc', get: function (u) { return u.promptTokens || 0; } },
+        { key: 'completionTokens', label: 'Completion', type: 'num', num: true, defaultDir: 'desc', get: function (u) { return u.completionTokens || 0; } },
+        { key: 'totalTokens', label: 'Total', type: 'num', num: true, defaultDir: 'desc', get: function (u) { return u.totalTokens || 0; } },
+        { key: 'avgP', label: 'Avg P tok/s', type: 'num', num: true, defaultDir: 'desc', get: function (u) { return u.averagePromptTokensPerSecond || 0; } },
+        { key: 'cacheHit', label: 'Cache hit', type: 'num', num: true, defaultDir: 'desc', get: cacheRatio }
+    ];
+
+    // One inner-breakdown row: a model row (9 cells) or a user row (7 cells).
+    function usageModelRow(m) {
+        return $('<tr>')
+            .append($('<td>').text(m.model))
+            .append($('<td class="num">').text(fmt(m.requests)))
+            .append($('<td class="num">').text(fmt(m.promptTokens)))
+            .append($('<td class="num">').text(fmt(m.completionTokens)))
+            .append($('<td class="num">').text(fmt(m.totalTokens)))
+            .append($('<td class="num">').text(fmt(m.cachedPromptTokens)))
+            .append($('<td class="num">').text(fmtPromptSpeed(m.averagePromptTokensPerSecond)))
+            .append($('<td class="num">').text(cacheHit(m.cachedPromptTokens, m.promptTokens)))
+            .append($('<td class="num">').text(fmt(m.reasoningTokens)));
+    }
+    function usageUserRow(u) {
+        return $('<tr>')
+            .append($('<td>').text(u.name))
+            .append($('<td class="num">').text(fmt(u.requests)))
+            .append($('<td class="num">').text(fmt(u.promptTokens)))
+            .append($('<td class="num">').text(fmt(u.completionTokens)))
+            .append($('<td class="num">').text(fmt(u.totalTokens)))
+            .append($('<td class="num">').text(fmtPromptSpeed(u.averagePromptTokensPerSecond)))
+            .append($('<td class="num">').text(cacheHit(u.cachedPromptTokens, u.promptTokens)));
+    }
+
     function renderUsageByUser(data) {
         var $wrap = $('#usage-byuser').empty();
         var list = data.byUser || [];
         if (!list.length) { $wrap.append($('<p class="muted">').text('No usage in this range.')); return; }
         var max = Math.max.apply(null, list.map(function (u) { return u.totalTokens; }).concat([1]));
-        var $table = $('<table>').append($('<thead>').append($('<tr>')
-            .append('<th>User</th><th>Requests</th><th>Prompt</th><th>Completion</th><th>Total</th><th>Avg P tok/s</th><th>Cache hit</th><th class="usage-share-col">Share</th>')));
+        var $table = $('<table class="usage-byuser-table">');
+        var $head = $('<thead>').append($('<tr>'));
+        renderSortableHead($head.children('tr'), USAGE_BYUSER_COLUMNS, usageByUserSort, function () { renderUsageByUser(data); });
         var $tbody = $('<tbody>');
-        list.forEach(function (u) {
+        sortRows(list, USAGE_BYUSER_COLUMNS, usageByUserSort).forEach(function (u) {
             var pct = Math.round(u.totalTokens / max * 100);
-            $tbody.append($('<tr>')
+            var $row = $('<tr class="usage-day-row">')
+                .append($('<td class="usage-caret">').text('\u25b8'))
                 .append($('<td>').text(u.name))
                 .append($('<td class="num">').text(fmt(u.requests)))
                 .append($('<td class="num">').text(fmt(u.promptTokens)))
@@ -2911,23 +3137,50 @@
                 .append($('<td class="num">').text(cacheHit(u.cachedPromptTokens, u.promptTokens)))
                 .append($('<td class="usage-share-col">').append($('<div class="usage-share">')
                     .append($('<div class="usage-share-fill">').css('width', pct + '%')))));
+            // Expandable per-model breakdown for this user (u.models comes from /api/usage).
+            var $detail = $('<tr class="usage-day-detail hidden">').append($('<td colspan="9">'));
+            var $inner = $('<table class="usage-model-table">').append($('<thead>').append($('<tr>')
+                .append('<th>Model</th><th>Requests</th><th>Prompt</th><th>Completion</th><th>Total</th><th>Cached prompt</th><th>Avg P tok/s</th><th>Cache hit</th><th>Reasoning</th>')));
+            var $innerBody = $('<tbody>');
+            var models = u.models || [];
+            if (models.length) models.forEach(function (m) { $innerBody.append(usageModelRow(m)); });
+            else $innerBody.append($('<tr>').append($('<td colspan="9" class="muted">').text('No model breakdown in this range.')));
+            $detail.find('td').append($inner.append($innerBody));
+            $row.on('click', function () {
+                var wasOpen = !$detail.hasClass('hidden');
+                $detail.toggleClass('hidden', wasOpen);
+                $row.toggleClass('open', !wasOpen);
+                $row.find('.usage-caret').text(wasOpen ? '\u25b8' : '\u25be');
+            });
+            $tbody.append($row).append($detail);
         });
-        $wrap.append($('<div class="table-wrap">').append($table.append($tbody)));
+        $wrap.append($('<div class="table-wrap">').append($table.append($head).append($tbody)));
     }
 
     function renderUsageDays(data, viewMode) {
-        // Direct child only: the expanded detail rows contain their own model tables, and a
-        // descendant selector would match those tbodies too — jQuery then clones the day rows
-        // into them and the visible copies lose their click handlers.
-        var $tbody = $('#usage-day-table').children('tbody').empty();
+        var $table = $('#usage-day-table');
+        // Remember which days are expanded so a sort re-render keeps them open.
+        var openDays = {};
+        $table.children('tbody').children('tr.usage-day-row.open').each(function () {
+            openDays[$(this).attr('data-day')] = true;
+        });
+
+        var $head = $table.children('thead').children('tr');
+        renderSortableHead($head, USAGE_DAY_COLUMNS, usageDaySort, function () { renderUsageDays(data, viewMode); });
+
+        var $tbody = $table.children('tbody').empty();
         var days = data.days || [];
         if (!days.length) {
             $tbody.append($('<tr>').append($('<td colspan="8" class="muted">').text('No token usage in this range.')));
             return;
         }
         var showUsers = viewMode === 'users';
-        days.forEach(function (d) {
+        var innerColumns = showUsers ? USAGE_DAY_USER_COLUMNS : USAGE_DAY_MODEL_COLUMNS;
+        var innerSort = showUsers ? usageDayUserSort : usageDayModelSort;
+
+        sortRows(days, USAGE_DAY_COLUMNS, usageDaySort).forEach(function (d) {
             var $row = $('<tr class="usage-day-row">')
+                .attr('data-day', d.day)
                 .append($('<td class="usage-caret">').text('\u25b8'))
                 .append($('<td>').text(d.day))
                 .append($('<td class="num">').text(fmt(d.requests)))
@@ -2937,43 +3190,27 @@
                 .append($('<td class="num">').text(fmtPromptSpeed(d.averagePromptTokensPerSecond)))
                 .append($('<td class="num">').text(cacheHit(d.cachedPromptTokens, d.promptTokens)));
             var $detail = $('<tr class="usage-day-detail hidden">').append($('<td colspan="8">'));
-            var $inner = $('<table class="usage-model-table">').append($('<thead>').append($('<tr>')
-                .append(showUsers
-                    ? '<th>User</th><th>Requests</th><th>Prompt</th><th>Completion</th><th>Total</th><th>Avg P tok/s</th><th>Cache hit</th>'
-                    : '<th>Model</th><th>Requests</th><th>Prompt</th><th>Completion</th><th>Total</th><th>Cached prompt</th><th>Avg P tok/s</th><th>Cache hit</th><th>Reasoning</th>')));
-            var $innerBody = $('<tbody>');
-            if (showUsers) {
-                (d.users || []).forEach(function (u) {
-                    $innerBody.append($('<tr>')
-                        .append($('<td>').text(u.name))
-                        .append($('<td class="num">').text(fmt(u.requests)))
-                        .append($('<td class="num">').text(fmt(u.promptTokens)))
-                        .append($('<td class="num">').text(fmt(u.completionTokens)))
-                        .append($('<td class="num">').text(fmt(u.totalTokens)))
-                        .append($('<td class="num">').text(fmtPromptSpeed(u.averagePromptTokensPerSecond)))
-                        .append($('<td class="num">').text(cacheHit(u.cachedPromptTokens, u.promptTokens))));
-                });
-            } else {
-                (d.models || []).forEach(function (m) {
-                    $innerBody.append($('<tr>')
-                        .append($('<td>').text(m.model))
-                        .append($('<td class="num">').text(fmt(m.requests)))
-                        .append($('<td class="num">').text(fmt(m.promptTokens)))
-                        .append($('<td class="num">').text(fmt(m.completionTokens)))
-                        .append($('<td class="num">').text(fmt(m.totalTokens)))
-                        .append($('<td class="num">').text(fmt(m.cachedPromptTokens)))
-                        .append($('<td class="num">').text(fmtPromptSpeed(m.averagePromptTokensPerSecond)))
-                        .append($('<td class="num">').text(cacheHit(m.cachedPromptTokens, m.promptTokens)))
-                        .append($('<td class="num">').text(fmt(m.reasoningTokens))));
-                });
-            }
-            $detail.find('td').append($inner.append($innerBody));
+            var $inner = $('<table class="usage-model-table">').append($('<thead>').append($('<tr>'))).append($('<tbody>'));
+            var innerRows = showUsers ? (d.users || []) : (d.models || []);
+            // The inner breakdown is sortable too; a header click re-renders the whole day table
+            // (open days are restored above), so every breakdown stays consistent.
+            renderSortableHead($inner.children('thead').children('tr'), innerColumns, innerSort, function () { renderUsageDays(data, viewMode); });
+            var $innerBody = $inner.children('tbody').empty();
+            sortRows(innerRows, innerColumns, innerSort).forEach(function (r) {
+                $innerBody.append(showUsers ? usageUserRow(r) : usageModelRow(r));
+            });
+            $detail.find('td').append($inner);
             $row.on('click', function () {
                 var wasOpen = !$detail.hasClass('hidden');
                 $detail.toggleClass('hidden', wasOpen);
                 $row.toggleClass('open', !wasOpen);
                 $row.find('.usage-caret').text(wasOpen ? '\u25b8' : '\u25be');
             });
+            if (openDays[d.day]) {
+                $detail.removeClass('hidden');
+                $row.addClass('open');
+                $row.find('.usage-caret').text('\u25be');
+            }
             $tbody.append($row).append($detail);
         });
     }
@@ -3833,6 +4070,7 @@
         $('#btn-toggle-mapping').on('click', toggleSelectedMapping);
         $('#btn-refresh-mappings').on('click', loadMappings);
         $('#btn-discover-models').on('click', discoverModelsNow);
+        $('#mapping-filter').on('input', function () { mappingFilter = $(this).val(); renderMappingRows(); });
         $('#mapping-table').on('click', 'tbody tr[data-id]', function () {
             selectMapping(Number($(this).attr('data-id')));
         });
