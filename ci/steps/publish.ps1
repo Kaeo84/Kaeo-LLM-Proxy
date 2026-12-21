@@ -1,6 +1,11 @@
 # CI step: publish distributable outputs (tray app, headless host, VSIX).
 # The tray app and headless host both reference the Web dashboard project,
 # so their publish outputs already contain it.
+#
+# The Windows distributables are published self-contained (win-x64) to match
+# the Visual Studio FolderProfile, so they carry the .NET runtime and run on a
+# machine without the runtime installed. The Linux headless tarball stays
+# framework-dependent (see docs/TEAMCITY-CI.md).
 param(
 	[string]$BuildNumber,
 	[string]$Configuration = 'Release',
@@ -22,7 +27,7 @@ $projects = @(
 foreach ($p in $projects) {
 	$out = Join-Path $publishRoot $p.Out
 	Write-Host "Publishing $($p.Path) -> $out"
-	dotnet publish $p.Path -c $Configuration -r $Runtime --self-contained false @msbArgs -o $out
+	dotnet publish $p.Path -c $Configuration -r $Runtime --self-contained true @msbArgs -o $out
 	if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 

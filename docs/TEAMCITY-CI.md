@@ -28,10 +28,12 @@ them.
 2. **Test** — `ci/steps/test.ps1`: `dotnet test` of
    `src\Kaeo LLM Proxy.Tests` with a TRX logger; results land in
    `artifacts\test-results` and are imported into the TeamCity Tests tab.
-3. **Publish** — `ci/steps/publish.ps1`: `dotnet publish` (framework-dependent,
-   `win-x64`) of the tray app and the headless host — both already contain the
-   web dashboard, since both reference the Web project — plus collection of the
-   built `.vsix`.
+3. **Publish** — `ci/steps/publish.ps1`: `dotnet publish` (self-contained,
+   `win-x64`, matching the tray app's Visual Studio `FolderProfile`) of the tray
+   app and the headless host — both already contain the web dashboard, since
+   both reference the Web project — plus collection of the built `.vsix`. The
+   self-contained outputs carry the .NET runtime, so they can be deployed to a
+   machine without the SDK/runtime installed.
 4. **Stage to output share** — `ci/steps/stage-output.ps1`: zips the publish
    outputs, copies the VSIX, writes `BUILD-INFO.txt`, and prunes old versions.
 
