@@ -3136,7 +3136,7 @@
                 .append($('<td class="num">').text(fmtPromptSpeed(u.averagePromptTokensPerSecond)))
                 .append($('<td class="num">').text(cacheHit(u.cachedPromptTokens, u.promptTokens)))
                 .append($('<td class="usage-share-col">').append($('<div class="usage-share">')
-                    .append($('<div class="usage-share-fill">').css('width', pct + '%')))));
+                    .append($('<div class="usage-share-fill">').css('width', pct + '%'))));
             // Expandable per-model breakdown for this user (u.models comes from /api/usage).
             var $detail = $('<tr class="usage-day-detail hidden">').append($('<td colspan="9">'));
             var $inner = $('<table class="usage-model-table">').append($('<thead>').append($('<tr>')
