@@ -20,10 +20,11 @@ internal static partial class DashboardEndpoints
 
     private static void MapMappings(WebApplication app, ProxyHostController controller)
     {
-        // The list is scoped by role: an Admin, a Model Admin, or a Models Read Only holder sees every
-        // mapping, while an Own Models Read Only holder sees only the mappings granted to them. Users
-        // with no model grant at all keep the full list, because the Usage filters and the user
-        // editor's model picker are built from it.
+        // The list is scoped by role. Callers meant to see or manage the whole catalog — Admin,
+        // Model Admin, Models Read Only, the registration service accounts, and User Admin (whose
+        // user editor needs every name to grant access) — get it in full. Everyone else sees only
+        // the models they can actually call, so a plain account never sees model names, upstream
+        // URLs, or credential names it has no access to.
         app.MapGet("/api/mappings", (HttpContext context) =>
         {
             IReadOnlyList<ModelMapping> mappings = controller.Settings.ModelMappings;
@@ -336,24 +337,28 @@ internal static partial class DashboardEndpoints
     }
 
     /// <summary>
-    /// The mappings the signed-in user may see. A user whose only model grant is
-    /// <see cref="DashboardCapability.ViewOwnModels"/> is limited to their own grants; everyone else
-    /// (Admin, Model Admin, Models Read Only, or no model grant at all) gets the full list.
+    /// The mappings the signed-in caller may see. Callers whose role is meant to see or manage the
+    /// whole catalog get it in full — Admin, Models Read Only, Model Admin, the registration service
+    /// accounts, and User Admin (who needs every name to build the model-grant picker in the user
+    /// editor). Everyone else is limited to the models they can actually call, so a plain account
+    /// never sees the model names, upstream URLs, or credential names it has no access to.
     /// </summary>
     private static IReadOnlyList<ModelMapping> VisibleMappings(
         HttpContext context,
         ProxyHostController controller,
         IReadOnlyList<ModelMapping> mappings)
     {
-        if (!DashboardAuth.Can(context, DashboardCapability.ViewOwnModels)
-            || DashboardAuth.Can(context, DashboardCapability.ViewModels)
-            || DashboardAuth.Can(context, DashboardCapability.ManageModels))
+        if (DashboardAuth.Can(context, DashboardCapability.ViewModels)
+            || DashboardAuth.Can(context, DashboardCapability.ManageModels)
+            || DashboardAuth.Can(context, DashboardCapability.ManageUsers)
+            || DashboardAuth.Can(context, DashboardCapability.ViewRegistration)
+            || DashboardAuth.Can(context, DashboardCapability.ManageRegistration))
         {
             return mappings;
         }
 
         ProxyUser? user = CallerUser(context, controller);
-        if (user is null || user.AllowedModels.Count == 0)
+        if (user is null)
             return [];
 
         return [.. mappings.Where(m =>

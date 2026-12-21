@@ -530,6 +530,59 @@ public sealed class WebDashboardEndpointTests
     }
 
     [Fact]
+    public async Task Mappings_PlainReadOnly_SeesOnlyGrantedModels_AndNothingWhenNoneGranted()
+    {
+        await using Bundle b = await CreateBundleAsync();
+        const string password = "plain reader password";
+
+        foreach (string name in new[] { "alpha", "beta" })
+        {
+            HttpResponseMessage seeded = await b.Client.PostAsJsonAsync("/api/mappings", new ModelMapping
+            {
+                ProxyName = name,
+                ModelName = $"{name}-upstream",
+                UpstreamUrl = "http://localhost:1",
+            });
+            Assert.Equal(HttpStatusCode.OK, seeded.StatusCode);
+        }
+
+        HttpResponseMessage created = await b.Client.PostAsJsonAsync("/api/users", new
+        {
+            name = "Plain Reader",
+            dashboardLoginEnabled = true,
+            dashboardUsername = "plain.reader",
+            dashboardPassword = password,
+            dashboardRole = "readOnly",
+            allowedModels = new[] { "alpha" },
+        });
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
+        using JsonDocument createdDoc = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+        int readerId = createdDoc.RootElement.GetProperty("id").GetInt32();
+
+        HttpResponseMessage login = await b.Anonymous.PostAsJsonAsync("/api/auth/login",
+            new { username = "plain.reader", password });
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        string cookie = login.Headers.GetValues("Set-Cookie").Single().Split(';', 2)[0];
+
+        // A plain Read Only account (no model-view capability) now sees only the models it can call.
+        using HttpRequestMessage scoped = new(HttpMethod.Get, "/api/mappings");
+        scoped.Headers.Add("Cookie", cookie);
+        using JsonDocument scopedDoc = JsonDocument.Parse(await (await b.Anonymous.SendAsync(scoped)).Content.ReadAsStringAsync());
+        JsonElement only = Assert.Single(scopedDoc.RootElement.EnumerateArray());
+        Assert.Equal("alpha", only.GetProperty("OllamaName").GetString());
+
+        // With no model grant at all, the same role sees an empty list.
+        HttpResponseMessage cleared = await b.Client.PutAsJsonAsync($"/api/users/{readerId}",
+            new { dashboardRole = "readOnly", allowedModels = Array.Empty<string>() });
+        Assert.Equal(HttpStatusCode.OK, cleared.StatusCode);
+
+        using HttpRequestMessage none = new(HttpMethod.Get, "/api/mappings");
+        none.Headers.Add("Cookie", cookie);
+        using JsonDocument noneDoc = JsonDocument.Parse(await (await b.Anonymous.SendAsync(none)).Content.ReadAsStringAsync());
+        Assert.Equal(0, noneDoc.RootElement.GetArrayLength());
+    }
+
+    [Fact]
     public async Task Settings_Put_ValidatesAndApplies()
     {
         await using Bundle b = await CreateBundleAsync();

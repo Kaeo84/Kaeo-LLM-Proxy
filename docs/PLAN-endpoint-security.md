@@ -16,9 +16,17 @@
   - Tests updated: `ProxyAccessGateTests` fixture pinned to open mode; the two controller-driven
     proxy tests (instruction injection, mapping propagation) opt out of the gate; the default-assertion
     test renamed to `Settings_ProxySecurity_DefaultsOn_AndTogglesViaPut`.
-- **W1/W2 — DEFERRED.** No decision yet on gating `GET /api/mappings`. If pursued, the new capability
-  will be named **`ViewMappings`** (not "ViewModels" — that name collided with the MVC pattern this
-  app does not use; it is a pure JSON API + SPA with no postbacks).
+- **W1 — DONE.** `GET /api/mappings` is now scoped to the caller's accessible models. The full
+  catalog is returned only to roles meant to see or manage it — **Admin, Models Read Only
+  (`ViewModels`), Model Admin (`ManageModels`), User Admin (`ManageUsers`, whose user editor needs
+  every name to grant access), and the registration service accounts (`ViewRegistration`/
+  `ManageRegistration`)**. Every other signed-in role (Read Only, Requests Read-Only, Dashboard
+  Read Only/Read-Write, Test Console, Own Models Read Only) now sees only the models in their
+  `AllowedModels` grant — empty when they have none. The Windows GUI reads mappings in-process and
+  is unaffected. (Note: the capability was already named `ViewModels`/`ViewOwnModels`; no rename
+  needed — "ViewModels" here is a capability bit, unrelated to the MVC pattern this app does not use.)
+- **W2 — DEFERRED.** `GET /api/mappings/discovery` still requires only `None`; it exposes scan
+  metadata (interval, last-scan time/result), not model data. Low risk; left as-is pending your call.
 - **P3 — DEFERRED.** API explorer/spec gating left as-is pending your call.
 
 ---
@@ -71,7 +79,7 @@ dashboard capability (name shown); **Key** = valid proxy API key; **Key+Mcp** = 
 
 | Endpoint | Method | Current auth | Notes |
 |---|---|---|---|
-| `/api/mappings` | GET (non-spec) | **Cap: None** ⚠️ | Any signed-in user gets the full mapping list. **Finding W1.** |
+| `/api/mappings` | GET (non-spec) | Cap: None (content now scoped) | Any signed-in user may call it, but the list is now filtered to their accessible models — see §4a W1. |
 | `/api/mappings/discovery` | GET | **Cap: None** ⚠️ | Any signed-in user. **Finding W2** (minor). |
 | `/api/mappings` | POST | ManageRegistration | |
 | `/api/mappings/{id}` | PUT/PATCH/DELETE | ManageRegistration | |
@@ -124,7 +132,7 @@ dashboard capability (name shown); **Key** = valid proxy API key; **Key+Mcp** = 
 
 | # | Sev | Surface | Endpoint | Issue |
 |---|---|---|---|---|
-| **W1** | 🟡 Med | Web | `GET /api/mappings` | Capability `None` — **every** signed-in role (incl. SyslogReadOnly, LogsReadOnly, UserAdmin) receives the full mapping list: proxy names, model names, upstream URLs, and credential **names** (not values). Read-only, no secrets, but broader than it should be. |
+| **W1** | 🟡 Med | Web | `GET /api/mappings` | **RESOLVED (§4a).** Previously capability `None` returned the full mapping list to every signed-in role. Now the list is filtered to the caller's `AllowedModels` unless their role is meant to see the whole catalog (Admin, Models Read Only, Model Admin, User Admin, registration roles). |
 | **W2** | ⚪ Low | Web | `GET /api/mappings/discovery` | Same `None` capability; discovery metadata. Minor. |
 | **P1** | 🔴 High | Proxy | whole surface incl. `/models`, `/api/chat`, `/api/tags` | `ProxySecurity.RequireApiKey` **defaults to `false`** → the proxy is **open by default**. If `ListenAddress` is ever anything other than `localhost`, that's network-exposed. This is the root cause of "the model list is open." |
 | **P3** | ⚪ Low | Proxy | `/scalar`, OpenAPI spec | API docs served in the clear even when `RequireApiKey` is on (only when the explorer is enabled). Optional to gate. |
