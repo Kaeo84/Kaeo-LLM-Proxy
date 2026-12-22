@@ -27,7 +27,23 @@ PROXY_PORT="${SMOKE_PROXY_PORT:-21434}"
 DASHBOARD_PORT="${SMOKE_DASHBOARD_PORT:-21435}"
 container="kaeo-ci-smoke-$$"
 volume="kaeo-ci-smoke-$$"
-fail() { echo "SMOKE FAIL: $1" >&2; exit 1; }
+# Every failure path dumps the same block, because the useful signal is usually not in the line
+# that failed: whether the app bound its listeners, what landed in /data, and what the startup log
+# says together decide between a broken image and an agent that cannot reach its own ports.
+diagnose() {
+	echo "--- diagnose: container state ---" >&2
+	"$CONTAINER_CLI" inspect -f 'running={{.State.Running}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}}' "$container" 2>&1 >&2 || true
+	echo "--- diagnose: engine logs (tail 40) ---" >&2
+	"$CONTAINER_CLI" logs "$container" 2>&1 | tail -n 40 >&2 || true
+	echo "--- diagnose: /data inside the container ---" >&2
+	"$CONTAINER_CLI" exec "$container" sh -c 'ls -laR /data 2>&1 | head -n 40' >&2 || true
+	echo "--- diagnose: startup log tail ---" >&2
+	"$CONTAINER_CLI" exec "$container" sh -c 'tail -n 40 /data/logs/startup-*.log 2>&1' >&2 || true
+	echo "--- diagnose: listeners the app reports ---" >&2
+	"$CONTAINER_CLI" exec "$container" sh -c 'grep -Ei "listen|dashboard|proxy started|error|exception" /data/logs/app/*.log 2>/dev/null | tail -n 20' >&2 || true
+}
+
+fail() { echo "SMOKE FAIL: $1" >&2; diagnose; exit 1; }
 
 cleanup() {
 	"$CONTAINER_CLI" rm -f "$container" >/dev/null 2>&1 || true
@@ -79,7 +95,6 @@ base=''
 attempt=1
 while [ "$attempt" -le 45 ] && [ -z "$base" ]; do
 	if ! "$CONTAINER_CLI" inspect -f '{{.State.Running}}' "$container" 2>/dev/null | grep -q true; then
-		"$CONTAINER_CLI" logs "$container" 2>&1 | tail -n 40 || true
 		fail "container exited during startup"
 	fi
 	for host in "${hosts[@]}"; do
@@ -100,7 +115,6 @@ if [ -z "$base" ]; then
 		echo "  continuing, but set SMOKE_BASE_URL on this agent to actually exercise the mapped port" >&2
 		base='container'
 	else
-		"$CONTAINER_CLI" logs "$container" 2>&1 | tail -n 40 || true
 		fail "proxy never answered /api/version (tried: ${hosts[*]}, and in-container curl also failed)"
 	fi
 else
@@ -116,7 +130,6 @@ if [ "$base" = 'container' ]; then
 elif probe "$base" "$DASHBOARD_PORT" /api/auth/status; then
 	echo "  dashboard answered /api/auth/status via ${base}:${DASHBOARD_PORT}"
 else
-	"$CONTAINER_CLI" logs "$container" 2>&1 | tail -n 40 || true
 	fail "dashboard did not answer /api/auth/status on ${base}:${DASHBOARD_PORT}"
 fi
 
