@@ -1104,6 +1104,18 @@ internal sealed class ModelMapping
 /// <summary>Logging configuration persisted inside settings.jsonc.</summary>
 internal sealed class LoggingSettings
 {
+    /// <summary>
+    /// The level names a minimum-level setting accepts, ascending. AppLogger parses these, and the
+    /// desktop's two dropdowns and the dashboard's two pickers all offer exactly this list, so it
+    /// lives here rather than being repeated in each UI.
+    /// </summary>
+    public static IReadOnlyList<string> LevelNames { get; } =
+        ["Verbose", "Debug", "Information", "Warning", "Error", "Fatal"];
+
+    /// <summary>True when the value is one of <see cref="LevelNames"/> (any casing).</summary>
+    public static bool IsKnownLevel(string? level)
+        => level is not null && LevelNames.Any(n => n.Equals(level, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>Minimum Serilog level: Verbose, Debug, Information, Warning, Error, Fatal. Min: Verbose, Max: Fatal.</summary>
     public string MinimumLevel { get; set; } = "Information";
 

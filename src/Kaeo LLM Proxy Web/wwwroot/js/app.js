@@ -1749,7 +1749,7 @@
         var $identity = section('Identity and routing');
         var $proxyName = field($identity, 'Proxy name (client-facing)', $('<input type="text">').val(base.OllamaName || ''), 'The name clients use, e.g. "llama3". Auto-management tracks the upstream model name, not this one.');
         var $modelName = field($identity, 'Upstream model name', $('<input type="text" list="upstream-model-names">').val(base.LlamaCppName || ''), 'The model requested from the upstream server. This is what auto-management sees and updates against.');
-        var $url = field($identity, 'Upstream URL', $('<input type="text">').val(base.upstreamUrl || ''), 'e.g. http://192.168.1.10:8080');
+        var $url = field($identity, 'Upstream URL', $('<input type="text" list="upstream-urls">').val(base.upstreamUrl || ''), 'e.g. http://192.168.1.10:8080. Suggestions are the URLs other already-registered models point at.');
         var $type = selectField($identity, 'Upstream type', UPSTREAM_TYPES, base.upstreamType, 1);
         var $credential = field($identity, 'Credential name', $('<input type="text" list="credential-names">').val(base.credentialName || ''), 'Optional stored credential used as the bearer key.');
         var $timeout = numField($identity, 'Upstream timeout (seconds)', base.upstreamTimeoutSeconds, 300, { min: 1 });
@@ -1973,6 +1973,18 @@
         $body.append($('<details>').append($('<summary>').text('All settings (JSON) — advanced fields preserved on save')).append($advanced));
         $body.append($('<datalist id="credential-names">'));
         $body.append($('<datalist id="upstream-model-names">'));
+        // The Windows dialog offers the URLs already used by the other mappings. Same idea here: a
+        // second model on the same server is the common case, and typing an IP again invites a typo.
+        var $upstreamUrlList = $('<datalist id="upstream-urls">');
+        var seenUrls = {};
+        mappingCache.forEach(function (m) {
+            if (existing && m.id === existing.id) return;
+            var u = m.upstreamUrl;
+            if (!u || seenUrls[u]) return;
+            seenUrls[u] = true;
+            $('<option>').val(u).appendTo($upstreamUrlList);
+        });
+        $body.append($upstreamUrlList);
         var $capTokenList = $('<datalist id="capability-tokens">');
         CAPABILITY_TOKENS.forEach(function (t) { $('<option>').val(t).appendTo($capTokenList); });
         $body.append($capTokenList);
@@ -3242,7 +3254,7 @@
         {
             title: 'Proxy', fields: [
                 { path: 'listenPort', label: 'Listen port', type: 'number', hint: '1–65535. Applies after proxy restart.' },
-                { path: 'listenAddress', label: 'Listen address', type: 'text', hint: 'localhost, 0.0.0.0, or a specific IP.' },
+                { path: 'listenAddress', label: 'Listen address', type: 'listenAddress', hint: 'localhost, 0.0.0.0, or a specific IP. Suggestions are the addresses bound on this machine right now; anything else is still accepted.' },
                 { path: 'autoStartProxy', label: 'Auto-start proxy on launch', type: 'bool' },
                 { path: 'allowMultipleInstances', label: 'Allow multiple instances', type: 'bool', hint: 'Applies on next launch. Off = a second launch shows "already running" and exits.' },
                 { path: 'maxConcurrentRequests', label: 'Max concurrent requests', type: 'number' },
@@ -3267,7 +3279,13 @@
                 { path: 'enableIncludeUsage', label: 'Include usage in upstream requests', type: 'bool', hint: 'Inject stream_options.include_usage: true into upstream requests so the upstream reports real token counts.' },
                 { path: 'collectNonProxiedCategories', label: 'Non-proxied traffic to log', type: 'categorySet', hint: 'Which non-proxied request categories are captured: health probes, version/explorer hits, CORS preflight, local stubs, and rejected requests.' },
                 { path: 'logging.logRetentionHours', label: 'Log retention (hours)', type: 'number', hint: '0 or more. Hours of request history kept in the database; 0 keeps everything. Applies immediately.' },
-                { path: 'logging.maxLogEntriesWithBodies', label: 'Max entries with bodies', type: 'number', hint: '0 or more, capped at Max in-memory log entries. How many of the newest entries keep their captured request/response bodies. Applies immediately.' }
+                { path: 'logging.maxLogEntriesWithBodies', label: 'Max entries with bodies', type: 'number', hint: '0 or more, capped at Max in-memory log entries. How many of the newest entries keep their captured request/response bodies. Applies immediately.' },
+                { path: 'logging.minimumLevel', label: 'Minimum level', type: 'levels', hint: 'Serilog floor for the application log. Applies immediately.' },
+                { path: 'logging.heartbeatMinimumLevel', label: 'Heartbeat failure level', type: 'levels', hint: 'Separate floor for periodic upstream heartbeat failures, so a flaky upstream can be quieted without hiding everything else. Applies immediately.' },
+                { path: 'logging.appLogFileSizeLimitMb', label: 'App log file size limit (MB)', type: 'number', hint: '1–1000. Size at which the rolling application log rolls. Applies on the next logger restart.' },
+                { path: 'logging.appLogRetainedFileCount', label: 'App log files to keep', type: 'number', hint: '1–999. Rolled files retained before the oldest is deleted. Applies on the next logger restart.' },
+                { path: 'logging.logDirectory', label: 'Log directory', type: 'text', readonly: true, hint: 'Set KAEO_DATA_DIRECTORY (or the LogDirectory key in settings.jsonc) and restart to move it.' },
+                { path: 'logging.applicationDatabasePath', label: 'Application database', type: 'text', readonly: true, hint: 'Blank uses the default under the data directory. Changing this needs a restart, so it is not editable here.' }
             ]
         },
         {
@@ -3291,8 +3309,8 @@
                 { path: 'compactionTargetTokens', label: 'Compaction target tokens', type: 'number', hint: '0–1048576. Size compaction aims to shrink the context to. 0 uses the default.' },
                 { path: 'maxConcurrentCompactions', label: 'Max concurrent compactions', type: 'number', hint: '1–16. How many summarizations may run at once.' },
                 { path: 'enableCopilotCompactionRouting', label: 'Copilot compaction routing', type: 'bool', hint: 'Route Copilot-style compaction requests through the proxy\u2019s own summarizer.' },
-                { path: 'copilotCompactionModelName', label: 'Compaction model name', type: 'text', hint: 'Model used for compaction summarization. Blank clears the override.' },
-                { path: 'compactionInstructionSetName', label: 'Compaction instruction set', type: 'text', hint: 'Named instruction set prepended to summarization requests. Blank clears it.' }
+                { path: 'copilotCompactionModelName', label: 'Compaction model', type: 'models', hint: 'Model used for compaction summarization, chosen from the registered models. (none) clears the override.' },
+                { path: 'compactionInstructionSetName', label: 'Compaction instruction set', type: 'instructionSets', hint: 'Named instruction set prepended to summarization requests. (none) clears it.' }
             ]
         },
         {
@@ -3312,13 +3330,22 @@
             title: 'Web dashboard (applies after restart)', fields: [
                 { path: 'webDashboard.enabled', label: 'Dashboard enabled', type: 'bool' },
                 { path: 'webDashboard.port', label: 'Port (0 = proxy port + 1)', type: 'number' },
-                { path: 'webDashboard.listenAddress', label: 'Listen address', type: 'text' },
+                { path: 'webDashboard.listenAddress', label: 'Listen address', type: 'listenAddress', hint: 'Blank follows the proxy listen address. 0.0.0.0 publishes the dashboard to every interface.' },
                 { path: 'webDashboard.requireLogin', label: 'Require login', type: 'bool', hint: 'Applies immediately. Off = anyone who can reach the dashboard gets full admin access — use only on a trusted network.' },
                 { path: 'webDashboard.scheme', label: 'Scheme', type: 'select', options: ['Http', 'Https'] },
                 { path: 'webDashboard.certificateCredentialName', label: 'HTTPS certificate credential', type: 'credentials', hint: 'HTTPS only. Store the PFX (base64) or PEM certificate on the Credentials tab, then select it here.' }
             ]
         }
     ];
+
+    // A stored value that is no longer offered — a deleted model, a renamed instruction set — has to
+    // stay selectable. Left out of the list, the select falls back to its blank option and the next
+    // unrelated Save writes the blank back, clearing a setting the operator never touched.
+    function keepKnownValue($select, value) {
+        if (!value) return;
+        var found = $select.children('option').filter(function () { return this.value === value; }).length > 0;
+        if (!found) $('<option>').val(value).text(value + ' (no longer available)').appendTo($select);
+    }
 
     function renderSettings(view) {
         var $form = $('#settings-form').empty();
@@ -3335,6 +3362,7 @@
                 }
                 var value = getPath(view, f.path);
                 var $input;
+                var $extra = null;
                 if (f.type === 'bool') {
                     $input = $('<input type="checkbox">').prop('checked', !!value);
                     var $boolField = $('<div class="field bool">').append($input).append($('<label>').text(f.label));
@@ -3380,12 +3408,66 @@
                         (creds || []).forEach(function (c) {
                             $('<option>').val(c.name).text(c.name).appendTo($input);
                         });
+                        keepKnownValue($input, value);
                         $input.val(value || '').prop('disabled', !!f.readonly);
-                    }).catch(function () { /* the picker degrades to "(none)" only */ });
+                    }).catch(function () {
+                        keepKnownValue($input, value);
+                        $input.val(value || '').prop('disabled', !!f.readonly);
+                    });
                 } else if (f.type === 'password') {
                     var has = !!getPath(view, f.hasPath);
                     $input = $('<input type="password" autocomplete="new-password">')
                         .attr('placeholder', has ? '(set — leave blank to keep)' : '(not set)');
+                } else if (f.type === 'levels') {
+                    // The accepted names come from the server rather than a local array, so the
+                    // dashboard cannot offer a level the parser would silently fall back on.
+                    var levels = getPath(view, 'logLevels') || [];
+                    $input = $('<select>');
+                    levels.forEach(function (lvl) { $('<option>').val(lvl).text(lvl).appendTo($input); });
+                    keepKnownValue($input, value);
+                    $input.val(value || (levels.length ? levels[2] : 'Information'));
+                } else if (f.type === 'instructionSets') {
+                    // The names ship in this same view, so unlike the credential picker this needs no
+                    // second round trip and can never land after Save has already run.
+                    $input = $('<select>').append($('<option>').val('').text('(none)'));
+                    (getPath(view, 'instructionSets') || []).forEach(function (set) {
+                        $('<option>').val(set.name).text(set.name).appendTo($input);
+                    });
+                    keepKnownValue($input, value);
+                    $input.val(value || '');
+                } else if (f.type === 'models') {
+                    // Model names live on /api/mappings, not in this view. Same discipline as the
+                    // credential picker: stay disabled until the options arrive so Save cannot submit
+                    // a blank and quietly clear the stored override.
+                    $input = $('<select>').append($('<option>').val('').text('(none)')).prop('disabled', true);
+                    api('GET', '/api/mappings', undefined, { silent: true }).then(function (models) {
+                        // Enabled models with a name, exactly like the desktop dropdown: a disabled
+                        // model cannot summarize anything, so offering it would only invite a
+                        // compaction that fails at request time.
+                        (models || []).filter(function (m) { return m.IsEnabled !== false && m.OllamaName; })
+                            .forEach(function (m) {
+                                var name = m.OllamaName;
+                                var seen = $input.children('option').filter(function () { return this.value === name; }).length > 0;
+                                if (!seen) $('<option>').val(name).text(name).appendTo($input);
+                            });
+                        keepKnownValue($input, value);
+                        $input.val(value || '').prop('disabled', !!f.readonly);
+                    }).catch(function () {
+                        keepKnownValue($input, value);
+                        $input.val(value || '').prop('disabled', !!f.readonly);
+                    });
+                } else if (f.type === 'listenAddress') {
+                    // The desktop app fills a dropdown from the machine's interfaces and the same list
+                    // arrives with this view. It is offered as suggestions rather than a strict select
+                    // because the dashboard is often used to configure a remote host, and an address
+                    // that is not bound here yet is still a value the operator may legitimately want.
+                    var listId = 'addr-' + f.path.replace(/[^a-z0-9]/gi, '-');
+                    $input = $('<input>').attr('list', listId)
+                        .val(value === null || value === undefined ? '' : value);
+                    $extra = $('<datalist>').attr('id', listId);
+                    (getPath(view, 'listenAddressChoices') || []).forEach(function (a) {
+                        $('<option>').val(a).appendTo($extra);
+                    });
                 } else {
                     $input = $('<input>').attr('type', f.type === 'number' ? 'number' : 'text')
                         .val(value === null || value === undefined ? '' : value);
@@ -3395,6 +3477,7 @@
                 // options exist, and re-enabling it here would let Save submit an empty value.
                 if (f.readonly) $input.prop('disabled', true);
                 var $field = $('<div class="field">').append($('<label>').text(f.label)).append($input);
+                if ($extra) $field.append($extra);
                 if (f.hint) $field.append($('<span class="hint">').text(f.hint));
                 if (f.readonly) $field.append($('<span class="hint">').text('Read-only here.'));
                 $grid.append($field);

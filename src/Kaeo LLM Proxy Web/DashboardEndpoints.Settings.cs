@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Kaeo.LlmProxy.Core.Models;
+using Kaeo.LlmProxy.Infrastructure;
 using Kaeo.LlmProxy.Services;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -19,11 +20,22 @@ internal static partial class DashboardEndpoints
             if (error is not null)
                 return Results.BadRequest(new { error });
 
+            // Re-initialising the logger rebuilds it and reopens its file sinks, so it is worth doing
+            // only when this save actually changed something the logger reads when it is built. The
+            // Windows GUI re-applies logging config on every Logging save; this matches it without
+            // churning the sinks for an unrelated settings change.
+            bool loggerRetune = update.Logging is { } pending && (pending.MinimumLevel is not null
+                || pending.HeartbeatMinimumLevel is not null
+                || pending.AppLogFileSizeLimitMb is not null
+                || pending.AppLogRetainedFileCount is not null);
+
             lock (Sync)
             {
                 ApplySettings(settings, update, controller);
                 settings.Save();
                 ApplyLoggingLimitsToServices(settings, controller);
+                if (loggerRetune)
+                    AppLogger.Initialize(settings.Logging);
 
                 // The handler serves requests from a private clone of the settings, so republish
                 // here too: heartbeat interval, compaction, keep-alive, and the other handler-side
@@ -74,6 +86,7 @@ internal static partial class DashboardEndpoints
                 .Select(c => c.ToString())
                 .ToArray(),
             nonProxiedCategories = NonProxiedCategorySet.All.Select(c => c.ToString()).ToArray(),
+            listenAddressChoices = NetworkingHelpers.LocalListenAddressChoices(),
             enableSseKeepAlive = s.EnableSseKeepAlive,
             sseKeepAliveIntervalSeconds = s.SseKeepAliveIntervalSeconds,
             heartbeatIntervalSeconds = s.HeartbeatIntervalSeconds,
@@ -96,7 +109,14 @@ internal static partial class DashboardEndpoints
             {
                 logRetentionHours = s.Logging.LogRetentionHours,
                 maxLogEntriesWithBodies = s.Logging.MaxLogEntriesWithBodies,
+                minimumLevel = s.Logging.MinimumLevel,
+                heartbeatMinimumLevel = s.Logging.HeartbeatMinimumLevel,
+                appLogFileSizeLimitMb = s.Logging.AppLogFileSizeLimitMb,
+                appLogRetainedFileCount = s.Logging.AppLogRetainedFileCount,
+                logDirectory = s.Logging.LogDirectory,
+                applicationDatabasePath = s.Logging.ApplicationDatabasePath,
             },
+            logLevels = LoggingSettings.LevelNames,
             webDashboard = new
             {
                 enabled = wd.Enabled,
@@ -168,6 +188,14 @@ internal static partial class DashboardEndpoints
                 return "Logging.LogRetentionHours must be 0 or more (0 keeps history forever).";
             if (lg.MaxLogEntriesWithBodies is < 0)
                 return "Logging.MaxLogEntriesWithBodies must be 0 or more.";
+            if (lg.MinimumLevel is not null && !LoggingSettings.IsKnownLevel(lg.MinimumLevel))
+                return "Logging.MinimumLevel must be one of " + string.Join(", ", LoggingSettings.LevelNames) + ".";
+            if (lg.HeartbeatMinimumLevel is not null && !LoggingSettings.IsKnownLevel(lg.HeartbeatMinimumLevel))
+                return "Logging.HeartbeatMinimumLevel must be one of " + string.Join(", ", LoggingSettings.LevelNames) + ".";
+            if (lg.AppLogFileSizeLimitMb is < 1 or > 1000)
+                return "Logging.AppLogFileSizeLimitMb must be between 1 and 1000.";
+            if (lg.AppLogRetainedFileCount is < 1 or > 999)
+                return "Logging.AppLogRetainedFileCount must be between 1 and 999.";
         }
         if (u.WebDashboard is { } wd)
         {
@@ -264,6 +292,10 @@ internal static partial class DashboardEndpoints
         {
             if (lg.LogRetentionHours is { } lrh) s.Logging.LogRetentionHours = lrh;
             if (lg.MaxLogEntriesWithBodies is { } mleb) s.Logging.MaxLogEntriesWithBodies = mleb;
+            if (!string.IsNullOrWhiteSpace(lg.MinimumLevel)) s.Logging.MinimumLevel = lg.MinimumLevel.Trim();
+            if (!string.IsNullOrWhiteSpace(lg.HeartbeatMinimumLevel)) s.Logging.HeartbeatMinimumLevel = lg.HeartbeatMinimumLevel.Trim();
+            if (lg.AppLogFileSizeLimitMb is { } als) s.Logging.AppLogFileSizeLimitMb = als;
+            if (lg.AppLogRetainedFileCount is { } arc) s.Logging.AppLogRetainedFileCount = arc;
         }
     }
 

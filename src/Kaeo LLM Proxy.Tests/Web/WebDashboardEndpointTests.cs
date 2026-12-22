@@ -1263,6 +1263,95 @@ public sealed class WebDashboardEndpointTests
     }
 
     [Fact]
+    public async Task Settings_Get_ExposesEveryLoggingControlTheDesktopHas()
+    {
+        await using Bundle b = await CreateBundleAsync();
+
+        using JsonDocument doc = JsonDocument.Parse(await b.Client.GetStringAsync("/api/settings"));
+        JsonElement logging = doc.RootElement.GetProperty("logging");
+
+        // The desktop's Logging group has two level dropdowns and two rolling-file boxes; the
+        // dashboard had neither, so a container operator could not raise the log level at all.
+        Assert.Equal("Information", logging.GetProperty("minimumLevel").GetString());
+        Assert.Equal("Debug", logging.GetProperty("heartbeatMinimumLevel").GetString());
+        Assert.Equal(10, logging.GetProperty("appLogFileSizeLimitMb").GetInt32());
+        Assert.Equal(7, logging.GetProperty("appLogRetainedFileCount").GetInt32());
+
+        // The pickers are fed from the server's list rather than a browser-side copy, so the two
+        // UIs cannot offer a level the parser would silently reject.
+        string[] levels = doc.RootElement.GetProperty("logLevels").EnumerateArray()
+            .Select(e => e.GetString()!).ToArray();
+        Assert.Equal(["Verbose", "Debug", "Information", "Warning", "Error", "Fatal"], levels);
+
+        // The listen-address boxes are backed by the same enumeration the desktop dropdown uses.
+        Assert.Contains("0.0.0.0", doc.RootElement.GetProperty("listenAddressChoices").EnumerateArray()
+            .Select(e => e.GetString()!));
+        Assert.Contains("localhost", doc.RootElement.GetProperty("listenAddressChoices").EnumerateArray()
+            .Select(e => e.GetString()!));
+    }
+
+    [Fact]
+    public async Task Settings_Put_RoundTripsLogLevelsAndRollingFileLimits()
+    {
+        // Applying a level change re-initialises the logger, which repoints the process-wide
+        // Log.Logger at this bundle's settings. Point it at a directory the test leaves behind so
+        // the swap cannot leave the rest of the suite writing into a deleted path.
+        string logDirectory = Path.Combine(Path.GetTempPath(), $"kaeo-loglevel-{Guid.NewGuid():N}");
+        await using Bundle b = await CreateBundleAsync(
+            configureSettings: s => s.Logging.LogDirectory = logDirectory);
+
+        HttpResponseMessage response = await b.Client.PutAsJsonAsync("/api/settings", new
+        {
+            logging = new
+            {
+                minimumLevel = "Debug",
+                heartbeatMinimumLevel = "Warning",
+                appLogFileSizeLimitMb = 25,
+                appLogRetainedFileCount = 3,
+            },
+        });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using JsonDocument doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        JsonElement logging = doc.RootElement.GetProperty("logging");
+        Assert.Equal("Debug", logging.GetProperty("minimumLevel").GetString());
+        Assert.Equal("Warning", logging.GetProperty("heartbeatMinimumLevel").GetString());
+        Assert.Equal(25, logging.GetProperty("appLogFileSizeLimitMb").GetInt32());
+        Assert.Equal(3, logging.GetProperty("appLogRetainedFileCount").GetInt32());
+        Assert.Equal("Debug", b.Controller.Settings.Logging.MinimumLevel);
+        Assert.Equal("Warning", b.Controller.Settings.Logging.HeartbeatMinimumLevel);
+    }
+
+    [Theory]
+    [InlineData("Spammy")]
+    [InlineData("info")]
+    [InlineData("")]
+    public async Task Settings_Put_RejectsAnUnknownLogLevel(string level)
+    {
+        await using Bundle b = await CreateBundleAsync();
+
+        HttpResponseMessage response = await b.Client.PutAsJsonAsync("/api/settings",
+            new { logging = new { minimumLevel = level } });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("Information", b.Controller.Settings.Logging.MinimumLevel);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1001)]
+    public async Task Settings_Put_RejectsAnOutOfRangeAppLogSizeLimit(int sizeMb)
+    {
+        await using Bundle b = await CreateBundleAsync();
+
+        HttpResponseMessage response = await b.Client.PutAsJsonAsync("/api/settings",
+            new { logging = new { appLogFileSizeLimitMb = sizeMb } });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(10, b.Controller.Settings.Logging.AppLogFileSizeLimitMb);
+    }
+
+    [Fact]
     public async Task Credentials_PostThenGet_NeverLeaksSecretMaterial()
     {
         await using Bundle b = await CreateBundleAsync();

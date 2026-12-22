@@ -109,6 +109,18 @@ internal sealed class LoggingUpdate
 
     /// <summary>How many of the most recent log entries keep their captured request/response bodies.</summary>
     public int? MaxLogEntriesWithBodies { get; set; }
+
+    /// <summary>Serilog floor for the application log. One of <see cref="LoggingSettings.LevelNames"/>.</summary>
+    public string? MinimumLevel { get; set; }
+
+    /// <summary>Serilog floor for heartbeat-failure lines, which have their own threshold.</summary>
+    public string? HeartbeatMinimumLevel { get; set; }
+
+    /// <summary>Size in MB at which the rolling application log rolls. 1–1000.</summary>
+    public int? AppLogFileSizeLimitMb { get; set; }
+
+    /// <summary>Number of rolled application-log files to retain. 1–999.</summary>
+    public int? AppLogRetainedFileCount { get; set; }
 }
 
 /// <summary>

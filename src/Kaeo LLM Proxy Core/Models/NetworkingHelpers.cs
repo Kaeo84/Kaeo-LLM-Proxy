@@ -1,5 +1,7 @@
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using Serilog;
 
 namespace Kaeo.LlmProxy.Core.Models;
 
@@ -73,6 +75,48 @@ internal static class NetworkingHelpers
         return IsWildcardBind(address)
             ? $"{local} — bound to every interface, so from another machine use {scheme}://<this machine's address>:{port}"
             : local;
+    }
+
+    /// <summary>
+    /// The addresses a listener could sensibly be bound to: every interface, loopback, and each
+    /// address currently assigned to this machine.
+    /// </summary>
+    /// <remarks>
+    /// Shared by the desktop dropdown and the dashboard's settings form so both offer the same
+    /// choices instead of one presenting a picker and the other a blank box. Link-local IPv6 is
+    /// skipped — it is not routable past the local link, so binding to it is almost never what an
+    /// operator means. Interface enumeration is best-effort: a failure leaves the two fixed entries
+    /// rather than breaking the form, because the list is a convenience and the value stays editable.
+    /// </remarks>
+    public static IReadOnlyList<string> LocalListenAddressChoices()
+    {
+        List<string> choices = ["0.0.0.0", "localhost"];
+        try
+        {
+            foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != OperationalStatus.Up)
+                    continue;
+
+                foreach (UnicastIPAddressInformation addr in nic.GetIPProperties().UnicastAddresses)
+                {
+                    if (addr.Address.AddressFamily is not (AddressFamily.InterNetwork or AddressFamily.InterNetworkV6))
+                        continue;
+                    if (IPAddress.IsLoopback(addr.Address) || addr.Address.IsIPv6LinkLocal)
+                        continue;
+
+                    string ip = addr.Address.ToString();
+                    if (!choices.Contains(ip))
+                        choices.Add(ip);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Failed to enumerate local network interfaces for listen address choices");
+        }
+
+        return choices;
     }
 
     /// <summary>
