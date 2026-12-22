@@ -23,7 +23,11 @@ internal static class Program
     private const string MutexName = "Kaeo.LlmProxy.SingleInstance.Headless";
 
     private static Mutex? _singleInstanceMutex;
-    private static string _crashLogDirectory = AppContext.BaseDirectory;
+
+    // The data root, not AppContext.BaseDirectory: a container image keeps the application
+    // directory read-only for the app user, so writing here before settings load would fail
+    // silently. Redirected to Logging.LogDirectory once settings are available.
+    private static string _crashLogDirectory = DataLayout.LogDirectory;
 
     private static async Task<int> Main(string[] args)
     {
@@ -51,6 +55,9 @@ internal static class Program
 
         try
         {
+            if (DataLayout.IsOverridden)
+                Log.Information("Data root relocated by {Source}", DataLayout.Source);
+
             // One shared AppDatabase for the whole process; the controller borrows it and must not
             // dispose it (the using here owns it). Opened before the single-instance check because
             // the AllowMultipleInstances preference lives in runtime settings; the database
@@ -69,6 +76,12 @@ internal static class Program
 
             ModuleHost moduleHost = new(database, settings);
             moduleHost.LoadRegisteredModules();
+
+            // Opt-in only (KAEO_MODULE_SEED_DIRECTORY). Runs after the registry reload so a
+            // first-run image imports its shipped modules and every later run recognises the rows
+            // and does nothing, and before the proxy starts so seeded MCP tools are advertised on
+            // the very first client connection.
+            await ModuleSeeder.SeedAsync(moduleHost, EnvironmentSettings.ModuleSeedDirectory);
 
             await using ProxyHostController controller = new(settings, database, moduleHost);
             controller.StatusChanged += (_, status) => Console.WriteLine($"[proxy] {status}");
@@ -90,6 +103,16 @@ internal static class Program
             catch (Exception ex)
             {
                 Log.Warning(ex, "Web dashboard failed to start; continuing without it");
+            }
+
+            // The only window in which a caller off this machine can claim the instance. It shuts
+            // itself once the account exists, so say so loudly enough that it is not missed.
+            if (DashboardAuth.AllowRemoteFirstRunSetup && !database.HasDashboardLogins())
+            {
+                Log.Warning("First-run setup is reachable from outside this machine because a " +
+                    "container runtime was detected. Create the administrator account at {Url} " +
+                    "to close this window; it refuses remote callers once an account exists.",
+                    controller.WebDashboard.Url ?? "(the dashboard did not start)");
             }
 
             Console.WriteLine($"Kaeo LLM Proxy (headless) running on {settings.ListenAddress}:{settings.ListenPort}. Press Ctrl+C to stop.");

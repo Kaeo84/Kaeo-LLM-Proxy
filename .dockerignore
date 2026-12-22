@@ -1,0 +1,53 @@
+# The build needs the props files and src/ only. Everything excluded here is either build
+# residue, documentation, or a Windows artifact that would poison a Linux restore.
+
+# VCS and editor state
+.git
+.gitattributes
+.github
+.gitignore
+.mcp
+.vs
+.vscode
+._gs
+_gsdata*/
+
+# Local build residue. Stale obj/project.assets.json from a Windows restore is the dangerous
+# one: it carries win-x64 and net48 graph results into a Linux container restore.
+**/bin
+**/obj
+artifacts
+preprocessed.xml
+
+# Runtime state that must never be baked into an image
+/Data
+*.db
+*.db-shm
+*.db-wal
+.env
+.env.local
+
+# Agent and tooling scratch
+session-state/
+
+# Not needed to build
+docs
+scripts
+ci
+tests
+*.md
+*.html
+*.slnx
+*.vsix
+LICENSE
+README.md
+
+# Docker's own inputs (the Dockerfile is read out of band; the rest are runtime-only)
+Dockerfile
+.dockerignore
+docker-compose*.yml
+compose.example.yaml
+
+# Keep the entrypoint — the runtime stage COPYs it. Listed here only to make that explicit if
+# someone adds a broad pattern above.
+!entrypoint.sh

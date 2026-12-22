@@ -1,0 +1,40 @@
+# Kaeo LLM Proxy — build the image from the working tree and run it.
+#
+#   docker compose -f docker-compose.dev.yml up -d --build
+#   podman compose -f docker-compose.dev.yml up -d --build
+#
+# Uses a separate volume and container name so a dev instance never touches the
+# data of one started from docker-compose.yml. The build number is stamped from
+# BUILD_NUMBER if you have one, so the dashboard's Build card tells you which
+# tree you are looking at.
+
+services:
+  kaeo-llm-proxy-dev:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        BUILD_NUMBER: ${BUILD_NUMBER:-0}
+    image: kaeo-llm-proxy:dev
+    container_name: kaeo-llm-proxy-dev
+    restart: unless-stopped
+    ports:
+      # Offset from the production defaults so both can run side by side.
+      - "11534:11434"
+      - "11535:11435"
+    environment:
+      KAEO_DATA_DIRECTORY: /data
+      KAEO_LISTEN_ADDRESS: 0.0.0.0
+      DOTNET_EnableDiagnostics: "0"
+    volumes:
+      - kaeo-data-dev:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:11434/"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    stop_grace_period: 30s
+
+volumes:
+  kaeo-data-dev:

@@ -33,13 +33,15 @@ internal static partial class DashboardEndpoints
             }
         });
 
-        // First-run bootstrap: when no dashboard login exists yet, the local machine may create
-        // the initial administrator account. Restricted to loopback so a network-exposed fresh
-        // instance cannot be claimed remotely; remote admins use the Windows app's Users tab.
+        // First-run bootstrap: when no dashboard login exists yet, an authorised caller creates the
+        // initial administrator account. Restricted to loopback on a normal install so a
+        // network-exposed fresh instance cannot be claimed remotely. A container relaxes that (see
+        // DashboardAuth.IsFirstRunSetupAllowed) because nothing reaching a published port is
+        // loopback; the 409 below closes the window the moment the account exists.
         app.MapPost("/api/auth/setup", async (DashboardSetupWrite request, HttpContext context) =>
         {
-            if (!DashboardAuth.IsRequestLoopback(context))
-                return Results.Json(new { error = "First-run setup is only available from the local machine. Create dashboard logins from the Windows app's Users tab instead." }, statusCode: StatusCodes.Status403Forbidden);
+            if (!DashboardAuth.IsFirstRunSetupAllowed(context))
+                return Results.Json(new { error = "First-run setup is only available from the machine the proxy runs on. An administrator can create dashboard logins from the Users tab instead." }, statusCode: StatusCodes.Status403Forbidden);
             if (string.IsNullOrWhiteSpace(request.Name))
                 return Results.BadRequest(new { error = "A display name is required." });
             string username = request.Username?.Trim() ?? string.Empty;

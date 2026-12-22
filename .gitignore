@@ -40,5 +40,9 @@ preprocessed.xml
 # Copilot agent session artifacts
 session-state/
 
+# Compose secrets (see .env.example) — holds the credential-store passphrase
+.env
+.env.local
+
 # Cross-platform publish output (see README "Running headless on Linux / macOS")
 artifacts/

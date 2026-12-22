@@ -1165,17 +1165,18 @@ internal sealed class LoggingSettings
     /// </summary>
     public int MaxLogEntriesWithBodies { get; set; } = 100;
 
-    /// <summary>Root directory for all log output. Relative to executable directory for portable deployment.</summary>
-    public string LogDirectory { get; set; } = Path.Combine(
-        AppDomain.CurrentDomain.BaseDirectory,
-        "Data", "logs");
+    /// <summary>
+    /// Root directory for all log output. Under the data root, which is the executable's own
+    /// <c>Data</c> folder for portable deployment unless <c>KAEO_DATA_DIRECTORY</c> relocates it.
+    /// </summary>
+    public string LogDirectory { get; set; } = DataLayout.LogDirectory;
 
     public string GetApplicationDatabasePath()
     {
         if (!string.IsNullOrWhiteSpace(ApplicationDatabasePath))
             return ApplicationDatabasePath;
 
-        return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Data", "Database", "kaeo_llm_proxy.db");
+        return DataLayout.DatabasePath;
     }
 }
 
@@ -1265,10 +1266,9 @@ internal sealed class ProxySecuritySettings
 /// <summary>Persisted application settings.</summary>
 internal sealed class AppSettings
 {
-    private static readonly string _settingsPath = Path.Combine(
-        AppDomain.CurrentDomain.BaseDirectory,
-        "Data",
-        "settings.jsonc");
+    // Resolved from the environment-aware data root so KAEO_DATA_DIRECTORY relocates the whole
+    // persisted tree, this file included. See DataLayout.
+    private static readonly string _settingsPath = DataLayout.SettingsPath;
 
     // Read: allow // and /* */ comments so the annotated template remains valid.
     private static readonly JsonSerializerOptions _readOptions = new()
@@ -1830,7 +1830,20 @@ internal sealed class AppSettings
     [JsonIgnore]
     public string? RuntimePassphrase { get; set; }
 
+    /// <summary>
+    /// Reads <c>settings.jsonc</c> — writing the annotated default template when it is absent — and
+    /// then layers the <c>KAEO_*</c> environment overrides on top. Overrides touch the in-memory
+    /// result only and are never written back, so the file stays an honest record of what the
+    /// operator chose while the environment still wins on every start.
+    /// </summary>
     public static AppSettings Load()
+    {
+        AppSettings settings = LoadFromDisk();
+        EnvironmentSettings.Apply(settings);
+        return settings;
+    }
+
+    private static AppSettings LoadFromDisk()
     {
         if (!File.Exists(_settingsPath))
         {

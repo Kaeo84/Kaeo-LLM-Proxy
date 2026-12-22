@@ -1,0 +1,147 @@
+# Kaeo LLM Proxy — annotated compose reference
+#
+# This is the file to read, not the file to run. For a working starting point
+# use docker-compose.yml (runs the published image) or docker-compose.dev.yml
+# (builds from your working tree). Copy this one when you want every knob.
+#
+# Works with both `docker compose` and `podman compose`.
+#
+# ── Before the first run ────────────────────────────────────────────────────
+# The proxy refuses to serve anything but its health probe until an API key
+# exists, and the dashboard has no account until you create one. After `up -d`,
+# open http://localhost:11435 and the login page offers first-run setup: pick
+# the administrator name and password. That window closes permanently the
+# moment the account is created.
+#
+# ── What persists ───────────────────────────────────────────────────────────
+# Exactly one path: /data. It holds settings.jsonc, the SQLite database (plus
+# its -wal and -shm sidecars), the rolling logs, and anything you import from
+# the dashboard's Modules tab. The application directory stays read-only. Back
+# up the volume and you have backed up the whole appliance.
+
+services:
+  kaeo-llm-proxy:
+    # Published by CI. To build locally from the working tree instead, use
+    # docker-compose.dev.yml rather than editing this line.
+    image: git.kaeo.us/robnchad/kaeo-llm-proxy:latest
+
+    # `unless-stopped` rather than `always`: after a deliberate `stop` it stays
+    # down across a host reboot, which is what you want for something you
+    # upgrade by hand.
+    restart: unless-stopped
+
+    ports:
+      # Proxy — the endpoint your clients point at. Ollama, OpenAI and Anthropic
+      # clients all speak to this one port.
+      - "11434:11434"
+      # Web dashboard + MCP server. Defaults to the proxy port + 1, so if you
+      # move KAEO_LISTEN_PORT remember the dashboard follows it unless you pin
+      # KAEO_DASHBOARD_PORT.
+      - "11435:11435"
+      # Restrict to the host only if something else fronts this container:
+      # - "127.0.0.1:11434:11434"
+
+    environment:
+      # ── Persistence ───────────────────────────────────────────────────────
+      # Root for every file the app writes. The image sets this already; it is
+      # spelled out here so the volume mount below is obviously correct.
+      KAEO_DATA_DIRECTORY: /data
+
+      # ── Listening ────────────────────────────────────────────────────────
+      # 0.0.0.0 is required inside a container — the app's own default is
+      # "localhost", which would bind only the container's loopback and make it
+      # unreachable from outside.
+      #
+      # Note that ASPNETCORE_URLS does nothing here. The app configures Kestrel
+      # in code and has no IConfiguration binding, so the usual ASP.NET
+      # environment variables are silently ignored.
+      KAEO_LISTEN_ADDRESS: 0.0.0.0
+      KAEO_LISTEN_PORT: "11434"
+
+      # The dashboard binds separately from the proxy. Both default to whatever
+      # KAEO_LISTEN_ADDRESS says, so these are only needed when the dashboard
+      # should be reachable from a different place than the proxy — for example
+      # proxy on all interfaces, dashboard loopback-only.
+      # KAEO_DASHBOARD_LISTEN_ADDRESS: 127.0.0.1
+      # KAEO_DASHBOARD_PORT: "11435"   # 0 = proxy port + 1
+
+      # ── Dashboard sign-in ─────────────────────────────────────────────────
+      # Leave this alone unless you have a specific reason. Turning it off
+      # grants full administrator access to anyone who can reach the dashboard
+      # port — no username, no password. Only defensible on a loopback-only or
+      # otherwise physically protected network.
+      KAEO_REQUIRE_LOGIN: "true"
+
+      # First-run setup is normally restricted to loopback, which a browser
+      # reaching a container through the bridge network is not. The image
+      # auto-detects the container and opens that one endpoint until an account
+      # exists; after it closes (it returns 409 forever afterwards) you can pin
+      # it shut for belt and braces.
+      # KAEO_ALLOW_REMOTE_FIRST_RUN_SETUP: "false"
+
+      # ── Credential store ──────────────────────────────────────────────────
+      # Upstream API keys and certificate material are encrypted at rest with a
+      # key derived from your security passphrase. Without this the store cannot
+      # be opened and every mapping that needs a secret fails at request time.
+      #
+      # Supply it out of band rather than committing it:
+      #   echo "KAEO_SECURITY_PASSPHRASE=..." > .env
+      # The passphrase is used in memory only and is never written back to
+      # settings.jsonc.
+      # KAEO_SECURITY_PASSPHRASE: change-me
+
+      # ── Modules ───────────────────────────────────────────────────────────
+      # The image ships the four standard modules read-only under /app/modules
+      # and registers them on first start. Point this somewhere else to seed
+      # your own — see the optional volume below. Modules you import from the
+      # dashboard's Modules tab need no configuration at all; they land in
+      # /data and come back on their own after a restart.
+      # KAEO_MODULE_SEED_DIRECTORY: /modules
+
+      # ── Runtime plumbing ──────────────────────────────────────────────────
+      # Stops the runtime attaching a diagnostics debugger to PID 1; the entry
+      # point execs the app, so this is the difference between a clean shutdown
+      # and a slow one under some supervisors.
+      DOTNET_EnableDiagnostics: "0"
+
+      # Timezone for the request log timestamps, if you want local time rather
+      # than UTC in the dashboard's log views.
+      # TZ: America/Chicago
+
+    volumes:
+      # The one required mount. All state lives here.
+      - kaeo-data:/data
+
+      # Optional: seed modules that the image does not carry. Each immediate
+      # subdirectory holding a .kaeomod or a matching .dll is imported once and
+      # then remembered, so this stays read-only and safe.
+      # - ./modules:/modules:ro
+
+      # Optional: a certificate for dashboard HTTPS. Prefer storing certificate
+      # material as a credential in the dashboard instead — it is encrypted at
+      # rest and managed alongside every other secret.
+      # - ./certs:/certs:ro
+
+    # Declared here as well as in the image, because OCI images built by podman
+    # ignore the image-level HEALTHCHECK instruction.
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:11434/"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+    # The proxy drains in-flight requests on SIGTERM, so give it room. docker
+    # stop defaults to 10s; long streaming completions deserve more.
+    stop_grace_period: 30s
+
+    # Run as a specific host user if you want the volume's files owned by
+    # someone you can read without nsenter. The image's own user is fine for
+    # most setups; if you set this, chown the volume to match.
+    # user: "1000:1000"
+
+    labels:
+      app: kaeo-llm-proxy
+
+volumes:
+  kaeo-data:

@@ -25,6 +25,43 @@ internal static class DashboardAuth
         => context.Connection.RemoteIpAddress is null || IPAddress.IsLoopback(context.Connection.RemoteIpAddress);
 
     /// <summary>
+    /// Whether first-run administrator setup may be served to this caller.
+    /// </summary>
+    /// <remarks>
+    /// Loopback always qualifies, which is the original rule and the one that matters on a desktop.
+    /// Remote callers qualify only when <see cref="AllowRemoteFirstRunSetup"/> is on. That is the
+    /// narrow exception that makes a container usable: a browser reaching the published port
+    /// presents the bridge gateway address, which is not loopback, so without it a fresh container
+    /// could never be claimed from its own setup screen.
+    /// <para>
+    /// The exposure is bounded twice over. The endpoint refuses with 409 the moment any dashboard
+    /// login exists, so the window closes as soon as the administrator is created, and it stays
+    /// behind the same password policy and rate limit as sign-in.
+    /// </para>
+    /// </remarks>
+    public static bool IsFirstRunSetupAllowed(HttpContext context)
+        => IsRequestLoopback(context) || AllowRemoteFirstRunSetup;
+
+    /// <summary>
+    /// True when callers off this machine may perform first-run setup. Set explicitly with
+    /// <c>KAEO_ALLOW_REMOTE_FIRST_RUN_SETUP</c>; otherwise it follows container detection, so a
+    /// normal Windows or bare-metal install keeps the loopback-only rule untouched.
+    /// </summary>
+    public static bool AllowRemoteFirstRunSetup { get; } =
+        EnvironmentSettings.AllowRemoteFirstRunSetup ?? RunningInContainer;
+
+    /// <summary>
+    /// Best-effort container detection. <c>DOTNET_RUNNING_IN_CONTAINER</c> is set by every
+    /// <c>mcr.microsoft.com/dotnet</c> image; <c>/.dockerenv</c> covers runtimes that do not set it.
+    /// Deliberately not a cgroup scan — this only has to be right for images built from those bases.
+    /// </summary>
+    public static bool RunningInContainer { get; } =
+        string.Equals(Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER"),
+            "true", StringComparison.OrdinalIgnoreCase)
+        || File.Exists("/.dockerenv")
+        || File.Exists("/run/.containerenv");
+
+    /// <summary>
     /// The dashboard user id carried by the session cookie, or null when the caller is anonymous.
     /// Used to attribute web traffic in the log so a request row names its dashboard user.
     /// </summary>

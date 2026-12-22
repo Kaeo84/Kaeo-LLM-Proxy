@@ -1,7 +1,13 @@
 # Plan: Debian container image + publish to git.kaeo.us
 
-> **Status: plan.** Nothing here is implemented yet. The design is settled; the
-> phases at the bottom are the build order.
+> **Status: deferred pending .NET 11, which is now done.** The application code
+> prerequisites (§3–§5) are implemented and verified. The image itself is not:
+> the base-image question below had to be settled first, and the decision was to
+> move the solution to .NET 11 before building anything. That upgrade landed —
+> `net11.0` throughout, full solution builds clean, 1452 tests pass.
+> `compose.example.yaml`, `docker-compose*.yml`, `.dockerignore` and
+> `entrypoint.sh` are in the repo; the `Dockerfile` is not, and is the remaining
+> piece.
 
 ## Goal
 
@@ -30,6 +36,9 @@ a decision you make.
 | Build location | Existing `teamcity.kaeo.us` Linux agents; extend the agent image with podman + the host socket mount, as Amethyst did |
 | Modules | Bake the four portable module outputs into the image and auto-register them on first run |
 | First run | Create the admin username + password in the web GUI on first start. Must not change the Windows experience |
+| Runtime | **.NET 11** — the solution was moved from `net10.0` to `net11.0` first, so the image is built against 11 |
+| Base image | **`debian:trixie-slim`** with the ASP.NET Core runtime installed by `dotnet-install.sh`. Microsoft ships no Debian image for 10 or 11 — see §1 |
+| Patching | Rebuild on code change only. No scheduled image builds, so a runtime security patch arrives with the next code change |
 | Persistence | One volume at **`/data`** holds everything the app writes. Nothing else persists |
 | Deployment | **No automated deploy.** CI publishes the image and stops; pulling and restarting is a deliberate manual act |
 
@@ -153,16 +162,50 @@ The entrypoint is `dotnet "Kaeo LLM Proxy Headless.dll"`. Every Dockerfile
 
 ### 1. Image layout
 
-Multi-stage, framework-dependent, Debian both stages:
+**Microsoft does not publish a Debian image for .NET 10 or 11.** Verified against the
+registry rather than assumed:
+
+| Tag | Resolves to |
+|---|---|
+| `aspnet:10.0` | manifest digest identical to `10.0-noble` → Ubuntu 24.04 |
+| `aspnet:11.0` | manifest digest identical to `11.0-resolute` → Ubuntu 26.04 |
+| `11.*` Debian | none. Families are default, `alpine`, `resolute` |
+| `10.*` Debian | `trixie-slim` in previews only; gone at GA |
+| `9.0-bookworm-slim` | exists — Debian support in the image set ended after .NET 9 |
+
+Debian is still a fully supported .NET *operating system* (Microsoft documents
+`linux-debian` dependencies and `dotnet-install.sh` as the automation path), it just
+has no container image. So the runtime stage builds one:
 
 ```
-mcr.microsoft.com/dotnet/sdk:10.0-bookworm        (build)
-mcr.microsoft.com/dotnet/aspnet:10.0-bookworm-slim (runtime)
+mcr.microsoft.com/dotnet/sdk:11.0     (build — OS irrelevant, managed output only)
+debian:trixie-slim                    (runtime)
+  + dotnet-install.sh --runtime aspnet --channel 11.0
+  + curl, ca-certificates, libicu
 ```
 
-`aspnet` (not `runtime`) because `Kaeo LLM Proxy Web` uses
-`FrameworkReference Microsoft.AspNetCore.App`. Framework-dependent matches the
-existing `linux-x64` CI artifact and keeps the image near 130 MB.
+`--channel 11.0` resolves to the newest patch at build time, so no version is
+hand-tracked; with rebuild-on-code-change only, that is what keeps the runtime
+current. The ASP.NET runtime (not just `dotnet`) is required because
+`Kaeo LLM Proxy Web` uses `FrameworkReference Microsoft.AspNetCore.App`.
+
+Two costs, accepted deliberately:
+
+- **Runtime patching is ours.** With no scheduled rebuilds, a .NET security fix
+  reaches the image only when the next code change rebuilds it. Fine for a
+  self-administered box; it should be stated in `docs/CONTAINER.md` rather than
+  discovered later.
+- **ICU must be installed explicitly.** The slim base has none and the app is not
+  invariant-globalization. Pin the package name deliberately — hard-coding
+  `libicu76` breaks the day Debian bumps the soname; resolve it at build time or
+  install `libicu-dev`.
+
+Alpine was considered and rejected: this app carries `SQLitePCLRaw`, `sqlite-vec`,
+`LibGit2Sharp` and `OnnxRuntime` as native assets, and musl is where that class of
+library produces `dlopen` failures. The Code Vector Store module would be the first
+casualty.
+
+Framework-dependent, matching the existing `linux-x64` CI artifact.
 
 Build stage, in cache-friendly order:
 
@@ -173,13 +216,20 @@ Build stage, in cache-friendly order:
    cache layer costs more readability than it saves. Restore is one `RUN`.
 3. `ARG BUILD_NUMBER` / `ENV KAEO_BUILD_NUMBER=$BUILD_NUMBER`, then
    `dotnet publish "src/Kaeo LLM Proxy Headless/Kaeo LLM Proxy Headless.csproj" -c Release -r linux-x64 --self-contained false -o /publish/app`
-4. Publish each module with `-p:TargetFrameworks=net10.0` — the same trick
-   `ci/steps/linux-build.sh` needs, because `-f net10.0` restricts only the
-   build while restore still evaluates the Windows flavor and fails with
-   `NETSDK1100`. Add `-p:PackModuleOnBuild=false` to skip `.kaeomod` packing
-   inside the image build (loose DLLs are what we bake). Each module goes to
-   `/publish/modules/<AssemblyName>/` so its private dependencies stay isolated
-   in its own load context.
+4. Publish each module with **both** `-f net11.0` and `-p:TargetFrameworks=net11.0`.
+   Verified on this tree: `-p:TargetFrameworks=net11.0` alone is what
+   `ci/steps/linux-build.sh` needs for *build*, but for *publish* it fails with
+   `NETSDK1129` ("the 'Publish' target is not supported without specifying a target
+   framework"), while `-f` alone restricts only the build and lets restore evaluate
+   the Windows flavor, failing on Linux with `NETSDK1100`. Supplying both satisfies
+   restore and the Publish target. Add `-p:PackModuleOnBuild=false` to skip
+   `.kaeomod` generation inside the image build (loose DLLs are what gets baked).
+   Each module goes to `/publish/modules/<AssemblyName>/` so its private
+   dependencies stay isolated in its own load context. Verified output for the SSH
+   module: its own `Renci.SshNet.dll` and `BouncyCastle.Cryptography.dll` present,
+   `Kaeo LLM Proxy Core.dll` and `Kaeo LLM Proxy Infrastructure.dll` correctly
+   absent — `ModuleBuild.targets` strips them, so baked modules carry no duplicate
+   host assemblies.
 
 Runtime stage:
 
