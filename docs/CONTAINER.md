@@ -50,6 +50,7 @@ replaced by the environment value at the next launch.
 | `KAEO_DASHBOARD_PORT` | proxy port + 1 (`11435`) | |
 | `KAEO_REQUIRE_LOGIN` | unset | Setting this to `false` removes authentication from the dashboard. Not advised on a published port |
 | `KAEO_ALLOW_REMOTE_FIRST_RUN_SETUP` | unset | Unset means decide by container detection. Set `false` to force loopback-only setup |
+| `DOTNET_RUNNING_IN_CONTAINER` | `true` | Set by the image so detection does not depend on runtime-specific marker files |
 | `KAEO_MODULE_SEED_DIRECTORY` | `/app/modules` | Directory the host seeds modules from on startup |
 | `KAEO_SECURITY_PASSPHRASE` | unset | Encrypts upstream credentials. **Without it they will not decrypt after a container is recreated** |
 

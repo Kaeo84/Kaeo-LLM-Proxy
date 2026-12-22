@@ -119,7 +119,12 @@ USER kaeo
 
 # Everything the application writes: settings.jsonc, the SQLite database (and the module
 # packages that extract beside it), and the rolling logs. /app stays read-only.
-ENV KAEO_DATA_DIRECTORY=/data \
+# DOTNET_RUNNING_IN_CONTAINER is what the runtime stage tells the app it is containerised. The
+# base image would set it, but this stage is plain Debian, and the fallback markers (/.dockerenv,
+# /run/.containerenv) only exist on some runtimes. Without one of them a fresh container kept the
+# desktop's loopback-only first-run rule and could not be claimed from a remote browser.
+ENV DOTNET_RUNNING_IN_CONTAINER=true \
+    KAEO_DATA_DIRECTORY=/data \
     KAEO_LISTEN_ADDRESS=0.0.0.0 \
     KAEO_LISTEN_PORT=11434 \
     KAEO_MODULE_SEED_DIRECTORY=/app/modules

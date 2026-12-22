@@ -40,26 +40,50 @@ internal static class DashboardAuth
     /// </para>
     /// </remarks>
     public static bool IsFirstRunSetupAllowed(HttpContext context)
-        => IsRequestLoopback(context) || AllowRemoteFirstRunSetup;
+        => FirstRunSetupAllowed(
+            IsRequestLoopback(context),
+            EnvironmentSettings.AllowRemoteFirstRunSetup,
+            RunningInContainer);
+
+    /// <summary>
+    /// The setup decision as a pure function of its three inputs, so the precedence is testable
+    /// without a container or a fabricated request: loopback always qualifies, an explicit override
+    /// beats detection, and detection decides only when nothing was configured.
+    /// </summary>
+    internal static bool FirstRunSetupAllowed(bool isLoopback, bool? overrideFlag, bool inContainer)
+        => isLoopback || (overrideFlag ?? inContainer);
 
     /// <summary>
     /// True when callers off this machine may perform first-run setup. Set explicitly with
     /// <c>KAEO_ALLOW_REMOTE_FIRST_RUN_SETUP</c>; otherwise it follows container detection, so a
     /// normal Windows or bare-metal install keeps the loopback-only rule untouched.
     /// </summary>
-    public static bool AllowRemoteFirstRunSetup { get; } =
-        EnvironmentSettings.AllowRemoteFirstRunSetup ?? RunningInContainer;
+    /// <remarks>
+    /// Computed on demand rather than cached in a static initializer. It used to be a
+    /// <c>{ get; } = ... ?? RunningInContainer</c> declared <em>above</em>
+    /// <see cref="RunningInContainer"/>, and static initializers run in declaration order, so it
+    /// read that field before its own initializer had run and was always <c>false</c>. Every
+    /// container therefore silently kept the desktop's loopback-only rule and its fresh install
+    /// could not be claimed from a browser.
+    /// </remarks>
+    public static bool AllowRemoteFirstRunSetup
+        => EnvironmentSettings.AllowRemoteFirstRunSetup ?? RunningInContainer;
 
     /// <summary>
     /// Best-effort container detection. <c>DOTNET_RUNNING_IN_CONTAINER</c> is set by every
-    /// <c>mcr.microsoft.com/dotnet</c> image; <c>/.dockerenv</c> covers runtimes that do not set it.
-    /// Deliberately not a cgroup scan — this only has to be right for images built from those bases.
+    /// <c>mcr.microsoft.com/dotnet</c> image and by this project's own image; <c>/.dockerenv</c> and
+    /// <c>/run/.containerenv</c> cover runtimes that do not set it. Deliberately not a cgroup scan —
+    /// this only has to be right for images built from those bases.
     /// </summary>
-    public static bool RunningInContainer { get; } =
-        string.Equals(Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER"),
-            "true", StringComparison.OrdinalIgnoreCase)
-        || File.Exists("/.dockerenv")
-        || File.Exists("/run/.containerenv");
+    /// <remarks>
+    /// Computed for the same reason as <see cref="AllowRemoteFirstRunSetup"/>. Only consulted on the
+    /// first-run setup path, so the stat calls are never on a hot path.
+    /// </remarks>
+    public static bool RunningInContainer
+        => string.Equals(Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER"),
+                "true", StringComparison.OrdinalIgnoreCase)
+            || File.Exists("/.dockerenv")
+            || File.Exists("/run/.containerenv");
 
     /// <summary>
     /// The dashboard user id carried by the session cookie, or null when the caller is anonymous.
