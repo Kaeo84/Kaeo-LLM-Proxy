@@ -84,7 +84,8 @@ The modules are built with `-p:TargetFrameworks=net11.0` rather than
 Windows flavor and fails on Linux with `NETSDK1100`.
 
 The Linux agents need the .NET SDK installed (same requirement as the Windows
-agent's SDK step).
+agent's SDK step), and the `Container Image` configuration additionally needs a
+working container engine.
 
 ### The Linux distributable
 
@@ -97,11 +98,63 @@ share folder as the Windows zips. Keeping the share write on the Windows agent
 avoids coupling the two builds — a Linux compile break never blocks Windows
 staging.
 
-The tar.gz is framework-dependent: the target machine needs the .NET 10
+The tar.gz is framework-dependent: the target machine needs the .NET 11
 runtime (ASP.NET Core included). Because the archive is created on Windows,
 the apphost may lack the executable bit after extraction — run
 `chmod +x "Kaeo LLM Proxy Headless"` or start the app with
 `dotnet "Kaeo LLM Proxy Headless.dll"`.
+
+## Container image
+
+A third configuration, `Container Image`, builds the Debian image, smoke-tests
+it, and pushes it to the Gitea container registry as
+`git.kaeo.us/robnchad/kaeo-llm-proxy:1.0.0.<counter>` and `:latest`. See
+[CONTAINER.md](CONTAINER.md) for running it.
+
+1. **Build image** — `ci/steps/image.sh`: `podman build` (or `docker`,
+   whichever the agent provides) with `--format docker`, which is what keeps
+   the image `HEALTHCHECK` — podman's default OCI format silently drops it.
+2. **Smoke test** — `ci/steps/smoke.sh`: starts the container against a
+   throwaway volume and asserts the proxy answers, the *dashboard* answers (a
+   container can bring up one listener and fail the other), `settings.jsonc`
+   actually landed in the mounted volume, the baked modules were seeded, and
+   SIGTERM produces a clean exit 0. A green compile proves none of those.
+3. **Publish to registry** — `ci/steps/publish-image.sh`: logs in with the
+   token on stdin and pushes. Last, so a failed smoke test cannot leave a
+   half-trusted tag in the registry.
+
+**There is no deploy step.** Nothing restarts a running container. Pulling and
+restarting stays a deliberate act on the host.
+
+It is triggered by `Build (Linux)` *succeeding*, not by a push, so a build that
+does not compile never spends time on an image build. It requires a Linux agent
+advertising `container=podman`; without that capability the build simply is not
+scheduled rather than failing on a machine that cannot run containers. See
+[`ci/agent/README.md`](../ci/agent/README.md) for wiring the agent up.
+
+### Gotchas found while building the image
+
+- **`dotnet-install.sh` needs bash.** Debian's `/bin/sh` is dash and the script
+  uses bash-only redirection. `sh dotnet-install.sh` fails with
+  `Syntax error: redirection unexpected`.
+- **The runtime name is `aspnetcore`, not `aspnet`.**
+  `--runtime aspnet` is rejected; valid values are `dotnet` and `aspnetcore`.
+- **Debian has no unversioned `libicu` package.** The Dockerfile resolves
+  whatever `libicu[0-9]+` the release ships at build time rather than pinning a
+  soname that breaks the day Debian bumps it.
+- **Modules must be published with a RID.** Without `-r linux-x64`, publish
+  copies every native asset in the dependency graph: the Code Vector Store
+  alone pulled in android, ios, linux-ppc64le, win-arm64 and win-x86 binaries.
+  327 MB of payload that a Linux image can never use, 57 MB scoped. The
+  flattened `.so` files also land next to the module DLL, which is the first
+  path `ModuleAssemblyLoadContext.LoadUnmanagedDll` probes.
+- **Module publishing needs both `-f` and `-p:TargetFrameworks=`.**
+  `linux-build.sh` gets by with `-p:TargetFrameworks=net11.0` because it only
+  builds; the *Publish* target additionally rejects cross-targeting with
+  `NETSDK1129` unless a framework is named.
+- **Serilog writes to the volume, not stdout.** `podman logs` does not contain
+  the `Seeded module` lines, so the smoke test greps the startup log inside the
+  volume.
 
 ## Build output share
 

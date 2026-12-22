@@ -17,12 +17,16 @@
 	- Build configuration "Build (Linux)": cross-platform compile check
 	  (headless host + portable module flavors) on Linux agents, triggered on
 	  every push.
+	- Build configuration "Container Image": builds the Debian container image,
+	  smoke-tests it, and pushes it to the Gitea container registry. Triggered by
+	  Build (Linux) succeeding, not by a push, and only on agents advertising
+	  container=podman. Skipped when -RegistryToken is not supplied.
 
   Safe to re-run: existing objects are updated in place; steps, triggers,
   features and agent requirements are replaced wholesale.
 
-  The API token and share password are used in memory only and are never
-  written to disk or echoed.
+  The API token, share password and registry token are used in memory only and
+  are never written to disk or echoed.
 
 .PARAMETER TeamCityUrl
   Server base URL, e.g. https://teamcity.kaeo.us
@@ -50,6 +54,10 @@ param(
 	[string]$ProjectId = 'KaeoLlmProxy',
 	[string]$ProjectName = 'Kaeo LLM Proxy',
 	[string]$OutputSubfolder = 'Kaeo LLM Proxy',
+	[string]$Registry = 'git.kaeo.us',
+	[string]$Image = 'robnchad/kaeo-llm-proxy',
+	[string]$RegistryUser = 'teamcity',
+	[string]$RegistryToken = '',
 	[int]$KeepVersions = 10
 )
 
@@ -341,6 +349,144 @@ Invoke-TcRest -Method Post -Path "/buildTypes/id:$linuxBtId/agent-requirements" 
 		@{ name = 'property-value'; value = 'Linux' }
 	) }
 } | ConvertTo-Json -Depth 6) | Out-Null
+
+# 6. Container Image configuration: build the Debian image, smoke-test it, push to Gitea.
+#    Deliberately triggered by Build (Linux) succeeding rather than by a push, so a build that
+#    does not compile never spends time on an image build. There is no deploy step: pulling and
+#    restarting stays a deliberate act on the host.
+if (-not $RegistryToken) {
+	Write-Host ''
+	Write-Host 'Skipping the Container Image configuration: -RegistryToken was not supplied.'
+	Write-Host 'Re-run with a Gitea token (write_package_upload scope) to provision it.'
+}
+else {
+	$containerBt = @($buildTypes.buildType) | Where-Object { $_.name -eq 'Container Image' } | Select-Object -First 1
+	if (-not $containerBt) {
+		$containerBt = Invoke-TcRest -Method Post -Path "/projects/id:$ProjectId/buildTypes" -Body (@{ name = 'Container Image' } | ConvertTo-Json)
+		Write-Host "Created build configuration $($containerBt.id)"
+	}
+	else {
+		Write-Host "Build configuration $($containerBt.id) already exists."
+	}
+	$cid = $containerBtId = $containerBt.id
+
+	Invoke-TcRest -Method Put -Path "/buildTypes/id:$cid/settings/buildNumberPattern" -Body '1.0.0.%build.counter%' -ContentType 'text/plain' -Accept 'text/plain' | Out-Null
+	try {
+		Invoke-TcRest -Method Put -Path "/buildTypes/id:$cid/description" -Body 'Builds and smoke-tests the Debian container image, then pushes it to the Gitea registry. Runs when Build (Linux) succeeds. Does not deploy anything.' -ContentType 'text/plain' -Accept 'text/plain' | Out-Null
+	}
+	catch { }
+
+	# 6a. VCS root, so the checkout is available to the build script.
+	$entries = Invoke-TcRest -Method Get -Path "/buildTypes/id:$cid/vcs-root-entries"
+	$attached = @($entries.'vcs-root-entry') | Where-Object { $_.'vcs-root'.id -eq $vcsRoot.id }
+	if (-not $attached) {
+		Invoke-TcRest -Method Post -Path "/buildTypes/id:$cid/vcs-root-entries" -Body (@{ 'vcs-root' = @{ id = $vcsRoot.id } } | ConvertTo-Json -Depth 5) | Out-Null
+	}
+
+	# 6b. Parameters, replaced wholesale so re-runs stay deterministic. The registry token is
+	#     marked secured, which is what stops it appearing in build logs and configuration pages.
+	$existingParams = Invoke-TcRest -Method Get -Path "/buildTypes/id:$cid/parameters"
+	if ($existingParams.property) {
+		foreach ($p in @($existingParams.property)) {
+			Invoke-TcRest -Method Delete -Path "/buildTypes/id:$cid/parameters/$($p.name)" -AllowNotFound | Out-Null
+		}
+	}
+	$plainParams = @(
+		@{ name = 'env.REGISTRY'; value = $Registry },
+		@{ name = 'env.IMAGE'; value = $Image },
+		@{ name = 'env.REGISTRY_USER'; value = $RegistryUser }
+	)
+	foreach ($p in $plainParams) {
+		Invoke-TcRest -Method Post -Path "/buildTypes/id:$cid/parameters" -Body (@{ name = $p.name; value = $p.value } | ConvertTo-Json) | Out-Null
+	}
+	try {
+		Invoke-TcRest -Method Post -Path "/buildTypes/id:$cid/parameters" -Body (@{
+			name = 'env.REGISTRY_TOKEN'
+			value = $RegistryToken
+			property = @{ name = 'secured'; value = 'true' }
+		} | ConvertTo-Json -Depth 5) | Out-Null
+		Write-Host 'Registry token stored as a secured parameter.'
+	}
+	catch {
+		Write-Warning 'Could not store env.REGISTRY_TOKEN as a secured parameter. Set it by hand in Versioned Settings as a password property before the first image push.'
+	}
+
+	# 6c. Steps. Push runs last so a failed smoke test cannot leave a half-trusted tag behind.
+	$containerSteps = @(
+		@{ Name = 'Build image'; Content = 'bash ci/steps/image.sh' },
+		@{ Name = 'Smoke test'; Content = 'bash ci/steps/smoke.sh' },
+		@{ Name = 'Publish to registry'; Content = 'bash ci/steps/publish-image.sh' }
+	)
+	$existingSteps = Invoke-TcRest -Method Get -Path "/buildTypes/id:$cid/steps"
+	if ($existingSteps.step) {
+		foreach ($s in @($existingSteps.step)) {
+			Invoke-TcRest -Method Delete -Path "/buildTypes/id:$cid/steps/$($s.id)" | Out-Null
+		}
+	}
+	foreach ($s in $containerSteps) {
+		$body = @{
+			name = $s.Name
+			type = 'simpleRunner'
+			properties = @{ property = @(
+				@{ name = 'script.content'; value = $s.Content },
+				@{ name = 'use.custom.script'; value = 'true' }
+			) }
+		} | ConvertTo-Json -Depth 6
+		Invoke-TcRest -Method Post -Path "/buildTypes/id:$cid/steps" -Body $body | Out-Null
+	}
+	Write-Host "Container steps configured: $($containerSteps.Name -join ', ')."
+
+	# 6d. Trigger: run when Build (Linux) succeeds. No VCS trigger of its own.
+	$triggers = Invoke-TcRest -Method Get -Path "/buildTypes/id:$cid/triggers"
+	if ($triggers.trigger) {
+		foreach ($t in @($triggers.trigger)) {
+			Invoke-TcRest -Method Delete -Path "/buildTypes/id:$cid/triggers/$($t.id)" | Out-Null
+		}
+	}
+	try {
+		Invoke-TcRest -Method Post -Path "/buildTypes/id:$cid/triggers" -Body (@{
+			type = 'finishBuildTrigger'
+			properties = @{ property = @(
+				@{ name = 'buildType'; value = $linuxBtId },
+				@{ name = 'triggerBuildRule'; value = 'success' },
+				@{ name = 'triggerChange'; value = 'true' },
+				@{ name = 'dependsOn'; value = 'false' }
+			) }
+		} | ConvertTo-Json -Depth 6) | Out-Null
+		Write-Host "Finish-build trigger added on $linuxBtId."
+	}
+	catch {
+		Write-Warning "Could not add the finish-build trigger via REST. Add it by hand on ${cid}: Dependency Settings -> Add trigger completion rule -> $linuxBtId, status SUCCESS."
+	}
+
+	# 6e. Agent requirements: Linux, and an agent that advertises a working container engine.
+	#     Without the capability check the build would land on a Linux agent that cannot run
+	#     containers and fail there instead of simply not being scheduled.
+	$reqs = Invoke-TcRest -Method Get -Path "/buildTypes/id:$cid/agent-requirements"
+	if ($reqs.'agent-requirement') {
+		foreach ($r in @($reqs.'agent-requirement')) {
+			Invoke-TcRest -Method Delete -Path "/buildTypes/id:$cid/agent-requirements/$($r.id)" | Out-Null
+		}
+	}
+	Invoke-TcRest -Method Post -Path "/buildTypes/id:$cid/agent-requirements" -Body (@{
+		type = 'starts-with'
+		properties = @{ property = @(
+			@{ name = 'property-name'; value = 'teamcity.agent.jvm.os.name' },
+			@{ name = 'property-value'; value = 'Linux' }
+		) }
+	} | ConvertTo-Json -Depth 6) | Out-Null
+	Invoke-TcRest -Method Post -Path "/buildTypes/id:$cid/agent-requirements" -Body (@{
+		type = 'equals'
+		properties = @{ property = @(
+			@{ name = 'property-name'; value = 'container' },
+			@{ name = 'property-value'; value = 'podman' }
+		) }
+	} | ConvertTo-Json -Depth 6) | Out-Null
+
+	Write-Host ''
+	Write-Host "Container image target: $Registry/$Image"
+	Write-Host '  Agents need container=podman in their Capabilities; see ci/agent/README.md.'
+}
 
 Write-Host ''
 Write-Host 'Provisioning complete.'

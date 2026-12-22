@@ -1,13 +1,15 @@
 # Plan: Debian container image + publish to git.kaeo.us
 
-> **Status: deferred pending .NET 11, which is now done.** The application code
-> prerequisites (§3–§5) are implemented and verified. The image itself is not:
-> the base-image question below had to be settled first, and the decision was to
-> move the solution to .NET 11 before building anything. That upgrade landed —
-> `net11.0` throughout, full solution builds clean, 1452 tests pass.
-> `compose.example.yaml`, `docker-compose*.yml`, `.dockerignore` and
-> `entrypoint.sh` are in the repo; the `Dockerfile` is not, and is the remaining
-> piece.
+> **Status: implemented.** The .NET 11 upgrade landed, the application
+> prerequisites landed, and the image builds and passes a real smoke test
+> (`debian:trixie-slim` + `dotnet-install.sh`, 405 MB, four modules seeded,
+> clean SIGTERM). `ci/steps/image.sh`, `smoke.sh` and `publish-image.sh` plus a
+> `Container Image` TeamCity configuration in `scripts/setup-teamcity.ps1`
+> complete the pipeline.
+>
+> This document is kept as the design record. For day-to-day use see
+> [CONTAINER.md](CONTAINER.md); for the CI wiring and the gotchas found on the
+> way see [TEAMCITY-CI.md](TEAMCITY-CI.md).
 
 ## Goal
 
