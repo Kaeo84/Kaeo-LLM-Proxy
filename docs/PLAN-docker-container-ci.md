@@ -10,12 +10,17 @@ existing TeamCity server at `https://teamcity.kaeo.us`, and publish it to the
 Gitea container registry that already hosts the Amethyst image:
 
 ```
-git push ──▶ TeamCity ──▶ image ─▶ smoke ─▶ push to git.kaeo.us ─▶ (webhook) Portainer
+git push ──▶ TeamCity ──▶ image ─▶ smoke ─▶ push to git.kaeo.us
+                                        └──▶ (nothing else — you deploy by hand)
 ```
 
 The image is a first-class deployment target: `docker run` with one volume and
 two published ports gives you the proxy, the MCP server, and the full web
 dashboard, including a browser-driven first-run admin setup.
+
+CI stops at the registry. There is no webhook, no auto-restart, no stack that
+re-pulls `latest` while you are not looking — upgrading a running instance stays
+a decision you make.
 
 ## Locked decisions
 
@@ -25,6 +30,8 @@ dashboard, including a browser-driven first-run admin setup.
 | Build location | Existing `teamcity.kaeo.us` Linux agents; extend the agent image with podman + the host socket mount, as Amethyst did |
 | Modules | Bake the four portable module outputs into the image and auto-register them on first run |
 | First run | Create the admin username + password in the web GUI on first start. Must not change the Windows experience |
+| Persistence | One volume at **`/data`** holds everything the app writes. Nothing else persists |
+| Deployment | **No automated deploy.** CI publishes the image and stops; pulling and restarting is a deliberate manual act |
 
 ## Where things stand today
 
@@ -88,17 +95,22 @@ loose unsigned DLL passes `CheckLooseAssembly`
 and `ModuleBuild.targets` strips `Kaeo LLM Proxy Core` / `Infrastructure` from
 module output, so baked module folders carry no duplicate host assemblies.
 
-**4. All state lives under the app directory.**
+**4. All state is pinned to the app directory — today.**
 `Data/settings.jsonc`, `Data/Database/kaeo_llm_proxy.db` (WAL mode, so `-wal`
 and `-shm` sidecars appear), and `Data/logs/` are all resolved from
 `AppContext.BaseDirectory`. The app *writes* the annotated default settings
-template on first run, so the app directory must be writable. A read-only root
+template on first run, so wherever it looks must be writable. A read-only root
 filesystem does not crash — `AppDatabase` degrades to a private in-memory
 database after three failed retries, which is worse than crashing because state
 silently vanishes.
 
-So the volume goes at **`/app/Data`**, not `/data`. (Redirecting the settings
-file to a separate data root would be a larger change; out of scope.)
+Mounting the volume at `/app/Data` would work but is ugly: it forces the app
+directory itself to be writable, and a stray rebuild silently bakes state into
+the image. The plan therefore adds a `KAEO_DATA_DIRECTORY` resolver (§3a) so the
+single volume is **`/data`** and `/app` stays read-only for the app user.
+
+The one thing that does *not* move is the settings file's own discovery — that
+is precisely why the resolver reads the environment rather than the file.
 
 **5. Ports and health.**
 Proxy listens on `ListenPort` (default **11434**), dashboard on
@@ -174,10 +186,13 @@ Runtime stage:
 - `apt-get install -y --no-install-recommends curl ca-certificates` — `curl`
   only, for the healthcheck; the slim image has none.
 - `COPY --from=build /publish/app ./` and `/publish/modules ./modules`
-- `mkdir -p /app/Data && chown -R $APP_UID:$APP_UID /app/Data /app/modules`
+- `mkdir -p /data && chown -R $APP_UID:$APP_UID /data` — only `/data` is
+  writable; `/app` and `/app/modules` stay root-owned, which is the shape a
+  container should have and is what makes a read-only app directory safe
 - `USER $APP_UID`
-- `EXPOSE 11434 11435`, `VOLUME ["/app/Data"]`
-- `ENV DOTNET_EnableDiagnostics=0` and the `KAEO_*` defaults below
+- `EXPOSE 11434 11435`, `VOLUME ["/data"]`
+- `ENV DOTNET_EnableDiagnostics=0 KAEO_DATA_DIRECTORY=/data` plus the other
+  `KAEO_*` defaults below
 - `HEALTHCHECK` against `http://127.0.0.1:11434/`
 - `ENTRYPOINT ["/app/entrypoint.sh"]`
 - `LABEL` block for the Gitea package page (title, description, source,
@@ -200,11 +215,62 @@ Linux restore. Ignore: `.git`, `.vs`, `.github`, `.mcp`, `_gsdata_`,
 
 ### 3. Container settings bootstrap
 
-Add a narrow env-var override seam rather than `sed`-patching JSONC. Roughly
-thirty lines in Core, applied at the end of `AppSettings.Load()`:
+Two seams, both in Core, both completely inert when the variables are absent.
+
+**3a. A data-root resolver.** `KAEO_DATA_DIRECTORY` has to be honoured by the
+settings file path *itself*, which is the chicken-and-egg problem here: the
+settings file is the thing that would normally carry configuration, so it cannot
+also be what tells the app where to look. Solve it with a small static resolver
+in Core that reads only the environment:
+
+```csharp
+internal static class DataLayout
+{
+    // {AppDir}/Data when unset, so portable deployment is unchanged.
+    public static string Root { get; } = Resolve();
+
+    private static string Resolve()
+    {
+        string? configured = Environment.GetEnvironmentVariable("KAEO_DATA_DIRECTORY");
+        return string.IsNullOrWhiteSpace(configured)
+            ? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Data")
+            : Path.GetFullPath(configured);
+    }
+
+    public static string SettingsPath => Path.Combine(Root, "settings.jsonc");
+    public static string LogDirectory  => Path.Combine(Root, "logs");
+    public static string DatabasePath  => Path.Combine(Root, "Database", "kaeo_llm_proxy.db");
+}
+```
+
+Four call sites hard-code `BaseDirectory/Data` today and become one-liners
+against the resolver:
+
+| Site | Today | Becomes |
+|---|---|---|
+| `AppSettings._settingsPath` (AppSettings.cs:1268) | `BaseDirectory/Data/settings.jsonc` | `DataLayout.SettingsPath` |
+| `LoggingSettings.LogDirectory` default (:1170) | `BaseDirectory/Data/logs` | `DataLayout.LogDirectory` |
+| `GetApplicationDatabasePath()` fallback (:1178) | `BaseDirectory/Data/Database/kaeo_llm_proxy.db` | `DataLayout.DatabasePath` |
+| `Program._crashLogDirectory` initial (Program.cs:26) | `AppContext.BaseDirectory` | `DataLayout.LogDirectory` |
+
+`_settingsPath` is private to `AppSettings` and referenced in twelve places, all
+inside that one file — including the mutex name derived from its SHA-256
+(:1889), which correctly becomes a per-data-root lock once the path moves. The
+last row is container-specific: `/app` is root-owned, so the bootstrap crash
+logger must not aim at `AppContext.BaseDirectory` before settings load.
+
+Module storage follows for free. `ModuleHost` roots its package loader at
+`Path.GetDirectoryName(database.DatabasePath)`
+([ModuleHost.cs:93](../src/Kaeo LLM Proxy Infrastructure/Modules/ModuleHost.cs)),
+so operator-imported packages extract under `/data` and persist with no second
+volume.
+
+**3b. Value overrides.** A narrow env-var seam rather than `sed`-patching JSONC —
+roughly thirty lines applied at the end of `AppSettings.Load()`:
 
 | Variable | Overrides | Image default |
 |---|---|---|
+| `KAEO_DATA_DIRECTORY` | the whole data root (§3a) | `/data` |
 | `KAEO_LISTEN_ADDRESS` | `ListenAddress` | `0.0.0.0` |
 | `KAEO_LISTEN_PORT` | `ListenPort` | `11434` |
 | `KAEO_DASHBOARD_LISTEN_ADDRESS` | `WebDashboard.ListenAddress` | falls back to `KAEO_LISTEN_ADDRESS` |
@@ -282,6 +348,17 @@ to a new path, existing volumes hold stale registry rows; `ImportAsync` throws
 `FileNotFoundException` on reload and the Modules tab shows the error. Note this
 in the docs.
 
+Two module locations, two lifetimes, one volume:
+
+- **Baked modules** at `/app/modules` ship read-only inside the image and need
+  no persistence — rebuilding the image is how they upgrade.
+- **Operator modules** imported from the Modules tab extract under the data root
+  (beside the database, per §3a) and so persist in `/data`. This is the route
+  someone takes to add an MCP module the image does not carry.
+
+Both are rows in the same `module_registry` table, which is itself in `/data`,
+so the single volume covers registration *and* payload for imported modules.
+
 ### 6. `entrypoint.sh`
 
 Thin, and it must `exec`:
@@ -289,7 +366,7 @@ Thin, and it must `exec`:
 ```sh
 #!/bin/sh
 set -e
-mkdir -p /app/Data
+mkdir -p /data
 exec dotnet "Kaeo LLM Proxy Headless.dll" "$@"
 ```
 
@@ -310,7 +387,6 @@ Parameters (project scope; secrets typed as **password**):
 | `env.IMAGE` | `git.kaeo.us/robnchad/kaeo-llm-proxy` |
 | `env.REGISTRY_USER` | `Chad` |
 | `env.REGISTRY_TOKEN` | Gitea token with **package:write** scope (password) |
-| `env.PORTAINER_WEBHOOK` | optional, password |
 
 Steps, each a *Command line* runner with a custom script:
 
@@ -319,7 +395,11 @@ Steps, each a *Command line* runner with a custom script:
 | 1 | Image | `bash ci/steps/image.sh` |
 | 2 | Smoke | `bash ci/steps/smoke.sh` |
 | 3 | Publish | `bash ci/steps/publish-image.sh` |
-| 4 | Deploy (optional) | `bash ci/steps/deploy.sh` |
+
+That is the whole configuration. There is deliberately **no fourth step**: no
+Portainer webhook, no `PORTAINER_WEBHOOK` parameter, nothing that restarts a
+running stack. Publishing to the registry is where automation ends and you take
+over.
 
 Build number pattern `1.0.0.%build.counter%`, matching the other two
 configurations. `image.sh` passes `--build-arg BUILD_NUMBER=%build.number%` so
@@ -389,7 +469,7 @@ services:
 	image: git.kaeo.us/robnchad/kaeo-llm-proxy:latest
 	restart: unless-stopped
 	ports: ["11434:11434", "11435:11435"]
-	volumes: ["kaeo-data:/app/Data"]
+	volumes: ["kaeo-data:/data"]
 ```
 
 Also add a `docker-compose.dev.yml` that builds from the working tree.
@@ -408,14 +488,14 @@ New:
 | `ci/steps/image.sh` | Build + tag the image |
 | `ci/steps/smoke.sh` | Run and probe the image |
 | `ci/steps/publish-image.sh` | Login, push, logout |
-| `ci/steps/deploy.sh` | Optional Portainer webhook |
-| `docs/CONTAINER.md` | Runbook: ports, volume, env vars, first run, rollback |
+| `docs/CONTAINER.md` | Runbook: ports, the `/data` volume, env vars, first run, how to upgrade by hand |
 
 Changed:
 
 | Path | Change |
 |---|---|
-| `src/Kaeo LLM Proxy Core/Models/AppSettings.cs` | `KAEO_*` override seam at the end of `Load()` |
+| `src/Kaeo LLM Proxy Core/Models/DataLayout.cs` | New: `KAEO_DATA_DIRECTORY` data-root resolver |
+| `src/Kaeo LLM Proxy Core/Models/AppSettings.cs` | Point `_settingsPath`, log and database defaults at `DataLayout`; `KAEO_*` override seam at the end of `Load()` |
 | `src/Kaeo LLM Proxy Web/DashboardAuth.cs` | `IsFirstRunSetupAllowed` + container detection |
 | `src/Kaeo LLM Proxy Web/DashboardEndpoints.Authentication.cs` | Use the new policy; reword the 403 |
 | `src/Kaeo LLM Proxy Headless/Program.cs` | Startup warning; call `ModuleSeeder` |
@@ -426,8 +506,10 @@ Changed:
 
 ## Execution order
 
-1. **Env override seam** (§3) — nothing container-shaped works until the app can
-   bind `0.0.0.0`. Verify on Windows that behaviour is unchanged with no vars set.
+1. **`DataLayout` resolver + env override seam** (§3a, §3b) — nothing
+   container-shaped works until the app can bind `0.0.0.0` and keep its state in
+   `/data`. Verify on Windows that behaviour is unchanged with no vars set: the
+   settings file must still land in `{AppDir}/Data`.
 2. **First-run setup policy** (§4).
 3. **`Dockerfile`, `.dockerignore`, `entrypoint.sh`** — build the host only, run
    it locally, complete first-run setup from a browser, confirm the dashboard and
@@ -457,6 +539,14 @@ Steps 1–2 are code changes that need the Windows build green; 3–5 are local;
   drain, not a kill.
 - `docker run` with the volume removed starts as a fresh instance (setup required
   again) — proves no state escaped into the image.
+- `ls /data` after a run shows `settings.jsonc`, `logs/`, and `Database/` with
+  the `.db`, `-wal`, and `-shm` files, and **nothing else**; `/app` is
+  demonstrably not writable by the app user (`touch /app/probe` fails).
+- Change a setting in the dashboard, restart the container, and confirm it
+  survived — this exercises `File.Replace` on Linux, the one save-path API with
+  historically patchy non-Windows support.
+- Import a `.kaeomod` from the Modules tab, restart, and confirm it is still
+  registered and loaded from `/data`.
 - TeamCity: a green `Container Image` build, both tags visible under Gitea →
   avatar → **Packages**, and a pull from a clean host.
 
@@ -470,4 +560,6 @@ Steps 1–2 are code changes that need the Windows build green; 3–5 are local;
 | `.kaeomod` auto-packaging during the image build fails or doubles build time | `-p:PackModuleOnBuild=false`; loose DLLs are the supported in-image form |
 | Agent lacks a usable container socket | `container=podman` agent requirement makes it fail as "no compatible agents" instead of a confusing build error |
 | Multi-arch | Ship `linux/amd64` first. `linux/arm64` needs `--platform` handling and per-RID native assets (OnnxRuntime, sqlite-vec, LibGit2Sharp); call it out as unsupported rather than half-working |
-| Read-only root filesystem silently drops state to in-memory SQLite | Document that `/app/Data` must be a writable volume; do not advertise read-only-rootfs support |
+| Read-only root filesystem silently drops state to in-memory SQLite | `/data` is the only writable path and is documented as required; do not advertise read-only-rootfs support |
+| `File.Replace` misbehaves on Linux, so dashboard setting edits never persist | `WriteSettingsFile`'s catch filter (AppSettings.cs:1949) is `IOException or UnauthorizedAccessException`, and the platform-unsupported case surfaces as `UnauthorizedAccessException` — caught, but logged as a misleading "another instance may be holding the file". Add a `PlatformNotSupportedException` arm and fall back to `File.Move` without the `.bak` sidecar; cover it with the restart test in Verification |
+| Someone expects an upgrade to be automatic | Stated plainly in the Goal, the decisions table, and §7: CI ends at the registry. `docs/CONTAINER.md` carries the manual pull-and-restart steps |
