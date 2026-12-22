@@ -22,13 +22,15 @@ if [ -z "$IMAGE" ] || [ -z "$VERSION" ]; then
 	echo "IMAGE and VERSION must be resolved (did the image step run?)" >&2
 	exit 1
 fi
-# A tag with no registry host in it would push to Docker Hub.
-case "$IMAGE" in
-	*/*.*/*) : ;;	# host.example.com/owner/name
-	*) echo "IMAGE='$IMAGE' has no registry host; refusing to push" >&2; exit 1 ;;
-esac
-
+# Only the first path segment can be a registry host, and what marks it as one is a dot or a
+# port. Without that, a bare owner/name is a Docker Hub tag and pushing it would publish the
+# image somewhere nobody intended.
 REGISTRY_HOST="${IMAGE%%/*}"
+case "$REGISTRY_HOST" in
+	*.*) : ;;
+	*:*) : ;;
+	*) echo "IMAGE='$IMAGE' has no registry host (first segment '$REGISTRY_HOST' has no dot or port); refusing to push" >&2; exit 1 ;;
+esac
 if [ -z "${REGISTRY_USER:-}" ] || [ -z "${REGISTRY_TOKEN:-}" ]; then
 	echo "REGISTRY_USER and REGISTRY_TOKEN must be set (TeamCity parameters)." >&2
 	echo "Create a Gitea token with the package (write) scope." >&2
