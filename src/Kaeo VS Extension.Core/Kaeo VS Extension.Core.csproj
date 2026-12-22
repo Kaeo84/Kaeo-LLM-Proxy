@@ -1,11 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
 	<!-- Shared wire-format <-> Microsoft.Extensions.AI adapter (MeaiAdapter). Multi-consumer:
-			 the net48 VSIX references it for chat streaming; Services (net10) will reference it
+			 the net48 VSIX references it for chat streaming; Services (net11) will reference it
 			 for the Phase-B proxy IR translation (Plans\20260914-proxy-meai-phase-b-design.md);
-			 the net10 test project references it directly (no source Compile-Link duplication).
+			 the net11 test project references it directly (no source Compile-Link duplication).
 			 netstandard2.0 because MEAI Abstractions ships netstandard2.0 assets, so one binary
-			 serves net48 and net10 consumers. -->
+			 serves net48 and net11 consumers. -->
 	<PropertyGroup>
 		<TargetFramework>netstandard2.0</TargetFramework>
 		<!-- Directory.Build.props applies a global win-x64 RID for native-asset trimming;
@@ -27,7 +27,7 @@
 	</ItemGroup>
 
 	<!-- Versions are declared centrally in the solution-root Directory.Packages.props. This
-			 library is consumed by BOTH the net48 VSIX and the net10 Services/tests, so its pins
+			 library is consumed by BOTH the net48 VSIX and the net11 Services/tests, so its pins
 			 are the Visual Studio host-aligned ones and must not be raised past what devenv binds. -->
 	<ItemGroup>
 		<!-- ChatMessage / ChatResponseUpdate / content parts -->
@@ -43,7 +43,7 @@
 				 redirects 0.0.0.0-5.12.0.0 to its own LanguageServices copy, so the VSIX must NOT
 				 bundle Roslyn (no ForceIncludeInVSIX in the extension) — same pattern as the BCL
 				 pins. Its netstandard2.0 BCL dependencies (Immutable/Metadata/CodePages) are also
-				 redirected to VS SharedAssemblies. Test consumers (net10) use the NuGet runtime. -->
+				 redirected to VS SharedAssemblies. Test consumers (net11) use the NuGet runtime. -->
 		<PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
 	</ItemGroup>
 

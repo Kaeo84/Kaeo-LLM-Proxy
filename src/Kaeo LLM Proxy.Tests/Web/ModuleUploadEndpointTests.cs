@@ -137,7 +137,7 @@ public sealed class ModuleUploadEndpointTests : IDisposable
         string packagePath = Path.Combine(source, "web-search-test.kaeomod");
         ModulePackageWriter.CreatePackage(
             source, packagePath,
-            new ModulePackageWriter.PackageIdentity("web-search-test", "1.0.0", dllName, Tfm: "net10.0"),
+            new ModulePackageWriter.PackageIdentity("web-search-test", "1.0.0", dllName, Tfm: "net11.0"),
             privateKeyPem);
         return packagePath;
     }

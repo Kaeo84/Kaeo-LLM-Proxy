@@ -476,7 +476,7 @@ internal static class BuiltInVsTools
                         ["framework"] = new JsonObject
                         {
                             ["type"] = "string",
-                            ["description"] = "Optional target framework (e.g. net10.0); template default if omitted"
+                            ["description"] = "Optional target framework (e.g. net11.0); template default if omitted"
                         },
                         ["addToSolution"] = new JsonObject
                         {
@@ -504,7 +504,7 @@ internal static class BuiltInVsTools
                         ["framework"] = new JsonObject
                         {
                             ["type"] = "string",
-                            ["description"] = "Target framework moniker (e.g. net10.0) or ';' separated list for multi-targeting"
+                            ["description"] = "Target framework moniker (e.g. net11.0) or ';' separated list for multi-targeting"
                         }
                     },
                     ["required"] = new JsonArray { "project", "framework" }

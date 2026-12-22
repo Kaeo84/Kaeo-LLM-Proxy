@@ -72,11 +72,11 @@ public class ProjectFileEditorTests
     public void SetTargetFramework_SingleReplace_PreservesFormattingExactly()
     {
         var input = Crlf(SdkProject);
-        var result = ProjectFileEditor.SetTargetFramework(input, "net10.0");
+        var result = ProjectFileEditor.SetTargetFramework(input, "net11.0");
         Assert.True(result.Success);
         // Only the TFM value changes; every other byte (comments, blank lines, CRLF) is identical.
-        Assert.Equal(input.Replace("net8.0", "net10.0"), result.NewXml);
-        Assert.Contains("net10.0", result.ChangeDescription);
+        Assert.Equal(input.Replace("net8.0", "net11.0"), result.NewXml);
+        Assert.Contains("net11.0", result.ChangeDescription);
     }
 
     [Fact]
@@ -85,20 +85,20 @@ public class ProjectFileEditorTests
         var input = Crlf(SdkProject).Replace(
             "<TargetFramework>net8.0</TargetFramework>",
             "<TargetFrameworks>net8.0;net9.0</TargetFrameworks>");
-        var result = ProjectFileEditor.SetTargetFramework(input, "net9.0;net10.0");
+        var result = ProjectFileEditor.SetTargetFramework(input, "net9.0;net11.0");
         Assert.True(result.Success);
-        Assert.Equal(input.Replace("net8.0;net9.0", "net9.0;net10.0"), result.NewXml);
+        Assert.Equal(input.Replace("net8.0;net9.0", "net9.0;net11.0"), result.NewXml);
     }
 
     [Fact]
     public void SetTargetFramework_SingleToMulti_RenamesElement()
     {
         var input = Crlf(SdkProject);
-        var result = ProjectFileEditor.SetTargetFramework(input, "net8.0;net10.0");
+        var result = ProjectFileEditor.SetTargetFramework(input, "net8.0;net11.0");
         Assert.True(result.Success);
         var expected = input.Replace(
             "<TargetFramework>net8.0</TargetFramework>",
-            "<TargetFrameworks>net8.0;net10.0</TargetFrameworks>");
+            "<TargetFrameworks>net8.0;net11.0</TargetFrameworks>");
         Assert.Equal(expected, result.NewXml);
         Assert.Contains("TargetFrameworks", result.ChangeDescription);
     }
@@ -109,11 +109,11 @@ public class ProjectFileEditorTests
         var input = Crlf(SdkProject).Replace(
             "<TargetFramework>net8.0</TargetFramework>",
             "<TargetFrameworks>net8.0;net9.0</TargetFrameworks>");
-        var result = ProjectFileEditor.SetTargetFramework(input, "net10.0");
+        var result = ProjectFileEditor.SetTargetFramework(input, "net11.0");
         Assert.True(result.Success);
         var expected = input.Replace(
             "<TargetFrameworks>net8.0;net9.0</TargetFrameworks>",
-            "<TargetFramework>net10.0</TargetFramework>");
+            "<TargetFramework>net11.0</TargetFramework>");
         Assert.Equal(expected, result.NewXml);
     }
 
@@ -125,12 +125,12 @@ public class ProjectFileEditorTests
     <Nullable>enable</Nullable>
   </PropertyGroup>
 </Project>");
-        var result = ProjectFileEditor.SetTargetFramework(input, "net10.0");
+        var result = ProjectFileEditor.SetTargetFramework(input, "net11.0");
         Assert.True(result.Success);
         var expected = Crlf(@"<Project Sdk=""Microsoft.NET.Sdk"">
   <PropertyGroup>
     <Nullable>enable</Nullable>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
   </PropertyGroup>
 </Project>");
         Assert.Equal(expected, result.NewXml);
@@ -144,11 +144,11 @@ public class ProjectFileEditorTests
     <PackageReference Include=""X"" Version=""1.0"" />
   </ItemGroup>
 </Project>");
-        var result = ProjectFileEditor.SetTargetFramework(input, "net10.0");
+        var result = ProjectFileEditor.SetTargetFramework(input, "net11.0");
         Assert.True(result.Success);
         var expected = Crlf(@"<Project Sdk=""Microsoft.NET.Sdk"">
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include=""X"" Version=""1.0"" />
@@ -161,26 +161,26 @@ public class ProjectFileEditorTests
     public void SetTargetFramework_LfInput_StaysLf()
     {
         var input = Lf(SdkProject);
-        var result = ProjectFileEditor.SetTargetFramework(input, "net10.0");
+        var result = ProjectFileEditor.SetTargetFramework(input, "net11.0");
         Assert.True(result.Success);
         Assert.DoesNotContain("\r", result.NewXml);
-        Assert.Equal(input.Replace("net8.0", "net10.0"), result.NewXml);
+        Assert.Equal(input.Replace("net8.0", "net11.0"), result.NewXml);
     }
 
     [Fact]
     public void SetTargetFramework_XmlDeclaration_Preserved()
     {
         var input = Crlf("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" + SdkProject);
-        var result = ProjectFileEditor.SetTargetFramework(input, "net10.0");
+        var result = ProjectFileEditor.SetTargetFramework(input, "net11.0");
         Assert.True(result.Success);
         Assert.StartsWith("<?xml version=\"1.0\" encoding=\"utf-8\"?>", result.NewXml);
-        Assert.Equal(input.Replace("net8.0", "net10.0"), result.NewXml);
+        Assert.Equal(input.Replace("net8.0", "net11.0"), result.NewXml);
     }
 
     [Fact]
     public void SetTargetFramework_InvalidXml_Fails()
     {
-        var result = ProjectFileEditor.SetTargetFramework("<Project><unclosed>", "net10.0");
+        var result = ProjectFileEditor.SetTargetFramework("<Project><unclosed>", "net11.0");
         Assert.False(result.Success);
         Assert.Contains("not valid XML", result.Error);
     }
@@ -188,7 +188,7 @@ public class ProjectFileEditorTests
     [Fact]
     public void SetTargetFramework_NonProjectRoot_Fails()
     {
-        var result = ProjectFileEditor.SetTargetFramework("<Foo />", "net10.0");
+        var result = ProjectFileEditor.SetTargetFramework("<Foo />", "net11.0");
         Assert.False(result.Success);
         Assert.Contains("not <Project>", result.Error);
     }

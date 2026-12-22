@@ -2,9 +2,9 @@
 
   <PropertyGroup>
     <!-- net48 only: the VSIX must load in the .NET Framework VS host process (devenv.exe
-         loads the package via mscoree.dll), so a pure net10.0 package cannot load.
+         loads the package via mscoree.dll), so a pure net11.0 package cannot load.
          VSIX VSPackages are Visual Studio-only (VSCode uses a different model), so no
-         net10 target is needed. -->
+         net11 target is needed. -->
     <TargetFramework>net48</TargetFramework>
     <RootNamespace>Kaeo.LlmProxy.VSExtension</RootNamespace>
     <AssemblyName>Kaeo VS Extension</AssemblyName>

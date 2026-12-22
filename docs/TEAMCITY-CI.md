@@ -65,7 +65,7 @@ TeamCity configuration:
 
 A second build configuration, `Build (Linux)`, runs on every push on the Linux
 agents. It compiles the cross-platform surface — the headless host (which
-pulls in Core, Infrastructure, Services, and Web) plus the portable `net10.0`
+pulls in Core, Infrastructure, Services, and Web) plus the portable `net11.0`
 flavor of each module — via `ci/steps/linux-build.sh`.
 
 It is a validation build: the tray app, the test project (WinForms, Windows
@@ -73,8 +73,8 @@ TFM), and the VS extension are Windows-only and are not built there, and
 nothing is staged to the output share. Its value is catching cross-platform
 compile breaks before they reach a release.
 
-The modules are built with `-p:TargetFrameworks=net10.0` rather than
-`-f net10.0`: `-f` restricts only the build, while restore still evaluates the
+The modules are built with `-p:TargetFrameworks=net11.0` rather than
+`-f net11.0`: `-f` restricts only the build, while restore still evaluates the
 Windows flavor and fails on Linux with `NETSDK1100`.
 
 The Linux agents need the .NET SDK installed (same requirement as the Windows
@@ -84,7 +84,7 @@ agent's SDK step).
 
 The Linux *package* is not produced by this build: the Windows build
 cross-publishes the headless host for `linux-x64` (a framework-dependent
-net10.0 app publishes identically from a Windows agent — the SDK pulls the
+net11.0 app publishes identically from a Windows agent — the SDK pulls the
 linux runtime packs from NuGet) and stages it as
 `Kaeo LLM Proxy Headless <1.0.0.N> linux-x64.tar.gz` into the same versioned
 share folder as the Windows zips. Keeping the share write on the Windows agent

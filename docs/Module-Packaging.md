@@ -54,7 +54,7 @@ Every module project imports `src\ModuleBuild.targets`, which packages automatic
 - **`dotnet publish` (or VS Publish)** on a module writes an upload-ready
   `{AssemblyName}.kaeomod` **into the publish folder** next to the loose files — exactly the
   artifact the dashboard's **MCP tab → Modules → Upload package** consumes. The portable
-  (`net10.0`) output is packed, and the headless packer host is built on demand, so this works
+  (`net11.0`) output is packed, and the headless packer host is built on demand, so this works
   on a fresh clone with no extra steps.
 - **Every regular build** also packs the portable output into `bin\{Config}\packages\` — but
   only when the headless host has been built at least once (on a fresh clone the first build

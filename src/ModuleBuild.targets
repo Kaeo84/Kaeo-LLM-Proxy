@@ -171,14 +171,14 @@
 	<!-- ═══════════════════════════════════════════════════════════════════
 		 Target for MODULE projects: copy this module's own build output into the
 		 WinForms tray host's Modules/ folder. Runs only for the Windows-TFM inner build:
-		 the tray host consumes the Windows module output, while the portable net10.0 inner
-		 build and the outer multi-target build skip this so no stray net10.0/outer output is
+		 the tray host consumes the Windows module output, while the portable net11.0 inner
+		 build and the outer multi-target build skip this so no stray net11.0/outer output is
 		 copied. The host's CopyModulesToHostOutput target still refreshes all modules on host
 		 builds. (The headless cross-platform host wires its own module copy in a later phase.)
 		 ═══════════════════════════════════════════════════════════════════ -->
 	<Target Name="CopyModuleToHostOutput"
 			AfterTargets="Build"
-			Condition="'$(IsModuleProject)' == 'true' AND '$(TargetFramework)' == 'net10.0-windows10.0.22000.0'">
+			Condition="'$(IsModuleProject)' == 'true' AND '$(TargetFramework)' == 'net11.0-windows10.0.22000.0'">
 
 	<!-- The host project lives at src\Kaeo LLM Proxy (a sibling of this targets file). All
 		 projects share the same TFM/RID, so the host's Modules/ folder is at a predictable
@@ -216,7 +216,7 @@
 
 	<!-- ═══════════════════════════════════════════════════════════════════
 		 Target for MODULE projects: produce a .kaeomod package from the portable
-		 (net10.0) build output via the headless host's offline packaging CLI.
+		 (net11.0) build output via the headless host's offline packaging CLI.
 		 Unsigned by default; set $(ModuleSigningKey) to a PKCS#8 PEM private key
 		 path to sign. The package lands in bin\{Config}\packages\ (outside the
 		 TFM output folder) so the host-copy globs never pick it up.
@@ -230,10 +230,10 @@
 		 ═══════════════════════════════════════════════════════════════════ -->
 	<Target Name="PackModulePackage"
 			AfterTargets="Build"
-			Condition="'$(IsModuleProject)' == 'true' AND '$(TargetFramework)' == 'net10.0' AND '$(PackModuleOnBuild)' != 'false'">
+			Condition="'$(IsModuleProject)' == 'true' AND '$(TargetFramework)' == 'net11.0' AND '$(PackModuleOnBuild)' != 'false'">
 
 	<PropertyGroup>
-		<_HeadlessDll>$(MSBuildThisFileDirectory)Kaeo LLM Proxy Headless\bin\$(Configuration)\net10.0\Kaeo LLM Proxy Headless.dll</_HeadlessDll>
+		<_HeadlessDll>$(MSBuildThisFileDirectory)Kaeo LLM Proxy Headless\bin\$(Configuration)\net11.0\Kaeo LLM Proxy Headless.dll</_HeadlessDll>
 		<_ModulePackageDir>$(OutputPath)..\packages</_ModulePackageDir>
 		<_ModulePackageOut>$(_ModulePackageDir)\$(AssemblyName).kaeomod</_ModulePackageOut>
 		<_ModulePackVerb Condition="'$(ModuleSigningKey)' == ''">--module-pack</_ModulePackVerb>
@@ -269,7 +269,7 @@
 		 exactly that artifact, so publishing a module is a one-step "hand it to
 		 the GUI" operation — no loose DLLs to zip by hand.
 
-		 Packs the portable (net10.0) publish output, matching the build-time
+		 Packs the portable (net11.0) publish output, matching the build-time
 		 package. Unlike the build-time target this one builds the headless
 		 packer host on demand when it is missing: publish is a deliberate,
 		 standalone operation, so there is no risk of racing a concurrent
@@ -285,10 +285,10 @@
 		 ═══════════════════════════════════════════════════════════════════ -->
 	<Target Name="PackModulePackageOnPublish"
 			AfterTargets="Publish"
-			Condition="'$(IsModuleProject)' == 'true' AND '$(TargetFramework)' == 'net10.0' AND '$(PackModuleOnBuild)' != 'false'">
+			Condition="'$(IsModuleProject)' == 'true' AND '$(TargetFramework)' == 'net11.0' AND '$(PackModuleOnBuild)' != 'false'">
 
 	<PropertyGroup>
-		<_HeadlessDll>$(MSBuildThisFileDirectory)Kaeo LLM Proxy Headless\bin\$(Configuration)\net10.0\Kaeo LLM Proxy Headless.dll</_HeadlessDll>
+		<_HeadlessDll>$(MSBuildThisFileDirectory)Kaeo LLM Proxy Headless\bin\$(Configuration)\net11.0\Kaeo LLM Proxy Headless.dll</_HeadlessDll>
 		<_HeadlessProj>$(MSBuildThisFileDirectory)Kaeo LLM Proxy Headless\Kaeo LLM Proxy Headless.csproj</_HeadlessProj>
 		<_PublishPackageDir>$(OutputPath)..\packages</_PublishPackageDir>
 		<_PublishPackageTmp>$(_PublishPackageDir)\$(AssemblyName).kaeomod.tmp</_PublishPackageTmp>

@@ -2,7 +2,7 @@
 
 	<!--
 	Cross-platform RID set. The portable engine (Core/Infrastructure/Services) and the headless
-	host target net10.0 and run on every RID below; the WinForms tray host and module UI build
+	host target net11.0 and run on every RID below; the WinForms tray host and module UI build
 	only for win-* (WindowsDesktop framework). Native assets (LibGit2Sharp, OnnxRuntime,
 	SQLitePCLRaw, sqlite-vec) all ship linux-x64/arm64 and osx-x64/arm64.
 

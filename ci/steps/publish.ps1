@@ -32,7 +32,7 @@ foreach ($p in $projects) {
 }
 
 # The headless host is the cross-platform entry point, so the CI output also
-# carries a Linux distributable. A framework-dependent net10.0 app publishes
+# carries a Linux distributable. A framework-dependent net11.0 app publishes
 # for linux-x64 from a Windows agent (the SDK pulls the linux runtime packs
 # from NuGet), and the output is what a Linux publish would produce.
 $linuxOut = Join-Path $publishRoot 'headless-linux-x64'

@@ -203,7 +203,7 @@ internal static class VsProjectMutationTools
         var project = args?["project"]?.GetValue<string>();
         var framework = args?["framework"]?.GetValue<string>();
         if (string.IsNullOrWhiteSpace(framework))
-            return "framework is required (e.g. net10.0, or 'net8.0;net10.0' to multi-target).";
+            return "framework is required (e.g. net11.0, or 'net8.0;net11.0' to multi-target).";
 
         var dte = await BuiltInVsTools.GetOpenDteAsync(ct);
         if (dte is null) return "No solution is open.";

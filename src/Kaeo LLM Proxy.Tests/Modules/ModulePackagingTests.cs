@@ -239,7 +239,7 @@ public sealed class ModulePackagingTests : IDisposable
     // ── helpers ─────────────────────────────────────────────────────────
 
     private static ModulePackageWriter.PackageIdentity Identity() =>
-        new("test-module", "1.2.3", "FakeModule.dll", Tfm: "net10.0");
+        new("test-module", "1.2.3", "FakeModule.dll", Tfm: "net11.0");
 
     private static TrustedModuleKey Trust(ModuleSigning.GeneratedKey key) => new()
     {

@@ -39,7 +39,7 @@
 	<NuGetAuditMode>all</NuGetAuditMode>
   </PropertyGroup>
 
-  <ItemGroup Label="Cross-platform application stack (net10.0)">
+  <ItemGroup Label="Cross-platform application stack (net11.0)">
 
 	<!--
 	  Logging. Used by 88 source files across every layer, so it is declared in

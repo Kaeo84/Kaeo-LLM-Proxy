@@ -3,7 +3,7 @@ namespace Kaeo.LlmProxy.Core.Modules;
 /// <summary>
 /// Optional UI contract for modules that render configuration and help pages inside a host UI.
 /// Kept separate from <see cref="IKaeoModule"/> so the core module contract stays UI-framework
-/// agnostic and portable (net10.0): a headless host on Linux/macOS loads modules that never
+/// agnostic and portable (net11.0): a headless host on Linux/macOS loads modules that never
 /// implement this interface, while the Windows WinForms host casts the returned pages to
 /// <c>System.Windows.Forms.TabPage</c>.
 /// </summary>

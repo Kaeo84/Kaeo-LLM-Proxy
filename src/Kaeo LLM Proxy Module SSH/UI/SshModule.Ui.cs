@@ -5,7 +5,7 @@ namespace Kaeo.LlmProxy.Module.Ssh;
 /// <summary>
 /// Windows-only UI partial of <see cref="SshModule"/>. Implements <see cref="IModuleUi"/> with
 /// WinForms pages; compiled only for the Windows TFM (the UI/ folder is excluded from the
-/// portable net10.0 build so the module loads headless on Linux/macOS without this part).
+/// portable net11.0 build so the module loads headless on Linux/macOS without this part).
 /// </summary>
 public sealed partial class SshModule : IModuleUi
 {
