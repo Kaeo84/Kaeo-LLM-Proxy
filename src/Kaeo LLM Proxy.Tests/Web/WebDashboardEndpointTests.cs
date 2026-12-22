@@ -1885,15 +1885,23 @@ public sealed class WebDashboardEndpointTests
     {
         await using Bundle b = await CreateBundleAsync();
 
-        // An unmapped name that still reported counters shows up as its own active row, exactly
-        // like the Windows tab's leftover-snapshot rows.
-        b.Controller.Stats.RecordHeartbeatProbeSuccess("ghost-model");
-        b.Controller.Stats.IncrementSseKeepAlive("ghost-model");
+        HttpResponseMessage created = await b.Client.PostAsJsonAsync("/api/mappings", new ModelMapping
+        {
+            ProxyName = "hb-model",
+            ModelName = "hb-model",
+            UpstreamUrl = "http://localhost:1",
+            EnableHeartbeats = true,
+            EnableSseKeepAlive = true,
+        });
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
+
+        b.Controller.Stats.RecordHeartbeatProbeSuccess("hb-model");
+        b.Controller.Stats.IncrementSseKeepAlive("hb-model");
 
         using (JsonDocument before = JsonDocument.Parse(await b.Client.GetStringAsync("/api/heartbeat")))
         {
             JsonElement row = Assert.Single(before.RootElement.GetProperty("rows").EnumerateArray());
-            Assert.Equal("ghost-model", row.GetProperty("model").GetString());
+            Assert.Equal("hb-model", row.GetProperty("model").GetString());
             Assert.Equal(1, row.GetProperty("pings").GetInt64());
             Assert.Equal(1, row.GetProperty("keepAlivesSent").GetInt64());
         }
@@ -1902,8 +1910,43 @@ public sealed class WebDashboardEndpointTests
         Assert.Equal(HttpStatusCode.OK, reset.StatusCode);
 
         using JsonDocument after = JsonDocument.Parse(await b.Client.GetStringAsync("/api/heartbeat"));
-        // The counters are gone, and with no mappings left the row list is empty.
-        Assert.Empty(after.RootElement.GetProperty("rows").EnumerateArray());
+        // The mapping still has its row; only the counters are cleared.
+        JsonElement row2 = Assert.Single(after.RootElement.GetProperty("rows").EnumerateArray());
+        Assert.Equal("hb-model", row2.GetProperty("model").GetString());
+        Assert.Equal(0, row2.GetProperty("pings").GetInt64());
+        Assert.Equal(0, row2.GetProperty("keepAlivesSent").GetInt64());
+    }
+
+    /// <summary>
+    /// A model that has been deleted or renamed can never be probed again, so its stale counters are
+    /// noise. They must not appear as rows — the tables show the Models list and nothing else.
+    /// </summary>
+    [Fact]
+    public async Task Heartbeat_UnmappedModelCounters_AreNotShown()
+    {
+        await using Bundle b = await CreateBundleAsync();
+
+        HttpResponseMessage created = await b.Client.PostAsJsonAsync("/api/mappings", new ModelMapping
+        {
+            ProxyName = "kept-model",
+            ModelName = "kept-model",
+            UpstreamUrl = "http://localhost:1",
+            EnableHeartbeats = true,
+            EnableSseKeepAlive = true,
+        });
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
+
+        b.Controller.Stats.RecordHeartbeatProbeSuccess("kept-model");
+        // Counters left behind by a model that no longer exists, in both features.
+        b.Controller.Stats.RecordHeartbeatProbeSuccess("deleted-model");
+        b.Controller.Stats.IncrementSseKeepAlive("renamed-model");
+
+        using JsonDocument doc = JsonDocument.Parse(await b.Client.GetStringAsync("/api/heartbeat"));
+        List<string> models = doc.RootElement.GetProperty("rows").EnumerateArray()
+            .Select(r => r.GetProperty("model").GetString()!)
+            .ToList();
+
+        Assert.Equal(["kept-model"], models);
     }
 
     [Fact]

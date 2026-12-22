@@ -2031,11 +2031,6 @@ internal partial class MainForm : Form
                 snapshots.TryGetValue(mapping.ModelName, out modelSnapshot);
             ConnectionHealthSnapshot? snapshot = PickSnapshot(proxySnapshot, modelSnapshot);
 
-            if (!string.IsNullOrWhiteSpace(mapping.ProxyName))
-                snapshots.Remove(mapping.ProxyName);
-            if (!string.IsNullOrWhiteSpace(mapping.ModelName))
-                snapshots.Remove(mapping.ModelName);
-
             rows.Add(new ConnectionHealthDisplayRow(
                 modelName,
                 mapping.IsEnabled && mapping.EnableHeartbeats,
@@ -2049,20 +2044,9 @@ internal partial class MainForm : Form
                 snapshot?.LastSentUtc ?? default));
         }
 
-        // Models that reported counters but are no longer mapped: neither feature's configuration is
-        // known, so treat both as active rather than hiding the activity.
-        rows.AddRange(snapshots.Values.Select(s => new ConnectionHealthDisplayRow(
-            s.Model,
-            true,
-            true,
-            s.Attempts,
-            s.Failures,
-            s.LastAttemptUtc,
-            s.LastStatus,
-            s.LastError,
-            s.Count,
-            s.LastSentUtc)));
-
+        // Counters left over from models that are no longer mapped are deliberately dropped: a
+        // deleted or renamed model can never be probed again, so its stale numbers only push the
+        // models that matter off the visible rows. Reset counters clears them from memory.
         PopulatePingGrid(rows);
         PopulateKeepAliveGrid(rows);
     }

@@ -15,10 +15,10 @@ internal static partial class DashboardEndpoints
 {
     private static void MapHeartbeat(WebApplication app, ProxyHostController controller)
     {
-        // One row per mapped model plus any unmapped name that still reported counters. A ping
-        // registers under the proxy name or the upstream model name while keep-alive frames are
-        // counted under the name the client requested, so a single mapping can land on two
-        // snapshot keys; PickSnapshot merges them instead of hiding one feature's activity.
+        // One row per mapped model. A ping registers under the proxy name or the upstream model
+        // name while keep-alive frames are counted under the name the client requested, so a single
+        // mapping can land on two snapshot keys; PickSnapshot merges them instead of hiding one
+        // feature's activity.
         app.MapGet("/api/heartbeat", () =>
         {
             AppSettings settings = controller.Settings;
@@ -44,11 +44,6 @@ internal static partial class DashboardEndpoints
                     snapshots.TryGetValue(mapping.ModelName, out modelSnapshot);
                 ConnectionHealthSnapshot? snapshot = PickSnapshot(proxySnapshot, modelSnapshot);
 
-                if (!string.IsNullOrWhiteSpace(mapping.ProxyName))
-                    snapshots.Remove(mapping.ProxyName);
-                if (!string.IsNullOrWhiteSpace(mapping.ModelName))
-                    snapshots.Remove(mapping.ModelName);
-
                 rows.Add(new HeartbeatRow(
                     modelName,
                     mapping.IsEnabled && mapping.EnableHeartbeats,
@@ -62,20 +57,10 @@ internal static partial class DashboardEndpoints
                     NeverOrDefault(snapshot?.LastSentUtc)));
             }
 
-            // Models that reported counters but are no longer mapped: neither feature's configuration
-            // is known, so treat both as active rather than hiding the activity.
-            rows.AddRange(snapshots.Values.Select(s => new HeartbeatRow(
-                s.Model,
-                true,
-                true,
-                s.Attempts,
-                s.Failures,
-                s.LastStatus,
-                s.LastError,
-                NeverOrDefault(s.LastAttemptUtc),
-                s.Count,
-                NeverOrDefault(s.LastSentUtc))));
-
+            // Counters left over from names that are no longer mapped are deliberately dropped. A
+            // model that has been deleted or renamed can never be pinged or sent a keep-alive
+            // again, so its stale numbers are noise that pushes the models an operator actually has
+            // off the visible rows. Reset counters clears them from memory.
             return Results.Json(new
             {
                 heartbeatIntervalSeconds = settings.HeartbeatIntervalSeconds,
