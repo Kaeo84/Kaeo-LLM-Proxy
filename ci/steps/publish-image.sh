@@ -37,6 +37,23 @@ if [ -z "${REGISTRY_USER:-}" ] || [ -z "${REGISTRY_TOKEN:-}" ]; then
 	exit 1
 fi
 
+# The docker CLI writes whatever it is given into a config file, and on these agents that file is
+# /root/.docker/config.json, which outlives the build. Pointing it at a scratch directory keeps an
+# admin token off a shared agent even if the logout below is somehow skipped.
+if [ "$(basename "$CONTAINER_CLI")" = "docker" ]; then
+	DOCKER_CONFIG_DIR="$(mktemp -d)"
+	export DOCKER_CONFIG="$DOCKER_CONFIG_DIR"
+fi
+
+# Logout on every exit path, not just the happy one. Without the trap a failed push leaves the
+# token sitting in the config file.
+cleanup() {
+	"$CONTAINER_CLI" logout "$REGISTRY_HOST" >/dev/null 2>&1 || true
+	[ -n "${DOCKER_CONFIG_DIR:-}" ] && rm -rf "$DOCKER_CONFIG_DIR"
+	return 0
+}
+trap cleanup EXIT
+
 echo "logging in to ${REGISTRY_HOST}..."
 # Token on stdin only. On the command line it would be visible in the agent's process list and in
 # the step log.
@@ -44,10 +61,13 @@ printf '%s' "$REGISTRY_TOKEN" | "$CONTAINER_CLI" login -u "$REGISTRY_USER" --pas
 
 echo "pushing ${IMAGE}:${VERSION}..."
 "$CONTAINER_CLI" push "${IMAGE}:${VERSION}"
+
+# :latest is applied here rather than at build time, so it can only ever move to an image that
+# actually passed the smoke test and is being published. The build step tags :current, which is
+# what the smoke step consumes; nothing tags :latest for it to push blindly.
+"$CONTAINER_CLI" tag "${IMAGE}:${VERSION}" "${IMAGE}:latest"
 echo "pushing ${IMAGE}:latest..."
 "$CONTAINER_CLI" push "${IMAGE}:latest"
-
-"$CONTAINER_CLI" logout "$REGISTRY_HOST" >/dev/null 2>&1 || true
 
 echo
 echo "published:"
