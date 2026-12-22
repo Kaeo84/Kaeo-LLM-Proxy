@@ -17,6 +17,12 @@ internal interface IWebDashboardHost : IAsyncDisposable
     string? Url { get; }
 
     /// <summary>
+    /// <see cref="Url"/> phrased for a human reading a console, where a wildcard bind must not be
+    /// reported as <c>localhost</c> on its own. Null while stopped.
+    /// </summary>
+    string? DisplayUrl { get; }
+
+    /// <summary>
     /// Starts the listener. <paramref name="force"/> starts it even when the dashboard is disabled
     /// in settings, which is what an explicit Start/Restart click means.
     /// </summary>
@@ -67,6 +73,9 @@ internal sealed class WebDashboardService : IDisposable
 
     /// <summary>Browsable URL of the running dashboard; null while stopped.</summary>
     public string? Url => _host is { IsRunning: true } host ? host.Url : null;
+
+    /// <summary>Console phrasing of <see cref="Url"/>; null while stopped.</summary>
+    public string? DisplayUrl => _host is { IsRunning: true } host ? host.DisplayUrl : null;
 
     /// <summary>Current display status (also delivered via <see cref="StatusChanged"/>).</summary>
     public string Status => _status;

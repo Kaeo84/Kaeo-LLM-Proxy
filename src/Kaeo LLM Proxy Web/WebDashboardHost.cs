@@ -48,6 +48,12 @@ internal sealed class WebDashboardHost : IWebDashboardHost
     public string? Url { get; private set; }
 
     /// <summary>
+    /// <see cref="Url"/> with the machine-relative address spelled out beside it when the listener
+    /// is bound to every interface. For console and log output only; never a navigable URL.
+    /// </summary>
+    public string? DisplayUrl { get; private set; }
+
+    /// <summary>
     /// Starts the listener. <paramref name="force"/> starts it even when the dashboard is disabled
     /// in settings, which is what an explicit Start/Restart click means; without it a disabled
     /// dashboard declines to start so the boot path never opens a port the user turned off.
@@ -198,8 +204,9 @@ internal sealed class WebDashboardHost : IWebDashboardHost
             await app.StartAsync(cancellationToken);
             _app = app;
 
-            string host = NetworkingHelpers.ResolveBrowsableHost(wd.ListenAddress);
-            Url = $"{(https ? "https" : "http")}://{host}:{port}";
+            string scheme = https ? "https" : "http";
+            Url = $"{scheme}://{NetworkingHelpers.ResolveBrowsableHost(wd.ListenAddress)}:{port}";
+            DisplayUrl = NetworkingHelpers.DescribeOpenableUrl(scheme, wd.ListenAddress, port);
             _controller.WebDashboard.Attach(this);
             Log.Information("Web dashboard listening on {Url} ({LoginMode})", Url,
                 wd.RequireLogin ? "login required" : "login disabled — full access for anyone who can reach it");
@@ -219,6 +226,7 @@ internal sealed class WebDashboardHost : IWebDashboardHost
         WebApplication app = _app;
         _app = null;
         Url = null;
+        DisplayUrl = null;
         _controller.WebDashboard.Detach(this);
         try
         {

@@ -97,8 +97,8 @@ internal static class Program
             try
             {
                 await controller.WebDashboard.StartAsync();
-                if (controller.WebDashboard.Url is not null)
-                    Console.WriteLine($"[dashboard] {controller.WebDashboard.Url}");
+                if (controller.WebDashboard.DisplayUrl is not null)
+                    Console.WriteLine($"[dashboard] {controller.WebDashboard.DisplayUrl}");
             }
             catch (Exception ex)
             {
@@ -112,7 +112,7 @@ internal static class Program
                 Log.Warning("First-run setup is reachable from outside this machine because a " +
                     "container runtime was detected. Create the administrator account at {Url} " +
                     "to close this window; it refuses remote callers once an account exists.",
-                    controller.WebDashboard.Url ?? "(the dashboard did not start)");
+                    controller.WebDashboard.DisplayUrl ?? "(the dashboard did not start)");
             }
 
             Console.WriteLine($"Kaeo LLM Proxy (headless) running on {settings.ListenAddress}:{settings.ListenPort}. Press Ctrl+C to stop.");
