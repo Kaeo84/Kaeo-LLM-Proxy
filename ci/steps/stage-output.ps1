@@ -4,7 +4,6 @@
 #   Kaeo LLM Proxy <build number> win-x64.zip
 #   Kaeo LLM Proxy Headless <build number> win-x64.zip
 #   Kaeo LLM Proxy Headless <build number> linux-x64.tar.gz
-#   *.vsix
 #   BUILD-INFO.txt
 # Versioned folders beyond -KeepVersions are pruned (newest kept).
 #
@@ -79,11 +78,6 @@ try {
 		tar -czf $linuxTar -C $linuxPublish .
 		if ($LASTEXITCODE -ne 0) { throw "tar failed with exit code $LASTEXITCODE" }
 		Copy-Item $linuxTar -Destination (Join-Path $dest "Kaeo LLM Proxy Headless $version linux-x64.tar.gz") -Force
-	}
-
-	$vsixDir = Join-Path $RepoRoot 'artifacts\vsix'
-	if (Test-Path $vsixDir) {
-		Get-ChildItem $vsixDir -Filter *.vsix | ForEach-Object { Copy-Item $_.FullName -Destination $dest -Force }
 	}
 
 	$agentName = if ($AgentName) { $AgentName } else { $env:AGENT_NAME }

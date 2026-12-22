@@ -23,19 +23,25 @@ All steps are plain PowerShell scripts checked into the repo under `ci/steps/`,
 so the pipeline definition lives in version control and TeamCity only invokes
 them.
 
-1. **Build** — `ci/steps/build.ps1`: `dotnet restore` + `dotnet build` of
-   `Kaeo LLM Proxy.slnx` (Release), including the net48 VS extension.
+1. **Build** — `ci/steps/build.ps1`: `dotnet restore` of
+   `Kaeo LLM Proxy.slnx`, then `dotnet build` (Release) of every project in the
+   solution **except** `src\Kaeo VS Extension` — the net48 VSIX container, which
+   is incomplete and unrelated to what this build ships. It will get its own
+   independent build configuration when it is ready. The list is read from the
+   solution file, so newly added projects are picked up automatically.
+   `Kaeo VS Extension.Core` (netstandard2.0) is *not* excluded — the test project
+   references it directly.
 2. **Test** — `ci/steps/test.ps1`: `dotnet test` of
    `src\Kaeo LLM Proxy.Tests` with a TRX logger; results land in
    `artifacts\test-results` and are imported into the TeamCity Tests tab.
 3. **Publish** — `ci/steps/publish.ps1`: `dotnet publish` (self-contained,
    `win-x64`, matching the tray app's Visual Studio `FolderProfile`) of the tray
    app and the headless host — both already contain the web dashboard, since
-   both reference the Web project — plus collection of the built `.vsix`. The
-   self-contained outputs carry the .NET runtime, so they can be deployed to a
-   machine without the SDK/runtime installed.
+   both reference the Web project. The self-contained outputs carry the .NET
+   runtime, so they can be deployed to a machine without the SDK/runtime
+   installed.
 4. **Stage to output share** — `ci/steps/stage-output.ps1`: zips the publish
-   outputs, copies the VSIX, writes `BUILD-INFO.txt`, and prunes old versions.
+   outputs, writes `BUILD-INFO.txt`, and prunes old versions.
 
 The version stamp (`-p:KaeoBuildNumber`) is passed as `%build.counter%` because
 `Directory.Build.props` only accepts a plain integer for the revision part.
@@ -117,7 +123,6 @@ Each build produces:
 	Kaeo LLM Proxy <1.0.0.N> win-x64.zip
 	Kaeo LLM Proxy Headless <1.0.0.N> win-x64.zip
 	Kaeo LLM Proxy Headless <1.0.0.N> linux-x64.tar.gz
-	Kaeo VS Extension<...>.vsix
 	BUILD-INFO.txt
 ```
 
@@ -162,9 +167,10 @@ needs:
   `\\WIN25-SERVER\TeamCity Build Output`
 - .NET SDK 10 or 11 (`winget install Microsoft.DotNet.SDK.10` or a direct
   installer)
-- .NET Framework 4.8 Developer Pack (for the net48 VS extension project) — or
-  Visual Studio 2026 Build Tools with the ".NET desktop build tools" workload,
-  which supplies it
+- *Not required:* the .NET Framework 4.8 Developer Pack. It is only needed to
+  compile `src\Kaeo VS Extension`, which this build excludes. Build that project
+  locally (or in its own future configuration) with Visual Studio 2026 Build
+  Tools carrying the ".NET desktop build tools" workload.
 - A TeamCity agent itself: download the installer/zip from
   `https://teamcity.kaeo.us/admin/agents.html` → *Install build agents*, then
   run `agent.bat install` (or the `.exe` installer) as the service account that

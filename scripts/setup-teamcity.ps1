@@ -180,7 +180,6 @@ $artifactRules = @"
 artifacts/publish/tray/** => Kaeo LLM Proxy %build.number% win-x64.zip
 artifacts/publish/headless/** => Kaeo LLM Proxy Headless %build.number% win-x64.zip
 artifacts/publish/headless-linux-x64/** => Kaeo LLM Proxy Headless %build.number% linux-x64.tar.gz
-artifacts/vsix/*.vsix => vsix
 artifacts/test-results/*.trx => test-results
 artifacts/BUILD-INFO.txt => BUILD-INFO.txt
 "@
@@ -250,8 +249,8 @@ Invoke-TcRest -Method Post -Path "/buildTypes/id:$btId/features" -Body (@{
 	) }
 } | ConvertTo-Json -Depth 6) | Out-Null
 
-# 4e. Agent requirement: this is a Windows-only application (WinForms tests,
-#     net48 VSIX, SMB staging), so only Windows agents qualify.
+# 4e. Agent requirement: this is a Windows-only application (WinForms tray app
+#     and tests, SMB staging), so only Windows agents qualify.
 $reqs = Invoke-TcRest -Method Get -Path "/buildTypes/id:$btId/agent-requirements"
 if ($reqs.'agent-requirement') {
 	foreach ($r in @($reqs.'agent-requirement')) {

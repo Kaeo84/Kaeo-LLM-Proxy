@@ -11,9 +11,15 @@
 	<ItemGroup>
 		<ProjectReference Include="..\Kaeo LLM Proxy Core\Kaeo LLM Proxy Core.csproj" />
 		<ProjectReference Include="..\Kaeo LLM Proxy Infrastructure\Kaeo LLM Proxy Infrastructure.csproj" />
-		<!-- Shared wire <-> MEAI adapter; consumed by the Phase-B translation pipeline. -->
-		<ProjectReference Include="..\Kaeo VS Extension.Core\Kaeo VS Extension.Core.csproj" />
 	</ItemGroup>
+
+	<!-- Deliberately no reference to Kaeo VS Extension.Core. The edge was added as a
+		 placeholder for the deferred Phase-B IR translation, but the translation pipeline
+		 works against Microsoft.Extensions.AI types directly and never called into the
+		 shared MeaiAdapter, so nothing here used it. The reference also made the net11
+		 proxy depend on a Visual Studio extension project. Consumers that do use it
+		 (the tray app's ModelMappingDialog, the tests, the net48 VSIX) reference it
+		 themselves. Re-add it here only if Phase B actually starts consuming MeaiAdapter. -->
 
 	<!-- Serilog, ModelContextProtocol, and Microsoft.Data.Sqlite (with the pinned
 		 SQLitePCLRaw.lib.e_sqlite3 2.1.12 override for GHSA-2m69-gcr7-jv3q) all flow

@@ -19,6 +19,10 @@
     <ProjectReference Include="..\Kaeo LLM Proxy Infrastructure\Kaeo LLM Proxy Infrastructure.csproj" />
     <ProjectReference Include="..\Kaeo LLM Proxy Services\Kaeo LLM Proxy Services.csproj" />
     <ProjectReference Include="..\Kaeo LLM Proxy Web\Kaeo LLM Proxy Web.csproj" />
+    <!-- ReasoningVocabulary supplies the Thinking Handling labels and help text in
+         ModelMappingDialog. Referenced directly because it is used here, not because
+         it arrives transitively via Services (which does not use it). -->
+    <ProjectReference Include="..\Kaeo VS Extension.Core\Kaeo VS Extension.Core.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1,4 +1,4 @@
-# CI step: publish distributable outputs (tray app, headless host, VSIX).
+# CI step: publish distributable outputs (tray app, headless host).
 # The tray app and headless host both reference the Web dashboard project,
 # so their publish outputs already contain it.
 #
@@ -39,10 +39,3 @@ $linuxOut = Join-Path $publishRoot 'headless-linux-x64'
 Write-Host "Publishing src\Kaeo LLM Proxy Headless\Kaeo LLM Proxy Headless.csproj -> $linuxOut (linux-x64)"
 dotnet publish 'src\Kaeo LLM Proxy Headless\Kaeo LLM Proxy Headless.csproj' -c $Configuration -r linux-x64 --self-contained false @msbArgs -o $linuxOut
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-$vsixDir = Join-Path $RepoRoot 'artifacts\vsix'
-New-Item -ItemType Directory -Force -Path $vsixDir | Out-Null
-Get-ChildItem (Join-Path $RepoRoot 'src\Kaeo VS Extension') -Recurse -Filter *.vsix |
-	Where-Object { $_.FullName -match '\\bin\\Release\\' -and $_.FullName -notmatch '\\obj\\' } |
-	ForEach-Object { Copy-Item $_.FullName -Destination $vsixDir -Force }
-Write-Host "VSIX artifacts: $((Get-ChildItem $vsixDir -Filter *.vsix).Name -join ', ')"

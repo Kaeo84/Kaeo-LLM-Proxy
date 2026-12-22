@@ -9,8 +9,9 @@ namespace Kaeo.LlmProxy.Services.Translation;
 /// <see cref="ChatMessage"/> history to the strict OpenAI <c>messages</c> array shape used by
 /// llama.cpp's server (assistant <c>tool_calls[].function.arguments</c> as a JSON *string*,
 /// tool results as role <c>"tool"</c> correlated by <c>tool_call_id</c>, reasoning carried in
-/// <c>reasoning_content</c>). This is the upstream-facing counterpart to the shared
-/// <c>MeaiAdapter</c>'s Ollama-shaped writers.
+/// <c>reasoning_content</c>). This is the upstream-facing counterpart to the Ollama-shaped
+/// writers in <c>MeaiAdapter</c>, which lives in a separate project that this library does not
+/// reference.
 /// </summary>
 internal static class OpenAiOutbound
 {
