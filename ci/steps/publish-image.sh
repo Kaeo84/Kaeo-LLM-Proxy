@@ -1,60 +1,56 @@
 #!/usr/bin/env bash
-# CI step: push the image to the Gitea container registry on git.kaeo.us.
+# TeamCity step: push the image to the Gitea container registry.
 #
 # Runs only after the smoke test passes, so an unverified build never lands in the registry.
-#
-# There is deliberately no deploy step. Nothing here restarts a running container: pulling and
-# restarting stays a deliberate, manual act on the host.
+# There is deliberately no deploy step: nothing here restarts a running container, because pulling
+# and restarting stays a deliberate act on the host.
 set -euo pipefail
-
 cd "$(dirname "$0")/../.."
 
 # shellcheck disable=SC1091
-[ -f ci/.image-tag ] && . ./ci/.image-tag
-IMAGE_TAG="${IMAGE_TAG:-kaeo-llm-proxy:current}"
-IMAGE_VERSION="${IMAGE_VERSION:-dev}"
-ENGINE="${ENGINE:-}"
+[ -f ci/.image-env ] && . ./ci/.image-env
+IMAGE="${IMAGE:-}"
+VERSION="${VERSION:-}"
 
-REGISTRY="${REGISTRY:-git.kaeo.us}"
-IMAGE="${IMAGE:-robnchad/kaeo-llm-proxy}"
-REGISTRY_USER="${REGISTRY_USER:-}"
-REGISTRY_TOKEN="${REGISTRY_TOKEN:-}"
-
-if [ -z "$REGISTRY_USER" ] || [ -z "$REGISTRY_TOKEN" ]; then
-	echo "REGISTRY_USER and REGISTRY_TOKEN must be set (TeamCity password parameters)." >&2
-	echo "Create a Gitea token with write_package_upload scope for the robot user." >&2
+CONTAINER_CLI="${CONTAINER_CLI:-$(command -v podman || command -v docker || true)}"
+if [ -z "$CONTAINER_CLI" ]; then
+	echo "neither podman nor docker CLI found on PATH" >&2
 	exit 1
 fi
 
-if [ -z "$ENGINE" ]; then
-	for candidate in podman docker; do
-		if command -v "$candidate" >/dev/null 2>&1 && "$candidate" info >/dev/null 2>&1; then
-			ENGINE="$candidate"
-			break
-		fi
-	done
+if [ -z "$IMAGE" ] || [ -z "$VERSION" ]; then
+	echo "IMAGE and VERSION must be resolved (did the image step run?)" >&2
+	exit 1
 fi
-if [ -z "$ENGINE" ]; then echo "No usable container engine found." >&2; exit 1; fi
+# A tag with no registry host in it would push to Docker Hub.
+case "$IMAGE" in
+	*/*.*/*) : ;;	# host.example.com/owner/name
+	*) echo "IMAGE='$IMAGE' has no registry host; refusing to push" >&2; exit 1 ;;
+esac
 
-REMOTE="${REGISTRY}/${IMAGE}"
-echo "Logging in to ${REGISTRY}..."
-# Password on stdin only: never on the command line, where it would show in the process list.
-printf '%s' "$REGISTRY_TOKEN" | "$ENGINE" login -u "$REGISTRY_USER" --password-stdin "$REGISTRY"
+REGISTRY_HOST="${IMAGE%%/*}"
+if [ -z "${REGISTRY_USER:-}" ] || [ -z "${REGISTRY_TOKEN:-}" ]; then
+	echo "REGISTRY_USER and REGISTRY_TOKEN must be set (TeamCity parameters)." >&2
+	echo "Create a Gitea token with the package (write) scope." >&2
+	exit 1
+fi
 
-"$ENGINE" tag "$IMAGE_TAG" "${REMOTE}:${IMAGE_VERSION}"
-"$ENGINE" tag "$IMAGE_TAG" "${REMOTE}:latest"
+echo "logging in to ${REGISTRY_HOST}..."
+# Token on stdin only. On the command line it would be visible in the agent's process list and in
+# the step log.
+printf '%s' "$REGISTRY_TOKEN" | "$CONTAINER_CLI" login -u "$REGISTRY_USER" --password-stdin "$REGISTRY_HOST"
 
-echo "Pushing ${REMOTE}:${IMAGE_VERSION}..."
-"$ENGINE" push "$IMAGE_TAG" "docker://${REMOTE}:${IMAGE_VERSION}"
+echo "pushing ${IMAGE}:${VERSION}..."
+"$CONTAINER_CLI" push "${IMAGE}:${VERSION}"
+echo "pushing ${IMAGE}:latest..."
+"$CONTAINER_CLI" push "${IMAGE}:latest"
 
-echo "Pushing ${REMOTE}:latest..."
-"$ENGINE" push "$IMAGE_TAG" "docker://${REMOTE}:latest"
+"$CONTAINER_CLI" logout "$REGISTRY_HOST" >/dev/null 2>&1 || true
 
 echo
-echo "Published:"
-echo "  ${REMOTE}:${IMAGE_VERSION}"
-echo "  ${REMOTE}:latest"
+echo "published:"
+echo "  ${IMAGE}:${VERSION}"
+echo "  ${IMAGE}:latest"
 echo
-echo "Deploy manually on the host:"
-echo "  podman pull ${REMOTE}:${IMAGE_VERSION}"
-echo "  podman-compose -f compose.yml up -d   # or your usual restart"
+echo "nothing was deployed. On the host:"
+echo "  podman pull ${IMAGE}:${VERSION}"

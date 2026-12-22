@@ -1,64 +1,63 @@
 #!/usr/bin/env bash
-# CI step: build the container image on a Linux agent.
+# TeamCity step: build the container image.
 #
-# Runs under podman (rootless is fine) or docker, whichever the agent provides. The agent needs
-# a working container engine and nothing else: the SDK lives inside the build stage, so the host
-# does not need .NET installed.
-#
-# The image is built but not pushed here. Pushing is a separate step so a failed smoke test never
-# leaves a half-trusted tag in the registry.
+# Runs on a containerized Linux agent whose engine lives on the host, so the CLI here is only a
+# client. Prefer podman and fall back to the docker CLI, which agents point at the host's podman
+# socket through DOCKER_HOST. The docker CLI defaults to BuildKit, which podman's compatibility
+# API does not serve, so BuildKit is turned off explicitly.
 set -euo pipefail
-
 cd "$(dirname "$0")/../.."
 
-IMAGE_NAME="${IMAGE:-kaeo-llm-proxy}"
-REGISTRY="${REGISTRY:-}"
-BUILD_NUMBER="${BUILD_NUMBER:-}"
-VERSION="${VERSION:-}"
-
-if [ -z "$VERSION" ]; then
-	if [ -n "$BUILD_NUMBER" ]; then
-		VERSION="1.0.0.${BUILD_NUMBER}"
-	else
-		VERSION="dev"
-	fi
-fi
-
-ENGINE=""
-for candidate in podman docker; do
-	if command -v "$candidate" >/dev/null 2>&1 && "$candidate" info >/dev/null 2>&1; then
-		ENGINE="$candidate"
-		break
-	fi
-done
-if [ -z "$ENGINE" ]; then
-	echo "No usable container engine found (looked for podman, docker)." >&2
-	echo "The Linux agent needs one; see ci/agent/README.md." >&2
+CONTAINER_CLI="$(command -v podman || command -v docker || true)"
+if [ -z "$CONTAINER_CLI" ]; then
+	echo "neither podman nor docker CLI found on PATH" >&2
 	exit 1
 fi
-echo "Using container engine: $ENGINE"
+export DOCKER_BUILDKIT=0
+echo "using container cli: $CONTAINER_CLI"
 
-# Both names are written so the smoke step can find the image by either.
-LOCAL_TAG="kaeo-llm-proxy:${VERSION}"
+# Full registry path, e.g. git.kaeo.us/robnchad/kaeo-llm-proxy. Overridable so the same step can
+# build a throwaway tag locally.
+IMAGE="${IMAGE:-kaeo-llm-proxy}"
+
+# The fourth version field has to be a plain integer: Directory.Build.props rejects anything else
+# and silently falls back to days-since-epoch. TeamCity's BUILD_NUMBER is the *build number*
+# (already "1.0.0.N"), so the counter is what belongs here.
+BUILD_NUM="${KAEO_BUILD_NUMBER:-${BUILD_COUNTER:-}}"
+if [ -n "$BUILD_NUM" ] && printf '%s' "$BUILD_NUM" | grep -Eq '^[0-9]+$'; then
+	VERSION="${VERSION:-1.0.0.${BUILD_NUM}}"
+else
+	VERSION="${VERSION:-dev}"
+	BUILD_NUM=""
+fi
 COMMIT="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
+STAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-# --format docker: podman defaults to OCI, which silently drops the image HEALTHCHECK.
-"$ENGINE" build \
-	--format docker \
-	--build-arg KAEO_BUILD_NUMBER="${BUILD_NUMBER:-}" \
-	--build-arg BUILD_TIMESTAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+# --format docker is podman-only: podman's default OCI format silently drops the image
+# HEALTHCHECK. The docker CLI has no such flag, and its native format keeps it anyway.
+format_args=()
+if [ "$(basename "$CONTAINER_CLI")" = "podman" ]; then
+	format_args=(--format docker)
+fi
+
+echo "building ${IMAGE}:${VERSION}"
+"$CONTAINER_CLI" build \
+	"${format_args[@]}" \
+	${BUILD_NUM:+--build-arg KAEO_BUILD_NUMBER="$BUILD_NUM"} \
+	--build-arg BUILD_TIMESTAMP="$STAMP" \
 	--build-arg IMAGE_VERSION="$VERSION" \
 	--build-arg GIT_COMMIT="$COMMIT" \
-	-t "$LOCAL_TAG" \
-	-t "kaeo-llm-proxy:current" \
+	-t "${IMAGE}:${VERSION}" \
+	-t "${IMAGE}:current" \
 	.
 
-echo
-"$ENGINE" images kaeo-llm-proxy
-echo "Built $LOCAL_TAG"
+"$CONTAINER_CLI" images "${IMAGE%%/*}" 2>/dev/null || true
 
-# Hand the tag to the next steps through TeamCity's build-system message channel when present.
+# Hand the resolved names to the later steps. Written to the checkout, which TeamCity wipes on the
+# next build, so no stale tag can leak between runs.
+{
+	echo "IMAGE=${IMAGE}"
+	echo "VERSION=${VERSION}"
+	echo "CONTAINER_CLI=${CONTAINER_CLI}"
+} > ci/.image-env
 echo "##teamcity[buildNumber '${VERSION}']"
-echo "IMAGE_TAG=$LOCAL_TAG" > ci/.image-tag
-echo "IMAGE_VERSION=$VERSION" >> ci/.image-tag
-echo "ENGINE=$ENGINE" >> ci/.image-tag

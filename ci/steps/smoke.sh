@@ -1,103 +1,118 @@
 #!/usr/bin/env bash
-# CI step: smoke-test the freshly built image.
+# TeamCity step: smoke-test the image that was just built.
 #
-# Proves the things a build cannot prove: that the runtime stage actually has a working ASP.NET
-# runtime, that the data-root seam writes into the mounted volume, that the baked modules get
-# seeded, and that SIGTERM drains instead of being killed. A green compile means none of those.
+# Proves what a green compile cannot: that the runtime stage has a working ASP.NET runtime, that
+# the data-root seam writes into the mounted volume, that the baked modules get seeded, and that
+# SIGTERM drains instead of being killed.
 #
-# No credentials are needed: both probes hit endpoints that bypass dashboard auth.
+# Two constraints come from the agents themselves. The published port is created by the host
+# engine, so it is NOT reachable on the agent container's own loopback -- the probe walks a list
+# of candidate hosts. And the agent image ships neither iproute2 nor a guaranteed curl, so probes
+# use bash's /dev/tcp and the in-container checks use exec rather than the filesystem.
 set -euo pipefail
-
 cd "$(dirname "$0")/../.."
 
 # shellcheck disable=SC1091
-[ -f ci/.image-tag ] && . ./ci/.image-tag
-IMAGE_TAG="${IMAGE_TAG:-kaeo-llm-proxy:current}"
-ENGINE="${ENGINE:-}"
+[ -f ci/.image-env ] && . ./ci/.image-env
+IMAGE="${IMAGE:-kaeo-llm-proxy}"
+VERSION="${VERSION:-current}"
 
-if [ -z "$ENGINE" ]; then
-	for candidate in podman docker; do
-		if command -v "$candidate" >/dev/null 2>&1 && "$candidate" info >/dev/null 2>&1; then
-			ENGINE="$candidate"
-			break
-		fi
-	done
+CONTAINER_CLI="${CONTAINER_CLI:-$(command -v podman || command -v docker || true)}"
+if [ -z "$CONTAINER_CLI" ]; then
+	echo "neither podman nor docker CLI found on PATH" >&2
+	exit 1
 fi
-if [ -z "$ENGINE" ]; then echo "No usable container engine found." >&2; exit 1; fi
 
-# High ports so a concurrent build or a real instance on the agent cannot collide.
 PROXY_PORT="${SMOKE_PROXY_PORT:-21434}"
 DASHBOARD_PORT="${SMOKE_DASHBOARD_PORT:-21435}"
-NAME="kaeo-smoke-$$"
-DATA_DIR="$(mktemp -d)"
+container="kaeo-ci-smoke-$$"
+volume="kaeo-ci-smoke-$$"
 fail() { echo "SMOKE FAIL: $1" >&2; exit 1; }
 
 cleanup() {
-	"$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
-	rm -rf "$DATA_DIR"
+	"$CONTAINER_CLI" rm -f "$container" >/dev/null 2>&1 || true
+	"$CONTAINER_CLI" volume rm "$volume" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
-echo "Smoke-testing $IMAGE_TAG"
-"$ENGINE" run -d --name "$NAME" \
-	-e KAEO_DATA_DIRECTORY=/data \
-	-e KAEO_LISTEN_ADDRESS=0.0.0.0 \
-	-e KAEO_LISTEN_PORT=11434 \
-	-e KAEO_DASHBOARD_PORT=11435 \
-	-v "$DATA_DIR:/data" \
-	-p "127.0.0.1:${PROXY_PORT}:11434" \
-	-p "127.0.0.1:${DASHBOARD_PORT}:11435" \
-	"$IMAGE_TAG" >/dev/null
+echo "smoke-testing ${IMAGE}:${VERSION}"
+"$CONTAINER_CLI" volume create "$volume" >/dev/null
+"$CONTAINER_CLI" run -d --name "$container" \
+	-v "${volume}:/data" \
+	-p "${PROXY_PORT}:11434" \
+	-p "${DASHBOARD_PORT}:11435" \
+	"${IMAGE}:${VERSION}" >/dev/null
 
-# The first run creates the settings file, the database and the admin prompt, so give it room.
-echo "Waiting for the proxy on :${PROXY_PORT}..."
-ready=""
-for _ in $(seq 1 45); do
-	if ! "$ENGINE" inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null | grep -q true; then
-		"$ENGINE" logs "$NAME" >&2
+# Default gateway of the agent container, read from procfs so the script does not need iproute2.
+# The gateway column is little-endian hex.
+gateway=''
+while read -r iface dest gw_hex rest; do
+	if [ "$dest" = "00000000" ] && [ "$gw_hex" != "00000000" ]; then
+		gateway="$((16#${gw_hex:6:2})).$((16#${gw_hex:4:2})).$((16#${gw_hex:2:2})).$((16#${gw_hex:0:2}))"
+		break
+	fi
+done < /proc/net/route
+
+hosts=()
+[ -n "${SMOKE_BASE_URL:-}" ] && hosts+=("${SMOKE_BASE_URL#http://}")
+hosts+=("host.containers.internal")
+[ -n "$gateway" ] && hosts+=("$gateway")
+hosts+=("localhost" "127.0.0.1")
+
+# GET without curl: bash's /dev/tcp plus a hand-rolled request, in a subshell so a refused
+# connection cannot trip set -e.
+probe() {
+	local host="$1" port="$2" path="$3" line
+	(
+		exec 3<>"/dev/tcp/$host/$port" || exit 1
+		printf 'GET %s HTTP/1.0\r\nHost: %s\r\n\r\n' "$path" "$host" >&3 || exit 1
+		IFS= read -r -t 10 line <&3 || exit 1
+		[[ "$line" == *" 200"* ]]
+	) 2>/dev/null
+}
+
+# The proxy listener first. The image creates the settings file, database and admin prompt on
+# first run, so allow a generous window.
+base=''
+for ((attempt = 1; attempt <= 45 && [ -z "$base" ]; attempt++)); do
+	if ! "$CONTAINER_CLI" inspect -f '{{.State.Running}}' "$container" 2>/dev/null | grep -q true; then
+		"$CONTAINER_CLI" logs "$container" 2>&1 | tail -n 40 || true
 		fail "container exited during startup"
 	fi
-	if curl -fsS "http://127.0.0.1:${PROXY_PORT}/api/version" >/dev/null 2>&1; then ready=yes; break; fi
-	sleep 2
+	for host in "${hosts[@]}"; do
+		if probe "$host" "$PROXY_PORT" /api/version; then base="$host"; break; fi
+	done
+	[ -z "$base" ] && sleep 2
 done
-[ -n "$ready" ] || { "$ENGINE" logs "$NAME" >&2; fail "proxy did not answer /api/version within 90s"; }
-echo "  proxy answered /api/version"
+[ -n "$base" ] || { "$CONTAINER_CLI" logs "$container" 2>&1 | tail -n 40 || true; fail "proxy never answered /api/version (tried: ${hosts[*]})"; }
+echo "  proxy answered /api/version via ${base}:${PROXY_PORT}"
 
-# The dashboard is a separate listener; a container that only brought up the proxy would still
-# pass the probe above, and an operator would find an unreachable management UI.
-if curl -fsS "http://127.0.0.1:${DASHBOARD_PORT}/api/auth/status" >/dev/null 2>&1; then
-	echo "  dashboard answered /api/auth/status"
+# The dashboard is a second, separate listener. A container that brought up only the proxy would
+# pass the check above and leave an unreachable management UI, so probe it explicitly.
+if probe "$base" "$DASHBOARD_PORT" /api/auth/status; then
+	echo "  dashboard answered /api/auth/status via ${base}:${DASHBOARD_PORT}"
 else
-	"$ENGINE" logs "$NAME" >&2
-	fail "dashboard did not answer /api/auth/status"
+	"$CONTAINER_CLI" logs "$container" 2>&1 | tail -n 40 || true
+	fail "dashboard did not answer /api/auth/status on ${base}:${DASHBOARD_PORT}"
 fi
 
-# The data-root seam is the whole persistence model, so check it on disk rather than trusting the
-# startup log line.
-[ -f "$DATA_DIR/settings.jsonc" ] || fail "settings.jsonc was not written into the mounted volume"
+# The data-root seam is the whole persistence model, so check it inside the container against the
+# named volume rather than trusting a startup log line.
+"$CONTAINER_CLI" exec "$container" test -f /data/settings.jsonc \
+	|| fail "settings.jsonc was not written into the mounted volume"
 echo "  settings.jsonc landed in the volume"
 
-# Module seeding is opt-in via KAEO_MODULE_SEED_DIRECTORY, which the image sets. Four modules are
-# baked in. Serilog writes to the volume rather than stdout, so the startup log file is the
-# evidence here -- `podman logs` will not contain these lines.
-seeded=0
-for log in "$DATA_DIR"/logs/startup-*.log; do
-	[ -f "$log" ] || continue
-	count="$(grep -c 'Seeded module' "$log" || true)"
-	seeded=$((seeded + ${count:-0}))
-done
+# Serilog writes to the volume, not stdout, so podman logs will not contain these lines.
+seeded="$("$CONTAINER_CLI" exec "$container" sh -c "grep -hc 'Seeded module' /data/logs/startup-*.log 2>/dev/null | awk '{s+=\$1} END {print s+0}'" || echo 0)"
 echo "  modules seeded: $seeded"
-[ "$seeded" -ge 1 ] || fail "no baked modules were seeded (see $DATA_DIR/logs)"
+[ "$seeded" -ge 1 ] || fail "no baked modules were seeded"
 
-# SIGTERM must reach the app as PID 1 and drain. A non-zero exit or a kill means the entrypoint
-# lost the exec and containers would be SIGKILLed on every redeploy.
-echo "Checking graceful shutdown..."
-"$ENGINE" stop -t 30 "$NAME" >/dev/null
-exit_code="$("$ENGINE" inspect -f '{{.State.ExitCode}}' "$NAME" 2>/dev/null || echo '?')"
-if [ "$exit_code" != "0" ]; then
-	"$ENGINE" logs "$NAME" >&2
-	fail "container exited $exit_code after SIGTERM (expected a clean 0)"
-fi
+# SIGTERM must reach the app as PID 1 and drain. A non-zero exit means the entrypoint lost its
+# exec, and every redeploy would become a SIGKILL after the grace period.
+echo "checking graceful shutdown..."
+"$CONTAINER_CLI" stop -t 30 "$container" >/dev/null
+exit_code="$("$CONTAINER_CLI" inspect -f '{{.State.ExitCode}}' "$container" 2>/dev/null || echo '?')"
+[ "$exit_code" = "0" ] || fail "container exited $exit_code after SIGTERM (expected 0)"
 echo "  clean shutdown (exit 0)"
 
 echo "SMOKE PASS"

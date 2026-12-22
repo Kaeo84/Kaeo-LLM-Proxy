@@ -35,7 +35,9 @@
   TeamCity API token (Bearer authentication).
 
 .PARAMETER SharePassword
-  Password for the build-output share account.
+  Password for the build-output share account. Optional: omit it to leave the
+  existing _Root share parameters untouched, which is what you want when only
+  provisioning the Container Image configuration.
 
 .EXAMPLE
   $tok = Read-Host 'TeamCity token'
@@ -46,7 +48,7 @@
 param(
 	[Parameter(Mandatory)][string]$TeamCityUrl,
 	[Parameter(Mandatory)][string]$Token,
-	[Parameter(Mandatory)][string]$SharePassword,
+	[string]$SharePassword = '',
 	[string]$ShareRoot = '\\WIN25-SERVER\TeamCity Build Output',
 	[string]$ShareUser = 'teamcity',
 	[string]$GitHubUrl = 'https://github.com/Kaeo84/Kaeo-LLM-Proxy.git',
@@ -54,9 +56,8 @@ param(
 	[string]$ProjectId = 'KaeoLlmProxy',
 	[string]$ProjectName = 'Kaeo LLM Proxy',
 	[string]$OutputSubfolder = 'Kaeo LLM Proxy',
-	[string]$Registry = 'git.kaeo.us',
-	[string]$Image = 'robnchad/kaeo-llm-proxy',
-	[string]$RegistryUser = 'teamcity',
+	[string]$Image = 'git.kaeo.us/robnchad/kaeo-llm-proxy',
+	[string]$RegistryUser = 'Chad',
 	[string]$RegistryToken = '',
 	[int]$KeepVersions = 10
 )
@@ -109,11 +110,18 @@ Write-Host "Connected to TeamCity $($server.version) at $TeamCityUrl"
 
 # 1. _Root shared parameters: the output share and its credentials, reusable
 #    by any project. The password is a typed password parameter.
-Set-ProjectParameter -ProjectLocator 'id:_Root' -Name 'teamcity.output.share' -Value $ShareRoot
-Set-ProjectParameter -ProjectLocator 'id:_Root' -Name 'env.SHARE_USER' -Value $ShareUser
-Set-ProjectParameter -ProjectLocator 'id:_Root' -Name 'env.SHARE_PASSWORD' -Value $SharePassword -Type 'password'
-Set-ProjectParameter -ProjectLocator 'id:_Root' -Name 'stage.keepVersions' -Value ([string]$KeepVersions)
-Write-Host "Root parameters set (share location, credentials, retention)."
+#    Skipped entirely when no password was supplied, so a container-only run
+#    cannot blank credentials another project depends on.
+if ($SharePassword) {
+	Set-ProjectParameter -ProjectLocator 'id:_Root' -Name 'teamcity.output.share' -Value $ShareRoot
+	Set-ProjectParameter -ProjectLocator 'id:_Root' -Name 'env.SHARE_USER' -Value $ShareUser
+	Set-ProjectParameter -ProjectLocator 'id:_Root' -Name 'env.SHARE_PASSWORD' -Value $SharePassword -Type 'password'
+	Set-ProjectParameter -ProjectLocator 'id:_Root' -Name 'stage.keepVersions' -Value ([string]$KeepVersions)
+	Write-Host "Root parameters set (share location, credentials, retention)."
+}
+else {
+	Write-Host 'No -SharePassword supplied: leaving the _Root share parameters as they are.'
+}
 
 # 2. Project.
 $project = Invoke-TcRest -Method Get -Path "/projects/id:$ProjectId" -AllowNotFound
@@ -392,7 +400,6 @@ else {
 		}
 	}
 	$plainParams = @(
-		@{ name = 'env.REGISTRY'; value = $Registry },
 		@{ name = 'env.IMAGE'; value = $Image },
 		@{ name = 'env.REGISTRY_USER'; value = $RegistryUser }
 	)
@@ -412,8 +419,10 @@ else {
 	}
 
 	# 6c. Steps. Push runs last so a failed smoke test cannot leave a half-trusted tag behind.
+	#     The build counter is passed explicitly: TeamCity's own BUILD_NUMBER is the full build
+	#     number ("1.0.0.N"), and Directory.Build.props needs a plain integer for the fourth field.
 	$containerSteps = @(
-		@{ Name = 'Build image'; Content = 'bash ci/steps/image.sh' },
+		@{ Name = 'Build image'; Content = 'KAEO_BUILD_NUMBER=%build.counter% bash ci/steps/image.sh' },
 		@{ Name = 'Smoke test'; Content = 'bash ci/steps/smoke.sh' },
 		@{ Name = 'Publish to registry'; Content = 'bash ci/steps/publish-image.sh' }
 	)
@@ -459,9 +468,10 @@ else {
 		Write-Warning "Could not add the finish-build trigger via REST. Add it by hand on ${cid}: Dependency Settings -> Add trigger completion rule -> $linuxBtId, status SUCCESS."
 	}
 
-	# 6e. Agent requirements: Linux, and an agent that advertises a working container engine.
-	#     Without the capability check the build would land on a Linux agent that cannot run
-	#     containers and fail there instead of simply not being scheduled.
+	# 6e. Agent requirements: Linux, and an agent that actually has a container engine. The two
+	#     Linux agents are themselves containers whose engine lives on the host, and they publish
+	#     env.container=podman. Requiring it means an image build is simply not scheduled on an
+	#     agent that cannot run containers, instead of failing there.
 	$reqs = Invoke-TcRest -Method Get -Path "/buildTypes/id:$cid/agent-requirements"
 	if ($reqs.'agent-requirement') {
 		foreach ($r in @($reqs.'agent-requirement')) {
@@ -476,16 +486,16 @@ else {
 		) }
 	} | ConvertTo-Json -Depth 6) | Out-Null
 	Invoke-TcRest -Method Post -Path "/buildTypes/id:$cid/agent-requirements" -Body (@{
-		type = 'equals'
+		type = 'contains'
 		properties = @{ property = @(
-			@{ name = 'property-name'; value = 'container' },
+			@{ name = 'property-name'; value = 'env.container' },
 			@{ name = 'property-value'; value = 'podman' }
 		) }
 	} | ConvertTo-Json -Depth 6) | Out-Null
 
 	Write-Host ''
-	Write-Host "Container image target: $Registry/$Image"
-	Write-Host '  Agents need container=podman in their Capabilities; see ci/agent/README.md.'
+	Write-Host "Container image target: $Image"
+	Write-Host '  Agents must publish env.container=podman; see ci/agent/README.md.'
 }
 
 Write-Host ''
