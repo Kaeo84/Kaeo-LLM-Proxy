@@ -177,6 +177,32 @@ internal sealed class WebSearchRepository(IModuleDatabase database)
             "DELETE FROM mcp_domain_rules WHERE id = $id;",
             command => AddParameter(command, "$id", id));
 
+    /// <summary>
+    /// Brings the rule table in line with a whole list. The desktop adds and removes one rule at a
+    /// time; the dashboard edits the list as a unit. Applied as a diff rather than delete-then-insert
+    /// so a failure part-way through cannot leave the operator with no policy at all.
+    /// </summary>
+    public void ReplaceDomainRules(IEnumerable<(DomainRuleType RuleType, string Pattern)> rules)
+    {
+        List<(DomainRuleType RuleType, string Pattern)> desired = rules
+            .Select(r => (r.RuleType, Pattern: (r.Pattern ?? string.Empty).Trim()))
+            .Where(r => r.Pattern.Length > 0)
+            .GroupBy(r => ((int)r.RuleType, r.Pattern))
+            .Select(g => g.First())
+            .ToList();
+
+        IReadOnlyList<DomainRule> current = LoadDomainRules();
+        var desiredKeys = desired.Select(r => ((int)r.RuleType, r.Pattern)).ToHashSet();
+        var currentKeys = current.Select(r => ((int)r.RuleType, r.Pattern.Trim())).ToHashSet();
+
+        foreach (DomainRule stale in current.Where(r => !desiredKeys.Contains(((int)r.RuleType, r.Pattern.Trim()))))
+            RemoveDomainRule(stale.Id);
+
+        foreach ((DomainRuleType ruleType, string pattern) in desired
+                 .Where(d => !currentKeys.Contains(((int)d.RuleType, d.Pattern))))
+            AddDomainRule(ruleType, pattern);
+    }
+
     // ── Helpers ─────────────────────────────────────────────────────────────
 
     private Dictionary<string, string> LoadKeyValueTable(string table)

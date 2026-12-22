@@ -1,0 +1,95 @@
+using static Kaeo.LlmProxy.Core.Modules.ModuleField;
+using Kaeo.LlmProxy.Core.Modules;
+
+namespace Kaeo.LlmProxy.Module.ChatInterface;
+
+/// <summary>
+/// Describes the chat interface settings page for the web dashboard: the tool toggles and limits,
+/// plus the channels the WinForms page manages.
+/// </summary>
+/// <remarks>
+/// Each provider needs a different set of values, so the provider dropdown drives which boxes are
+/// shown — the same conditional layout the desktop dialog builds in code.
+/// </remarks>
+public sealed partial class ChatInterfaceModule : IModuleSettingsSchema
+{
+    ModuleSettingsSchema IModuleSettingsSchema.GetSettingsSchema() => new()
+    {
+        Notice = "A channel's webhook URL and bot token stay in the proxy's credential store or are "
+            + "never sent back to the browser; leaving a secret blank keeps the stored value.",
+        Groups =
+        [
+            Group("Tools",
+                Bool("sendToolEnabled", "chat_send tool"),
+                Bool("askToolEnabled", "chat_ask tool",
+                    "Sends a message and waits for a reply."),
+                Bool("readToolEnabled", "chat_read tool"),
+                Bool("channelsToolEnabled", "chat_channels tool")),
+
+            Group("Limits",
+                Int("defaultAskTimeoutSeconds", "Ask timeout (seconds)", 10, 3_600,
+                    "How long chat_ask waits for a reply by default."),
+                Int("maxMessageChars", "Maximum message characters", 500, 50_000,
+                    "Truncates a long incoming message before the model sees it."),
+                Int("defaultPollIntervalSeconds", "Default poll interval (seconds)", 5, 300,
+                    "Applied to channels that have not set their own."),
+                Enum("mcpLogLevel", "Activity logging",
+                    "Full records every tool call with its arguments and the message text.",
+                    ("errors", "Errors only"),
+                    ("connectivity", "Connectivity and errors"),
+                    ("full", "Full (includes message text)"))),
+
+            Group("Channels",
+                Records("channels", "Channels", "name",
+                    "Each channel is one bot endpoint an MCP client can address by name.",
+                    addLabel: "Add channel",
+                    fields: [
+                        Text("name", "Name", null, "oncall"),
+                        Enum("providerType", "Provider", null,
+                            ("discord", "Discord"),
+                            ("teams", "Microsoft Teams"),
+                            ("slack", "Slack"),
+                            ("googlechat", "Google Chat"),
+                            ("zoom", "Zoom Team Chat")),
+                        Text("target", "Target",
+                            "Channel id for Discord, Slack and Zoom; space path for Google Chat.")
+                            .When("providerType", "discord"),
+                        Text("target", "Space path",
+                            "Looks like spaces/AAAA. The Chat API must be enabled for the space.")
+                            .When("providerType", "googlechat"),
+                        Text("target", "Target",
+                            "Not used when sending through a webhook.")
+                            .When("providerType", "teams"),
+                        Text("target", "Target", null).When("providerType", "slack"),
+                        Text("target", "Target", null).When("providerType", "zoom"),
+
+                        Credential("credentialName", "Credential",
+                            "The bot token or app secret, held in the proxy's credential store."),
+
+                        Secret("webhookUrl", "Webhook URL",
+                            "Incoming webhook for sending. Blank keeps the stored URL.")
+                            .When("providerType", "discord"),
+                        Secret("webhookUrl", "Webhook URL",
+                            "Required to send on Teams. Blank keeps the stored URL.")
+                            .When("providerType", "teams"),
+                        Secret("webhookUrl", "Webhook URL",
+                            "Required to send on Google Chat. Blank keeps the stored URL.")
+                            .When("providerType", "googlechat"),
+
+                        Text("tenantId", "Tenant id", "Directory (tenant) id of the Entra app.")
+                            .When("providerType", "teams"),
+                        Text("clientId", "Client id", "Application (client) id of the Entra app.")
+                            .When("providerType", "teams"),
+                        Text("chatId", "Chat id", "Teams chat this channel posts to.")
+                            .When("providerType", "teams"),
+                        Text("accountId", "Account id",
+                            "Zoom account id for the Server-to-Server OAuth app.")
+                            .When("providerType", "zoom"),
+
+                        Bool("enabled", "Enabled"),
+                        Int("pollIntervalSeconds", "Poll interval (seconds)", 5, 300,
+                            "How often to check this channel for new messages."),
+                    ])),
+        ],
+    };
+}

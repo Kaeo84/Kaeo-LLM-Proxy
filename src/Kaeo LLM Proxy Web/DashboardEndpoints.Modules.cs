@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Kaeo.LlmProxy.Core.Models;
 using Kaeo.LlmProxy.Core.Modules;
 using Kaeo.LlmProxy.Infrastructure.Modules;
@@ -146,5 +147,139 @@ internal static partial class DashboardEndpoints
             }
             return Results.Ok();
         });
+
+        // The declarative description of a module's settings page. The dashboard renders the form
+        // from this and writes the same JSON back through PUT /config, so a module never has to
+        // ship markup and every module's page behaves identically. Modules without a schema get a
+        // clear answer rather than an empty form, and the dashboard falls back to its JSON editor.
+        app.MapGet("/api/modules/{id:int}/config/schema", (int id) =>
+        {
+            LoadedModule? loaded = controller.ModuleHost.LoadedModules.FirstOrDefault(l => l.Entry.Id == id);
+            if (loaded is null)
+                return Results.NotFound(new { error = $"Module {id} is not loaded." });
+            if (loaded.Module is not IModuleSettingsSchema schema)
+                return Results.Json(new { error = "This module does not describe a settings schema." },
+                    statusCode: StatusCodes.Status501NotImplemented);
+
+            return Results.Json(SerializeSchema(schema.GetSettingsSchema()), SchemaJsonOptions);
+        });
+
+        // Operations a module exposes on its settings page (test a connection, sync a repository,
+        // start an engine). Failures come back as data so the dashboard shows them inline.
+        app.MapPost("/api/modules/{id:int}/config/action", async (int id, HttpContext context) =>
+        {
+            LoadedModule? loaded = controller.ModuleHost.LoadedModules.FirstOrDefault(l => l.Entry.Id == id);
+            if (loaded is null)
+                return Results.NotFound(new { error = $"Module {id} is not loaded." });
+            if (loaded.Module is not IModuleSettingsActions actions)
+                return Results.Json(new { error = "This module does not expose settings actions." },
+                    statusCode: StatusCodes.Status501NotImplemented);
+
+            string body = await new StreamReader(context.Request.Body).ReadToEndAsync();
+            string actionId;
+            string? recordKey;
+            try
+            {
+                using var doc = JsonDocument.Parse(body);
+                actionId = doc.RootElement.TryGetProperty("action", out var a) ? a.GetString() ?? "" : "";
+                recordKey = doc.RootElement.TryGetProperty("recordKey", out var k) ? k.GetString() : null;
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                return Results.BadRequest(new { error = "Request body must be a JSON object." });
+            }
+
+            if (string.IsNullOrWhiteSpace(actionId))
+                return Results.BadRequest(new { error = "An action id is required." });
+
+            // Actions reach out to the network and the disk, so they run off the request thread
+            // with a hard ceiling; a hung upstream must not tie up a dashboard request indefinitely.
+            ModuleSettingsResult result;
+            try
+            {
+                result = await Task.Run(() => actions.RunAction(actionId, recordKey))
+                    .WaitAsync(TimeSpan.FromMinutes(5), context.RequestAborted);
+            }
+            catch (TimeoutException)
+            {
+                result = ModuleSettingsResult.Failure("The operation timed out.");
+            }
+            catch (OperationCanceledException)
+            {
+                result = ModuleSettingsResult.Failure("The operation was cancelled.");
+            }
+            catch (Exception ex) when (ex is IOException or System.Data.Common.DbException
+                                       or HttpRequestException or TaskCanceledException
+                                       or UnauthorizedAccessException or InvalidOperationException
+                                       or ArgumentException or NotSupportedException)
+            {
+                Serilog.Log.Warning(ex, "Module {ModuleId} action {Action} failed", id, actionId);
+                result = ModuleSettingsResult.Failure(ex.Message);
+            }
+
+            Serilog.Log.Debug("Module {ModuleId} action {Action}: ok={Ok} {Message}", id, actionId, result.Ok, result.Message);
+            return Results.Json(result, SchemaJsonOptions);
+        });
     }
+
+    /// <summary>
+    /// Serializes schema and action payloads: camelCase, nulls omitted, enums as lowerCamel words.
+    /// The dashboard switches on the enum names, so they must stay stable on the wire.
+    /// </summary>
+    internal static JsonSerializerOptions SchemaJsonOptions { get; } = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
+    };
+
+    /// <summary>
+    /// Flattens a schema into the plain object the dashboard renders. Done explicitly rather than
+    /// by serializing the Core types so the wire shape stays a deliberate, documented contract and
+    /// Core stays free of serialization attributes.
+    /// </summary>
+    private static object SerializeSchema(ModuleSettingsSchema schema) => new
+    {
+        notice = schema.Notice,
+        groups = schema.Groups.Select(g => new
+        {
+            title = g.Title,
+            hint = g.Hint,
+            visibleWhen = Describe(g.VisibleWhen),
+            fields = g.Fields.Select(DescribeField),
+        }),
+        actions = schema.Actions.Select(a => new
+        {
+            id = a.Id,
+            label = a.Label,
+            hint = a.Hint,
+            recordListPath = a.RecordListPath,
+            confirm = a.Confirm,
+            group = a.Group,
+        }),
+    };
+
+    private static object DescribeField(ModuleSettingsField field) => new
+    {
+        path = field.Path,
+        label = field.Label,
+        kind = field.Kind.ToString().ToLowerInvariant(),
+        hint = field.Hint,
+        readOnly = field.ReadOnly,
+        options = field.Options?.Select(o => new { value = o.Value, label = o.Label }).ToArray(),
+        min = field.Min,
+        max = field.Max,
+        step = field.Step,
+        placeholder = field.Placeholder,
+        itemLabelPath = field.ItemLabelPath,
+        addLabel = field.AddLabel,
+        itemKeyImmutable = field.ItemKeyImmutable,
+        fixedList = field.FixedList,
+        visibleWhen = Describe(field.VisibleWhen),
+        itemFields = field.ItemFields?.Select(DescribeField).ToArray(),
+    };
+
+    private static object? Describe(ModuleSettingsCondition? condition)
+        => condition is null ? null : new { path = condition.Path, value = condition.Value };
 }

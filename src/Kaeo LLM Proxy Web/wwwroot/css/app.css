@@ -358,6 +358,13 @@ textarea { width: 100%; resize: vertical; font-family: Consolas, "SF Mono", mono
 /* ---- tables ---- */
 .table-wrap { overflow-x: auto; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 10px; }
 .table-wrap.table-fill { flex: 1 1 auto; min-height: 120px; overflow: auto; }
+/* Scrolling a long table is only useful if the column labels stay put, so the header row pins to
+   the top of whichever box is scrolling. */
+.table-wrap thead th { position: sticky; top: 0; z-index: 2; background: var(--bg-panel); box-shadow: inset 0 -1px 0 var(--border); }
+/* Bounded tables show a fixed number of rows and scroll the body, so one grid cannot push the rest
+   of the page off screen. Row height is fixed so the box is exactly N rows plus the header. */
+.table-scroll { --table-row-height: 30px; --table-rows: 10; max-height: calc(var(--table-row-height) * (var(--table-rows) + 1)); overflow: auto; }
+.table-scroll th, .table-scroll td { height: var(--table-row-height); }
 table { border-collapse: collapse; width: 100%; font-size: 13px; }
 th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
 th { color: var(--fg-muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
@@ -551,11 +558,29 @@ fieldset.group legend { font-weight: 700; padding: 0 6px; }
 .field.bool > .hint { flex-basis: 100%; margin-left: 24px; }
 .field .hint { font-size: 11px; color: var(--fg-muted); }
 .field input[type="text"], .field input[type="number"], .field input[type="password"], .field input[type="email"], .field select { width: 100%; }
+.field textarea { width: 100%; font-family: var(--mono, ui-monospace, monospace); font-size: 12px; }
+.group-hint { display: block; font-size: 11px; color: var(--fg-muted); margin-bottom: 8px; }
+button.small { padding: 3px 10px; font-size: 12px; }
+
+/* ---- record lists (module providers, repositories, channels, rules) ---- */
+/* Each record is a bordered block holding the same field grid the rest of the dashboard uses, so a
+   module's list reads like the desktop's editable grid rather than a wall of inputs. */
+.record-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.record-item {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px 10px;
+    background: color-mix(in srgb, var(--bg-panel) 60%, transparent);
+}
+.record-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+.record-title { font-weight: 600; font-size: 12px; color: var(--fg); overflow-wrap: anywhere; }
+.record-item .field-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
 
 /* ---- banners / toasts ---- */
 .banner { padding: 8px 12px; border-radius: 8px; margin-bottom: 10px; font-size: 13px; }
 .banner.error { background: color-mix(in srgb, var(--err) 14%, transparent); color: var(--err); border: 1px solid var(--err); }
 .banner.warn { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); border: 1px solid color-mix(in srgb, var(--warn) 55%, transparent); }
+.banner.info { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--fg); border: 1px solid var(--border); }
 
 #toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 60; max-width: 420px; }
 .toast {

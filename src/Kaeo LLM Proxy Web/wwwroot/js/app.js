@@ -793,7 +793,7 @@
                 .append($('<td class="truncate">').attr('title', row.lastError || '').text(row.lastError || '—')));
         });
         $wrap.append($('<h3>').text('Heartbeat pings (is the model up?)'))
-            .append($('<div class="table-wrap">').append($pings.append($pingsHead).append($pingsBody)));
+            .append($('<div class="table-wrap table-scroll">').append($pings.append($pingsHead).append($pingsBody)));
 
         // SSE keep-alive grid — frames sent to hold streaming chat sessions open.
         var $ka = $('<table>');
@@ -809,7 +809,7 @@
                 .append($('<td>').text(fmtHeartbeatTime(row.lastKeepAliveUtc))));
         });
         $wrap.append($('<h3>').text('SSE keep-alives (streaming sessions held open)'))
-            .append($('<div class="table-wrap">').append($ka.append($kaHead).append($kaBody)));
+            .append($('<div class="table-wrap table-scroll">').append($ka.append($kaHead).append($kaBody)));
 
         if (!rows.length) {
             $wrap.append($('<p class="muted">').text('No models are configured yet, so there is nothing to heartbeat.'));
@@ -2461,11 +2461,161 @@
         });
     }
 
+    // A module's Configure page. When the module describes a schema it is rendered through the same
+    // FORM machinery as the app's own Settings tab, so controls, wording and save behaviour match
+    // everywhere. A module that has not described one yet falls back to the JSON editor rather than
+    // showing nothing, which keeps older and third-party modules configurable.
     function moduleConfigDialog(m) {
+        api('GET', '/api/modules/' + m.id + '/config/schema', undefined, { silent: true })
+            .then(function (schema) { moduleSchemaDialog(m, schema); })
+            .catch(function (err) {
+                if (err.status === 501 || err.status === 404) { moduleJsonDialog(m); return; }
+                toast(err.message, true);
+            });
+    }
+
+    // The option lists a schema's pickers need. Only what the schema actually references is fetched,
+    // so a module with no credential fields costs nothing extra.
+    function schemaKinds(schema) {
+        var kinds = {};
+        function walk(field) {
+            kinds[field.kind] = true;
+            (field.itemFields || []).forEach(walk);
+        }
+        (schema.groups || []).forEach(function (g) { (g.fields || []).forEach(walk); });
+        return kinds;
+    }
+
+    function schemaChoices(schema) {
+        var kinds = schemaKinds(schema);
+        var choices = { credential: [], model: [], listenAddress: [], instructionSets: [] };
+        var jobs = [];
+        if (kinds.credential) {
+            jobs.push(api('GET', '/api/credentials', undefined, { silent: true }).then(function (l) {
+                choices.credential = (l || []).map(function (c) { return c.name; });
+            }).catch(function () { }));
+        }
+        if (kinds.model) {
+            jobs.push(api('GET', '/api/models', undefined, { silent: true }).then(function (l) {
+                choices.model = (l || []).map(function (x) { return x.publicName || x.name; });
+            }).catch(function () { }));
+        }
+        if (kinds.listenAddress) {
+            jobs.push(api('GET', '/api/settings', undefined, { silent: true }).then(function (v) {
+                choices.listenAddress = getPath(v, 'listenAddressChoices') || [];
+            }).catch(function () { }));
+        }
+        return Promise.all(jobs).then(function () { return choices; });
+    }
+
+    function moduleSchemaDialog(m, schema) {
+        // The form edits the module's settings document, which the module itself reads and validates.
+        // Choices for credential/model/address pickers come from the host, not the module.
+        Promise.all([
+            api('GET', '/api/modules/' + m.id + '/config', undefined, { silent: true }),
+            schemaChoices(schema)
+        ]).then(function (results) {
+            var config = results[0];
+            if (typeof config === 'string') { try { config = JSON.parse(config); } catch (e) { config = {}; } }
+
+            var ctx = {
+                notice: schema.notice,
+                choices: results[1],
+                refresh: function (kind) {
+                    if (kind === 'credential') return api('GET', '/api/credentials', undefined, { silent: true })
+                        .then(function (l) { return (l || []).map(function (c) { return c.name; }); });
+                    if (kind === 'model') return api('GET', '/api/models', undefined, { silent: true })
+                        .then(function (l) { return (l || []).map(function (x) { return x.publicName || x.name; }); });
+                    return null;
+                }
+            };
+
+            var form = FORM.build(schema.groups || [], config || {}, ctx);
+            var $body = $('<div>').append(form.$el);
+            if ((schema.actions || []).length) $body.append(actionBar(m, schema, form));
+
+            function save() {
+                api('PUT', '/api/modules/' + m.id + '/config', form.read())
+                    .then(function () { closeModal(); toast('Module settings saved.'); loadModules(); })
+                    .catch(function (err) { modalError(err.message); });
+            }
+
+            openModal('Configure ' + m.name, $body, [
+                { label: 'Cancel' },
+                { label: 'Save', cls: 'primary', onClick: save }
+            ], true);
+        }).catch(function (err) {
+            toast(err.message, true);
+        });
+    }
+
+    // Operation buttons (test a connection, sync a repository, start an engine). An action bound to a
+    // record list gets a picker of that list's current entries, so the same bar works for every module.
+    function actionBar(m, schema, form) {
+        var $bar = $('<fieldset class="group">').append($('<legend>').text('Operations'));
+        var $grid = $('<div class="field-grid">');
+
+        // Which field names a record in the list this action is bound to.
+        function labelPathFor(listPath) {
+            var found = null;
+            (schema.groups || []).forEach(function (g) {
+                (g.fields || []).forEach(function (f) { if (f.path === listPath) found = f.itemLabelPath; });
+            });
+            return found;
+        }
+
+        (schema.actions || []).forEach(function (a) {
+            var $field = $('<div class="field">').append($('<label>').text(a.label));
+            if (a.hint) $field.append($('<span class="hint">').text(a.hint));
+
+            var $select = null;
+            if (a.recordListPath) {
+                $select = $('<select>');
+                // Refilled on focus so entries added to the list after the dialog opened are offered.
+                function fill() {
+                    var keyPath = labelPathFor(a.recordListPath);
+                    var entries = getPath(form.values(), a.recordListPath) || [];
+                    $select.empty().append($('<option>').val('').text('(choose)'));
+                    entries.forEach(function (item) {
+                        var key = keyPath ? getPath(item, keyPath) : item;
+                        var text = (key === undefined || key === null || key === '') ? '(unnamed)' : String(key);
+                        $select.append($('<option>').val(text).text(text));
+                    });
+                }
+                $select.on('focus', fill);
+                fill();
+                $field.append($select);
+            }
+
+            var $btn = $('<button type="button" class="small">').text(a.label);
+            $btn.on('click', function () {
+                if (a.confirm && !window.confirm(a.confirm)) return;
+                var recordKey = $select ? ($select.val() || null) : null;
+                if (a.recordListPath && !recordKey) { toast('Choose which entry to run this on.', true); return; }
+                $btn.prop('disabled', true).text('Running…');
+                api('POST', '/api/modules/' + m.id + '/config/action', { action: a.id, recordKey: recordKey })
+                    .then(function (result) {
+                        $btn.prop('disabled', false).text(a.label);
+                        toast(result.message || (result.ok ? 'Done.' : 'Failed.'), !result.ok);
+                        if (result.settingsChanged) moduleConfigDialog(m);
+                    })
+                    .catch(function (err) {
+                        $btn.prop('disabled', false).text(a.label);
+                        toast(err.message, true);
+                    });
+            });
+            $field.append($btn);
+            $grid.append($field);
+        });
+
+        return $bar.append($grid);
+    }
+
+    function moduleJsonDialog(m) {
         api('GET', '/api/modules/' + m.id + '/config', undefined, { silent: true })
             .then(function (config) {
                 var $body = $('<div>')
-                    .append($('<p class="muted">').text('Edit the module settings as JSON. Invalid JSON or values are rejected by the module.'))
+                    .append($('<p class="muted">').text('This module has not described its settings, so they are edited as JSON. Invalid JSON or values are rejected by the module.'))
                     .append($('<textarea rows="16">').val(typeof config === 'string' ? config : JSON.stringify(config, null, 2)));
                 var $editor = $body.find('textarea');
 
@@ -3346,6 +3496,411 @@
         var found = $select.children('option').filter(function () { return this.value === value; }).length > 0;
         if (!found) $('<option>').val(value).text(value + ' (no longer available)').appendTo($select);
     }
+
+    // ------------------------------------------------------------------ shared form renderer
+    //
+    // Every settings form in the dashboard is drawn by this: the app's own Settings tab and each
+    // module's Configure page. One set of control builders means a checkbox, a credential picker or
+    // a bounded number looks, reads and saves identically wherever it appears — and a module never
+    // supplies markup, it only describes its page declaratively (Core's ModuleSettingsSchema).
+    // The kind names here are the contract and map one-to-one onto ModuleSettingsKind.
+
+    var FORM_SKIP = { skipped: true };
+
+    var FORM = (function () {
+        var seq = 0;
+
+        function normalize(spec) {
+            return {
+                path: spec.path || spec.key,
+                label: spec.label,
+                kind: spec.kind || spec.type || 'text',
+                hint: spec.hint,
+                readOnly: !!spec.readOnly,
+                options: (spec.options || []).map(function (o) {
+                    return { value: o.value !== undefined ? o.value : o.v, label: o.label || o.l };
+                }),
+                min: spec.min,
+                max: spec.max,
+                step: spec.step,
+                placeholder: spec.placeholder,
+                itemLabelPath: spec.itemLabelPath,
+                addLabel: spec.addLabel,
+                itemKeyImmutable: spec.itemKeyImmutable,
+                fixedList: spec.fixedList,
+                visibleWhen: spec.visibleWhen,
+                itemFields: spec.itemFields,
+                onBoolChange: spec.onBoolChange,
+                reloadOnSave: spec.reloadOnSave
+            };
+        }
+
+        // Visibility is evaluated against the document being edited, so a group appears or disappears
+        // as soon as the operator changes the choice it depends on, before anything is saved.
+        function matches(cond, values) {
+            if (!cond) return true;
+            var actual = getPath(values, cond.path);
+            if (typeof actual === 'boolean') return actual === (cond.value === 'true');
+            var text = (actual === null || actual === undefined) ? '' : String(actual);
+            return text.toLowerCase() === String(cond.value).toLowerCase();
+        }
+
+        function blankValue(f) {
+            switch (f.kind) {
+                case 'bool': return false;
+                case 'int':
+                case 'number': return (f.min !== undefined && f.min !== null) ? f.min : 0;
+                case 'enum': return f.options.length ? f.options[0].value : '';
+                case 'stringList':
+                case 'records': return [];
+                default: return '';
+            }
+        }
+
+        function labelled(f) {
+            var $field = $('<div class="field">');
+            $field.append($('<label>').attr('for', 'f-' + seq).text(f.label));
+            if (f.hint) $field.append($('<span class="hint">').text(f.hint));
+            return $field;
+        }
+
+        // Option lists for credentials and models live on other endpoints, so they arrive after the
+        // form renders. The select stays disabled until they do: an enabled empty select would let
+        // Save submit a blank and quietly clear a stored value the operator never touched.
+        function loadChoices($select, kind, ctx, current) {
+            var result = ctx.refresh ? ctx.refresh(kind) : null;
+            if (!result || !result.then) {
+                keepKnownValue($select, current);
+                $select.val(current || '');
+                return;
+            }
+            $select.prop('disabled', true);
+            result.then(function (values) {
+                var seen = {};
+                $select.children('option').each(function () { seen[this.value] = true; });
+                (values || []).forEach(function (v) {
+                    if (v && !seen[v]) $('<option>').val(v).text(v).appendTo($select);
+                });
+                keepKnownValue($select, current);
+                $select.val(current || '').prop('disabled', false);
+            }, function () {
+                keepKnownValue($select, current);
+                $select.val(current || '').prop('disabled', false);
+            });
+        }
+
+        function control(f, value, ctx) {
+            var id = 'f-' + (++seq);
+            var $field = $('<div class="field">');
+            var read = function () { return FORM_SKIP; };
+
+            switch (f.kind) {
+                case 'note': {
+                    // Informational row with no input, so Save never submits it.
+                    $field.addClass('span-2');
+                    $field.append($('<label>').text(f.label));
+                    if (f.hint) $field.append($('<span class="hint">').text(f.hint));
+                    break;
+                }
+
+                case 'bool': {
+                    var $check = $('<input type="checkbox">').attr('id', id).prop('checked', value === true);
+                    $field.addClass('bool');
+                    $field.append($check).append($('<label>').attr('for', id).text(f.label));
+                    if (f.hint) $field.append($('<span class="hint">').text(f.hint));
+                    read = function () { return $check.is(':checked'); };
+                    if (f.onBoolChange) $check.on('change', function () { f.onBoolChange($check.is(':checked')); });
+                    break;
+                }
+
+                case 'int':
+                case 'number': {
+                    var $num = $('<input type="number">').attr('id', id)
+                        .val((value === undefined || value === null) ? '' : value);
+                    if (f.min !== undefined && f.min !== null) $num.attr('min', f.min);
+                    if (f.max !== undefined && f.max !== null) $num.attr('max', f.max);
+                    $num.attr('step', (f.step !== undefined && f.step !== null) ? f.step : (f.kind === 'int' ? '1' : 'any'));
+                    $field.append($('<label>').attr('for', id).text(f.label));
+                    if (f.hint) $field.append($('<span class="hint">').text(f.hint));
+                    $field.append($num);
+                    read = function () {
+                        var n = parseFloat($num.val());
+                        return isNaN(n) ? FORM_SKIP : n;
+                    };
+                    break;
+                }
+
+                case 'multiline': {
+                    var $multi = $('<textarea rows="4">').attr('id', id)
+                        .val(value === undefined || value === null ? '' : value);
+                    if (f.placeholder) $multi.attr('placeholder', f.placeholder);
+                    $field.addClass('span-2');
+                    $field.append($('<label>').attr('for', id).text(f.label));
+                    if (f.hint) $field.append($('<span class="hint">').text(f.hint));
+                    $field.append($multi);
+                    read = function () { return $multi.val(); };
+                    break;
+                }
+
+                case 'secret': {
+                    var $secret = $('<input type="password" autocomplete="new-password">').attr('id', id)
+                        .val(value || '').attr('placeholder', f.placeholder || '(unchanged)');
+                    $field.append($('<label>').attr('for', id).text(f.label));
+                    $field.append($('<span class="hint">').text(f.hint || 'Leave blank to keep the stored value.'));
+                    $field.append($secret);
+                    // Blank means "unchanged", never "cleared" — a settings page can be shown and
+                    // saved without the secret ever being read back off the server.
+                    read = function () { return $secret.val() ? $secret.val() : FORM_SKIP; };
+                    break;
+                }
+
+                case 'enum':
+                case 'credential':
+                case 'model':
+                case 'listenAddress':
+                case 'instructionSets': {
+                    var $sel = $('<select>').attr('id', id);
+                    if (f.kind !== 'enum') $sel.append($('<option>').val('').text(f.kind === 'credential' ? '(none)' : '(default)'));
+                    if (f.kind === 'enum') {
+                        f.options.forEach(function (o) { $sel.append($('<option>').val(o.value).text(o.label)); });
+                    } else {
+                        (ctx.choices[f.kind] || []).forEach(function (v) { $sel.append($('<option>').val(v).text(v)); });
+                        loadChoices($sel, f.kind, ctx, value);
+                    }
+                    keepKnownValue($sel, value);
+                    $sel.val(value || '');
+                    $field.append($('<label>').attr('for', id).text(f.label));
+                    if (f.hint) $field.append($('<span class="hint">').text(f.hint));
+                    $field.append($sel);
+                    read = function () { return $sel.val() || ''; };
+                    break;
+                }
+
+                case 'categorySet': {
+                    // Multi-select rendered as a checkbox list: a dropdown of eight categories where
+                    // the whole point is seeing which are ticked.
+                    var $boxes = $('<div class="check-row">');
+                    var wanted = Array.isArray(value) ? value : [];
+                    var checks = [];
+                    f.options.forEach(function (o) {
+                        var boxId = id + '-' + checks.length;
+                        var $box = $('<input type="checkbox">').attr('id', boxId)
+                            .prop('checked', wanted.indexOf(o.value) >= 0).data('value', o.value);
+                        $boxes.append($('<label>').attr('for', boxId).append($box).append($('<span>').text(o.label)));
+                        checks.push($box);
+                    });
+                    $field.addClass('span-2');
+                    $field.append($('<label>').text(f.label));
+                    if (f.hint) $field.append($('<span class="hint">').text(f.hint));
+                    $field.append($boxes);
+                    read = function () {
+                        return checks.filter(function (c) { return c.is(':checked'); })
+                            .map(function (c) { return c.data('value'); });
+                    };
+                    break;
+                }
+
+                case 'stringList': {
+                    // Editable list of strings. A textarea of newline-separated values is the same
+                    // affordance the desktop uses for its command allowlist, and it keeps a long
+                    // list readable.
+                    var $lines = $('<textarea rows="5">').attr('id', id)
+                        .val((Array.isArray(value) ? value : []).join('\n'));
+                    if (f.placeholder) $lines.attr('placeholder', f.placeholder);
+                    $field.addClass('span-2');
+                    $field.append($('<label>').attr('for', id).text(f.label));
+                    if (f.hint) $field.append($('<span class="hint">').text(f.hint));
+                    $field.append($lines);
+                    read = function () {
+                        return $lines.val().split(/\r?\n/).map(function (s) { return s.trim(); })
+                            .filter(function (s) { return s.length > 0; });
+                    };
+                    break;
+                }
+
+                case 'records': {
+                    read = recordsControl(f, value, ctx, $field, id);
+                    break;
+                }
+
+                default: {
+                    var $text = $('<input type="text">').attr('id', id).val(value === undefined || value === null ? '' : value);
+                    if (f.placeholder) $text.attr('placeholder', f.placeholder);
+                    if (f.readOnly) $text.prop('readonly', true);
+                    $field.append($('<label>').attr('for', id).text(f.label));
+                    if (f.hint) $field.append($('<span class="hint">').text(f.hint));
+                    $field.append($text);
+                    read = function () { return $text.val(); };
+                }
+            }
+
+            return { $field: $field, read: read, spec: f };
+        }
+
+        // A list of records — providers, repositories, channels, rules. Each item is edited through
+        // the same control builders as everything else, and is written back onto a copy of the
+        // object it came from, so properties the schema does not mention survive the round trip.
+        function recordsControl(f, value, ctx, $field, id) {
+            $field.addClass('span-2');
+            $field.append($('<label>').text(f.label));
+            if (f.hint) $field.append($('<span class="hint">').text(f.hint));
+
+            var $list = $('<div class="record-list">');
+            var $wrap = $('<div>').append($list);
+            var items = [];   // { base, controls, $box }
+
+            function titleOf(entry) {
+                var label = f.itemLabelPath ? getPath(entry.base, f.itemLabelPath) : '';
+                return label || '(unnamed)';
+            }
+
+            function refreshTitles() {
+                items.forEach(function (entry) {
+                    entry.$box.children('.record-title').text(titleOf(entry));
+                });
+            }
+
+            function addItem(original) {
+                var base = original && typeof original === 'object' ? $.extend(true, {}, original) : {};
+                var entry = { base: base, controls: [] };
+                var $box = $('<div class="record-item">');
+                var $head = $('<div class="record-head">');
+                entry.$box = $box;
+                var $title = $('<span class="record-title">');
+                $head.append($title);
+
+                var $itemGrid = $('<div class="field-grid">');
+                (f.itemFields || []).forEach(function (spec) {
+                    var itemSpec = normalize(spec);
+                    var v = getPath(base, itemSpec.path);
+                    if (v === undefined && !Object.prototype.hasOwnProperty.call(base, itemSpec.path)) {
+                        v = blankValue(itemSpec);
+                        setPath(base, itemSpec.path, v);
+                    }
+                    // A record's key identifies the row on the server, so an existing record cannot
+                    // be renamed through the form — the desktop enforces the same rule.
+                    if (f.itemKeyImmutable && itemSpec.path === f.itemLabelPath && Object.keys(base).length)
+                        itemSpec.readOnly = true;
+                    var c = control(itemSpec, v, ctx);
+                    c.$field.addClass('record-field');
+                    c.$field.find('input, select, textarea').on('change', refreshTitles);
+                    entry.controls.push(c);
+                    $itemGrid.append(c.$field);
+                });
+
+                var $remove = $('<button type="button" class="danger small">').text('Remove')
+                    .on('click', function () {
+                        items.splice(items.indexOf(entry), 1);
+                        $box.remove();
+                    });
+                if (f.fixedList) $remove.prop('disabled', true).attr('title', 'This list is defined by the module.');
+                $head.append($remove);
+                $box.append($head).append($itemGrid);
+                $list.append($box);
+                items.push(entry);
+                refreshTitles();
+            }
+
+            (Array.isArray(value) ? value : []).forEach(addItem);
+
+            // A catalog the module defines is edited in place; there is nothing to add to it.
+            if (!f.fixedList) {
+                $wrap.append($('<button type="button" class="small">')
+                    .text(f.addLabel || 'Add')
+                    .on('click', function () { addItem(null); }));
+            }
+            $field.append($wrap);
+
+            return function () {
+                return items.map(function (entry) {
+                    var out = $.extend(true, {}, entry.base);
+                    entry.controls.forEach(function (c) {
+                        var v = c.read();
+                        if (v !== FORM_SKIP) setPath(out, c.spec.path, v);
+                    });
+                    return out;
+                });
+            };
+        }
+
+        // Builds a form from [{ title, hint, visibleWhen, fields: [...] }]. Returns the element plus
+        // read(), which assembles the document, and refreshVisibility(), which re-applies the
+        // conditional rules against the current values.
+        function build(groups, values, ctx) {
+            ctx = ctx || {};
+            ctx.choices = ctx.choices || {};
+            var $el = $('<div>');
+            var entries = [];
+
+            if (ctx.notice) $el.append($('<div class="banner info">').text(ctx.notice));
+
+            groups.forEach(function (group) {
+                var $group = $('<fieldset class="group">').append($('<legend>').text(group.title));
+                if (group.hint) $group.append($('<span class="hint group-hint">').text(group.hint));
+                var $grid = $('<div class="field-grid">');
+                var controls = [];
+                (group.fields || []).forEach(function (spec) {
+                    var f = normalize(spec);
+                    var c = control(f, getPath(values, f.path), ctx);
+                    controls.push(c);
+                    $grid.append(c.$field);
+                });
+                $group.append($grid);
+                $el.append($group);
+                entries.push({ $group: $group, condition: group.visibleWhen, controls: controls });
+            });
+
+            function currentValues() {
+                var out = $.extend(true, {}, values || {});
+                var live = out;
+                entries.forEach(function (e) {
+                    if (!matches(e.condition, live)) return;
+                    e.controls.forEach(function (c) {
+                        // A field hidden by a conditional contributes nothing: the value it would
+                        // write belongs to a backend or provider the operator has not selected, and
+                        // submitting its blank would clear a setting they never touched.
+                        if (!matches(c.spec.visibleWhen, live)) return;
+                        var v = c.read();
+                        if (v !== FORM_SKIP && c.spec.path) setPath(out, c.spec.path, v);
+                    });
+                });
+                return out;
+            }
+
+            function refreshVisibility() {
+                var live = currentValues();
+                entries.forEach(function (e) {
+                    e.$group.toggle(matches(e.condition, live));
+                    e.controls.forEach(function (c) {
+                        c.$field.toggle(matches(c.spec.visibleWhen, live));
+                    });
+                });
+            }
+
+            // Changing a choice has to re-evaluate visibility immediately, not only after a save.
+            $el.on('change', 'input, select, textarea', refreshVisibility);
+            refreshVisibility();
+
+            return {
+                $el: $el,
+                values: currentValues,
+                refreshVisibility: refreshVisibility,
+                read: function () {
+                    var out = currentValues();
+                    entries.forEach(function (e) {
+                        if (!matches(e.condition, out)) return;
+                        e.controls.forEach(function (c) {
+                            if (!matches(c.spec.visibleWhen, out)) return;
+                            if (c.spec.reloadOnSave && c.read() !== FORM_SKIP) out.__reload = true;
+                        });
+                    });
+                    return out;
+                }
+            };
+        }
+
+        return { build: build, control: control, normalize: normalize, skip: FORM_SKIP };
+    })();
 
     function renderSettings(view) {
         var $form = $('#settings-form').empty();

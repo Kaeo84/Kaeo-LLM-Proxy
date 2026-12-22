@@ -199,6 +199,46 @@ internal sealed class SshRepository(IModuleDatabase database)
             "DELETE FROM mcp_ssh_connections WHERE id = $id;",
             command => AddParameter(command, "$id", id));
 
+    /// <summary>
+    /// Brings the stored connections in line with a whole list, matched by name. Applied as a diff
+    /// rather than delete-then-insert so an interrupted save cannot leave the operator with no
+    /// connections at all.
+    /// </summary>
+    public void ReplaceConnections(IEnumerable<SshStoredConnection> connections)
+    {
+        List<SshStoredConnection> desired = [];
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (SshStoredConnection c in connections)
+        {
+            string name = (c.Name ?? string.Empty).Trim();
+            if (name.Length == 0 || !seen.Add(name)) continue;
+            c.Name = name;
+            desired.Add(c);
+        }
+
+        IReadOnlyList<SshStoredConnection> current = LoadConnections();
+        var byName = new Dictionary<string, SshStoredConnection>(StringComparer.OrdinalIgnoreCase);
+        foreach (SshStoredConnection c in current)
+            byName[c.Name] = c;
+
+        foreach (SshStoredConnection stale in current.Where(r => !seen.Contains(r.Name)))
+            DeleteConnection(stale.Id);
+
+        foreach (SshStoredConnection want in desired)
+        {
+            if (byName.TryGetValue(want.Name, out SshStoredConnection? existing))
+            {
+                want.Id = existing.Id;
+                UpdateConnection(want);
+            }
+            else
+            {
+                want.Id = 0;
+                InsertConnection(want);
+            }
+        }
+    }
+
     // ── Trust-on-first-use host keys ────────────────────────────────────────
 
     /// <summary>Returns the stored host-key fingerprint for a host:port, or null if unseen.</summary>

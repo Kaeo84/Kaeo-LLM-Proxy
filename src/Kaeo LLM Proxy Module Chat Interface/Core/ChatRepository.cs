@@ -128,6 +128,48 @@ internal sealed class ChatRepository(IModuleDatabase database)
             "DELETE FROM mcp_chat_channels WHERE id = $id;",
             command => AddParameter(command, "$id", id));
 
+    /// <summary>
+    /// Brings the channel table in line with a whole list, matched by name. Applied as a diff rather
+    /// than delete-then-insert so an interrupted save cannot take every channel offline.
+    /// </summary>
+    public void ReplaceChannels(IEnumerable<ChatChannelConfig> channels)
+    {
+        List<ChatChannelConfig> desired = [];
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (ChatChannelConfig c in channels)
+        {
+            string name = (c.Name ?? string.Empty).Trim();
+            if (name.Length == 0 || !seen.Add(name)) continue;
+            c.Name = name;
+            desired.Add(c);
+        }
+
+        IReadOnlyList<ChatChannelConfig> current = LoadChannels();
+        var byName = new Dictionary<string, ChatChannelConfig>(StringComparer.OrdinalIgnoreCase);
+        foreach (ChatChannelConfig c in current)
+            byName[c.Name] = c;
+
+        foreach (ChatChannelConfig stale in current.Where(r => !seen.Contains(r.Name)))
+            DeleteChannel(stale.Id);
+
+        foreach (ChatChannelConfig want in desired)
+        {
+            if (byName.TryGetValue(want.Name, out ChatChannelConfig? existing))
+            {
+                want.Id = existing.Id;
+                // A webhook URL carries a secret token and is never sent back to the browser, so an
+                // omitted one means "unchanged" rather than "cleared".
+                want.WebhookUrl ??= existing.WebhookUrl;
+                UpdateChannel(want);
+            }
+            else
+            {
+                want.Id = 0;
+                InsertChannel(want);
+            }
+        }
+    }
+
     // ── Helpers ─────────────────────────────────────────────────────────────
 
     private static ChatChannelConfig MapChannel(DbDataReader reader) => new()

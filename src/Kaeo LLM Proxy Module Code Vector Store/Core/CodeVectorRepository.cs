@@ -149,6 +149,35 @@ internal sealed class CodeVectorRepository
             cmd => AddParam(cmd, "$col", collectionName));
     }
 
+    /// <summary>
+    /// Brings the registered sources in line with a whole list, matched by collection name. Applied
+    /// as a diff rather than delete-then-insert so an interrupted save cannot unregister everything
+    /// while leaving the indexed data behind.
+    /// </summary>
+    public void ReplaceMirrors(IEnumerable<MirrorRegistration> mirrors)
+    {
+        var desired = new Dictionary<string, MirrorRegistration>(StringComparer.OrdinalIgnoreCase);
+        foreach (MirrorRegistration m in mirrors)
+        {
+            string collection = (m.CollectionName ?? string.Empty).Trim();
+            if (collection.Length == 0 || desired.ContainsKey(collection)) continue;
+            m.CollectionName = collection;
+            desired[collection] = m;
+        }
+
+        foreach (MirrorRegistration existing in LoadMirrors())
+        {
+            if (!desired.ContainsKey(existing.CollectionName))
+                DeleteMirror(existing.CollectionName);
+        }
+
+        foreach (MirrorRegistration m in desired.Values)
+        {
+            UpsertMirror(m.CollectionName, m.RemoteUrl, m.Branch, m.CredentialName, m.MirrorPath,
+                m.PathPrefix, m.SourceKind, m.SourcePath);
+        }
+    }
+
     private static void AddParam(DbCommand cmd, string name, object? value)
     {
         var p = cmd.CreateParameter();

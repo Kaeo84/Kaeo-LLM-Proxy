@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace Kaeo.LlmProxy.Core.Modules;
@@ -20,6 +21,64 @@ public static class ModuleSettingsJson
 
     /// <summary>Serializes a module settings object with the shared conventions.</summary>
     public static string Serialize<T>(T settings) => JsonSerializer.Serialize(settings, Options);
+
+    /// <summary>
+    /// Serializes to a mutable object so a module can add collections that live in their own tables
+    /// (providers, repositories, channels) alongside the scalar settings. Write through
+    /// <see cref="ToJson"/> so the conventions stay identical.
+    /// </summary>
+    public static JsonObject SerializeObject<T>(T settings) =>
+        JsonSerializer.SerializeToNode(settings, Options)!.AsObject();
+
+    /// <summary>Serializes a document built with <see cref="SerializeObject{T}"/>.</summary>
+    public static string ToJson(JsonNode node) => node.ToJsonString(Options);
+
+    /// <summary>
+    /// Reads an array property from a settings document, or null when it is absent.
+    /// </summary>
+    /// <remarks>
+    /// The distinction matters: a module keeps its collections in separate tables, so a document
+    /// that does not mention one means "this save does not touch that table". Treating an absent
+    /// property as an empty list would let a partial save wipe a module's providers, repositories or
+    /// channels. A present-but-empty array is still an explicit "remove them all".
+    /// </remarks>
+    public static List<T>? ReadCollection<T>(string json, string property) where T : class
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(json);
+        using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+        if (!doc.RootElement.TryGetProperty(property, out var element))
+        {
+            // PropertyNameCaseInsensitive does not apply to TryGetProperty, so match by name too.
+            element = default;
+            bool found = false;
+            foreach (JsonProperty p in doc.RootElement.EnumerateObject())
+            {
+                if (string.Equals(p.Name, property, StringComparison.OrdinalIgnoreCase))
+                {
+                    element = p.Value;
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) return null;
+        }
+        if (element.ValueKind != JsonValueKind.Array) return null;
+        return element.Deserialize<List<T>>(Options) ?? [];
+    }
+
+    /// <summary>True when the document carries the given property at all.</summary>
+    public static bool HasProperty(string json, string property)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(json);
+        using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object) return false;
+        foreach (JsonProperty p in doc.RootElement.EnumerateObject())
+        {
+            if (string.Equals(p.Name, property, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
 
     /// <summary>
     /// Deserializes a full settings object. Missing properties take the type's defaults, so
