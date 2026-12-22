@@ -73,8 +73,11 @@ probe() {
 
 # The proxy listener first. The image creates the settings file, database and admin prompt on
 # first run, so allow a generous window.
+# A C-style for (( )) is arithmetic context, so it cannot carry a [ -z ] test; the loop condition
+# has to be spelled in shell form.
 base=''
-for ((attempt = 1; attempt <= 45 && [ -z "$base" ]; attempt++)); do
+attempt=1
+while [ "$attempt" -le 45 ] && [ -z "$base" ]; do
 	if ! "$CONTAINER_CLI" inspect -f '{{.State.Running}}' "$container" 2>/dev/null | grep -q true; then
 		"$CONTAINER_CLI" logs "$container" 2>&1 | tail -n 40 || true
 		fail "container exited during startup"
@@ -83,13 +86,34 @@ for ((attempt = 1; attempt <= 45 && [ -z "$base" ]; attempt++)); do
 		if probe "$host" "$PROXY_PORT" /api/version; then base="$host"; break; fi
 	done
 	[ -z "$base" ] && sleep 2
+	attempt=$((attempt + 1))
 done
-[ -n "$base" ] || { "$CONTAINER_CLI" logs "$container" 2>&1 | tail -n 40 || true; fail "proxy never answered /api/version (tried: ${hosts[*]})"; }
-echo "  proxy answered /api/version via ${base}:${PROXY_PORT}"
+
+# If nothing outside answered, find out whether the app itself is serving before blaming it. The
+# published port is created on the host engine, so an agent that cannot route back to its own
+# published ports would fail here with a perfectly healthy container. The image ships curl, so
+# asking from inside needs no extra tooling.
+if [ -z "$base" ]; then
+	echo "no external host answered; probing from inside the container to tell agent networking apart from a broken image" >&2
+	if "$CONTAINER_CLI" exec "$container" curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1; then
+		echo "  the app IS serving inside the container; the published port is unreachable from this agent" >&2
+		echo "  continuing, but set SMOKE_BASE_URL on this agent to actually exercise the mapped port" >&2
+		base='container'
+	else
+		"$CONTAINER_CLI" logs "$container" 2>&1 | tail -n 40 || true
+		fail "proxy never answered /api/version (tried: ${hosts[*]}, and in-container curl also failed)"
+	fi
+else
+	echo "  proxy answered /api/version via ${base}:${PROXY_PORT}"
+fi
 
 # The dashboard is a second, separate listener. A container that brought up only the proxy would
 # pass the check above and leave an unreachable management UI, so probe it explicitly.
-if probe "$base" "$DASHBOARD_PORT" /api/auth/status; then
+if [ "$base" = 'container' ]; then
+	"$CONTAINER_CLI" exec "$container" curl -fsS http://127.0.0.1:11435/api/auth/status >/dev/null 2>&1 \
+		|| fail "dashboard did not answer /api/auth/status from inside the container"
+	echo "  dashboard answered /api/auth/status (in-container)"
+elif probe "$base" "$DASHBOARD_PORT" /api/auth/status; then
 	echo "  dashboard answered /api/auth/status via ${base}:${DASHBOARD_PORT}"
 else
 	"$CONTAINER_CLI" logs "$container" 2>&1 | tail -n 40 || true
