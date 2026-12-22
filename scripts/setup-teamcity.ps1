@@ -410,12 +410,16 @@ else {
 		Invoke-TcRest -Method Post -Path "/buildTypes/id:$cid/parameters" -Body (@{
 			name = 'env.REGISTRY_TOKEN'
 			value = $RegistryToken
-			property = @{ name = 'secured'; value = 'true' }
+			# A password-typed parameter. A 'secured' property is NOT it: the API accepts that
+			# flag, ignores it, and leaves the token readable in plaintext on the build's
+			# parameters and in its log. Verified against a known-secured parameter, which
+			# reads back as {"name":...,"type":{"rawValue":"password"}} with no value.
+			type = @{ rawValue = 'password' }
 		} | ConvertTo-Json -Depth 5) | Out-Null
-		Write-Host 'Registry token stored as a secured parameter.'
+		Write-Host 'Registry token stored as a password parameter.'
 	}
 	catch {
-		Write-Warning 'Could not store env.REGISTRY_TOKEN as a secured parameter. Set it by hand in Versioned Settings as a password property before the first image push.'
+		Write-Warning 'Could not store env.REGISTRY_TOKEN as a password parameter. Set it by hand in Versioned Settings as a password property before the first image push.'
 	}
 
 	# 6c. Steps. Push runs last so a failed smoke test cannot leave a half-trusted tag behind.
