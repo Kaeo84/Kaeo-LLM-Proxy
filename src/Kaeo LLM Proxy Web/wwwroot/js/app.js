@@ -379,6 +379,8 @@
                 { key: 'readOnly', label: 'Read Only', description: 'View request logs and usage.' },
                 { key: 'modelsReadOnly', label: 'Models Read Only', description: 'Read Only plus the Models tab in read-only form, listing every model.' },
                 { key: 'ownModelsReadOnly', label: 'Own Models Read Only', description: 'Read Only plus the Models tab in read-only form, limited to the models granted to this user.' },
+                { key: 'usageReadOnly', label: 'Usage Read Only', description: 'The Usage tab on its own, counted from this user\u2019s own traffic only.' },
+                { key: 'usageAllReadOnly', label: 'Usage Read-All', description: 'The Usage tab counted across every user, including the Usage by user breakdown.' },
                 { key: 'dashboardReadOnly', label: 'Dashboard Read Only', description: 'View the dashboard and status.' },
                 { key: 'dashboardReadWrite', label: 'Dashboard Read-Write', description: 'View the dashboard and use the start/stop/restart controls.' },
                 { key: 'userAdmin', label: 'User Admin', description: 'Read Only plus add, update and remove users and permissions.' },
@@ -2926,10 +2928,12 @@
             (data.models || []).forEach(function (m) { $model.append($('<option>').val(m).text(m)); });
         }
 
-        var isAdmin = can('Admin');
-        $('#usage-user-wrap').toggle(isAdmin);
-        $('#usage-byuser-wrap').toggle(isAdmin);
-        if (isAdmin) {
+        // The user filter and the by-user breakdown are the cross-user part of the tab: Usage
+        // Read-All and Admin hold them, plain Read Only does not.
+        var seesAllUsers = can('ViewAllUsage');
+        $('#usage-user-wrap').toggle(seesAllUsers);
+        $('#usage-byuser-wrap').toggle(seesAllUsers);
+        if (seesAllUsers) {
             var keepUser = usageState.user || 'all';
             var $user = $('#usage-user').empty().append($('<option>').val('all').text('All users'));
             if (currentIdentity && currentIdentity.username)
@@ -2955,7 +2959,7 @@
 
         renderUsageChart(data);
         renderUsageLegend(data);
-        if (isAdmin) renderUsageByUser(data);
+        if (seesAllUsers) renderUsageByUser(data);
         renderUsageDays(data, usageState.dayView);
     }
 
@@ -3725,6 +3729,7 @@
         var HELP_CAPABILITY_LABELS = {
             ViewLogs: 'Requests log',
             ViewUsage: 'Usage',
+            ViewAllUsage: 'Usage for every user',
             ViewDashboard: 'Dashboard',
             DashboardControl: 'Proxy controls',
             ManageUsers: 'Users and keys',

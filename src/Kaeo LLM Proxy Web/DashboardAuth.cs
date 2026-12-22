@@ -281,6 +281,8 @@ internal static class DashboardAuth
         if (path.Equals("/api/auth/roles", StringComparison.OrdinalIgnoreCase))
             return DashboardCapability.None;
 
+        // The outer gate only opens the Usage tab; counting anyone else's traffic needs the
+        // ViewAllUsage grant, which the handler checks itself (see MapUsage).
         if (path.Equals("/api/usage", StringComparison.OrdinalIgnoreCase))
             return DashboardCapability.ViewUsage;
 
@@ -326,6 +328,7 @@ internal static class DashboardAuth
         DashboardCapability.ManageRegistration => "Registration Read-Write",
         DashboardCapability.BrowseLogs => "Requests Read-Only",
         DashboardCapability.BrowseStreams => "Requests Read-Only",
+        DashboardCapability.ViewAllUsage => "Usage Read-All",
         _ => "Admin",
     };
 }

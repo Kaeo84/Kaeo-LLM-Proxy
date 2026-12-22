@@ -101,7 +101,7 @@ window.KaeoHelp = {
             items: [
                 { label: 'Period', text: 'This week (the default), last week, this or last month, last 30 or 90 days. Group the stacked chart by day, week, or month.' },
                 { label: 'Model', text: 'Filter to a single model, or All models.' },
-                { label: 'User', text: 'Admin only: All users, yourself, or one user, plus a Usage by user breakdown with per-user totals and share bars.' },
+                { label: 'User', text: 'Usage Read-All or Admin only: All users, yourself, or one user, plus a Usage by user breakdown with per-user totals and share bars. Every other role is pinned to its own traffic.' },
                 { label: 'By day', text: 'Click a day to expand its per-model rows: requests, prompt, completion, total, cached prompt, and reasoning tokens.' }
             ],
             note: 'Only requests that reported token usage are counted, so zero-token probes are excluded. Requests without a key appear as Unattributed, and days use the server\u2019s local time zone.'
@@ -200,6 +200,8 @@ window.KaeoHelp = {
                     ['Read Only', 'The Requests log and Usage, limited to that user\u2019s own traffic.'],
                     ['Models Read Only', 'Read Only plus the Models tab in read-only form, listing every model mapping.'],
                     ['Own Models Read Only', 'Read Only plus the Models tab in read-only form, limited to the models granted to that user.'],
+                    ['Usage Read Only', 'The Usage tab on its own, counted from that user\u2019s own traffic only. No Requests log and no Models.'],
+                    ['Usage Read-All', 'The Usage tab counted across every user: the user filter, the user list, and the Usage by user breakdown.'],
                     ['Dashboard Read Only', 'The Dashboard tab: state, performance, and traffic totals, without the control buttons.'],
                     ['Dashboard Read-Write', 'Dashboard Read Only plus start, stop, and restart for the proxy, the MCP server, and the web server.'],
                     ['User Admin', 'Read Only plus adding, updating, and removing users, roles, API keys, and grants.'],

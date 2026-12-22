@@ -885,6 +885,97 @@ public sealed class WebDashboardEndpointTests
     }
 
     [Fact]
+    public async Task Usage_UsageAllReadOnly_CountsEveryUser_AndGetsTheUserList()
+    {
+        await using Bundle b = await CreateBundleAsync();
+        const string password = "usage all password";
+        HttpResponseMessage created = await b.Client.PostAsJsonAsync("/api/users", new
+        {
+            name = "Usage Auditor",
+            dashboardLoginEnabled = true,
+            dashboardUsername = "usage.all",
+            dashboardPassword = password,
+            dashboardRole = "usageAllReadOnly",
+        });
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
+        using JsonDocument createdDoc = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+        int auditorId = createdDoc.RootElement.GetProperty("id").GetInt32();
+        ProxyUser admin = b.Database.LoadProxyUsers().Single(u => u.DashboardUsername == DashboardTestSession.AdminUsername);
+
+        DateTime today = DateTime.Today.AddHours(9);
+        SeedUsage(b.Database, today, "m1", auditorId, 10, 5, 15);
+        SeedUsage(b.Database, today, "m1", admin.Id, 100, 50, 150);
+        SeedUsage(b.Database, today, "m2", null, 7, 3, 10);
+
+        HttpResponseMessage login = await b.Anonymous.PostAsJsonAsync("/api/auth/login",
+            new { username = "usage.all", password });
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        string cookie = login.Headers.GetValues("Set-Cookie").Single().Split(';', 2)[0];
+
+        using HttpRequestMessage request = new(HttpMethod.Get, "/api/usage");
+        request.Headers.Add("Cookie", cookie);
+        HttpResponseMessage response = await b.Anonymous.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        // The cross-user grant is what Admin had exclusively: everyone counts, including
+        // unattributed traffic, and the user list the filter renders from is supplied.
+        using JsonDocument doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("all", doc.RootElement.GetProperty("scope").GetString());
+        Assert.Equal(175, doc.RootElement.GetProperty("totals").GetProperty("totalTokens").GetInt64());
+        Assert.Equal(3, doc.RootElement.GetProperty("byUser").GetArrayLength());
+        Assert.Contains(doc.RootElement.GetProperty("users").EnumerateArray(),
+            u => u.GetProperty("id").GetInt32() == admin.Id);
+
+        // Scoping to one named user is part of the same grant.
+        using HttpRequestMessage one = new(HttpMethod.Get, $"/api/usage?userId={admin.Id}");
+        one.Headers.Add("Cookie", cookie);
+        using JsonDocument oneDoc = JsonDocument.Parse(await (await b.Anonymous.SendAsync(one)).Content.ReadAsStringAsync());
+        Assert.Equal("user", oneDoc.RootElement.GetProperty("scope").GetString());
+        Assert.Equal(150, oneDoc.RootElement.GetProperty("totals").GetProperty("totalTokens").GetInt64());
+    }
+
+    [Fact]
+    public async Task Usage_UsageReadOnly_IsPinnedToOwnRows_EvenWhenAskingForAnotherUser()
+    {
+        await using Bundle b = await CreateBundleAsync();
+        const string password = "usage own password";
+        HttpResponseMessage created = await b.Client.PostAsJsonAsync("/api/users", new
+        {
+            name = "Usage Self Reader",
+            dashboardLoginEnabled = true,
+            dashboardUsername = "usage.own",
+            dashboardPassword = password,
+            dashboardRole = "usageReadOnly",
+        });
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
+        using JsonDocument createdDoc = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+        int readerId = createdDoc.RootElement.GetProperty("id").GetInt32();
+        ProxyUser admin = b.Database.LoadProxyUsers().Single(u => u.DashboardUsername == DashboardTestSession.AdminUsername);
+
+        DateTime today = DateTime.Today.AddHours(9);
+        SeedUsage(b.Database, today, "m1", readerId, 10, 5, 15);
+        SeedUsage(b.Database, today, "m1", admin.Id, 100, 50, 150);
+
+        HttpResponseMessage login = await b.Anonymous.PostAsJsonAsync("/api/auth/login",
+            new { username = "usage.own", password });
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        string cookie = login.Headers.GetValues("Set-Cookie").Single().Split(';', 2)[0];
+
+        // Usage Read Only opens the tab but not the cross-user view: the userId parameter is ignored.
+        using HttpRequestMessage request = new(HttpMethod.Get, $"/api/usage?userId={admin.Id}");
+        request.Headers.Add("Cookie", cookie);
+        HttpResponseMessage response = await b.Anonymous.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using JsonDocument doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("self", doc.RootElement.GetProperty("scope").GetString());
+        Assert.Equal(15, doc.RootElement.GetProperty("totals").GetProperty("totalTokens").GetInt64());
+        Assert.Empty(doc.RootElement.GetProperty("users").EnumerateArray());
+        JsonElement byUser = Assert.Single(doc.RootElement.GetProperty("byUser").EnumerateArray());
+        Assert.Equal(readerId, byUser.GetProperty("userId").GetInt32());
+    }
+
+    [Fact]
     public async Task Usage_Admin_ScopesByUser_FiltersByModel_AndBucketsByMonth()
     {
         await using Bundle b = await CreateBundleAsync();

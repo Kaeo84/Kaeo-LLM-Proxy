@@ -64,6 +64,13 @@ internal enum DashboardCapability
     // BrowseStreams does the same for the Live Streams panel.
     BrowseLogs = 1 << 13,
     BrowseStreams = 1 << 14,
+
+    /// <summary>
+    /// The Usage tab counted across every user instead of only the caller's own traffic: it unlocks
+    /// the user filter, the user list, and the Usage by user breakdown. Without it the Usage tab is
+    /// pinned to the caller, which is what the Usage Read Only role gives.
+    /// </summary>
+    ViewAllUsage = 1 << 15,
 }
 
 /// <summary>
@@ -88,6 +95,8 @@ internal static class DashboardRoles
     public const string ReadOnly = "readOnly";
     public const string ModelsReadOnly = "modelsReadOnly";
     public const string OwnModelsReadOnly = "ownModelsReadOnly";
+    public const string UsageReadOnly = "usageReadOnly";
+    public const string UsageAllReadOnly = "usageAllReadOnly";
     public const string DashboardReadOnly = "dashboardReadOnly";
     public const string DashboardReadWrite = "dashboardReadWrite";
     public const string UserAdmin = "userAdmin";
@@ -112,7 +121,8 @@ internal static class DashboardRoles
         | DashboardCapability.ViewRegistration
         | DashboardCapability.ManageRegistration
         | DashboardCapability.BrowseLogs
-        | DashboardCapability.BrowseStreams;
+        | DashboardCapability.BrowseStreams
+        | DashboardCapability.ViewAllUsage;
 
     /// <summary>Roles in display order: the broad ones first, then the additive ones.</summary>
     public static IReadOnlyList<DashboardRoleDefinition> All { get; } =
@@ -132,6 +142,15 @@ internal static class DashboardRoles
         new(OwnModelsReadOnly, "Own Models Read Only",
             "Read Only plus the Models tab in read-only form, limited to the models granted to this user.",
             DashboardCapability.ViewLogs | DashboardCapability.ViewUsage | DashboardCapability.ViewOwnModels),
+
+        new(UsageReadOnly, "Usage Read Only",
+            "The Usage tab on its own, counted from this user's own traffic only. No Requests log and no Models.",
+            DashboardCapability.ViewUsage),
+
+        new(UsageAllReadOnly, "Usage Read-All",
+            "The Usage tab counted across every user: the user filter, the user list, and the " +
+            "Usage by user breakdown. Add Read Only for the Requests log as well.",
+            DashboardCapability.ViewUsage | DashboardCapability.ViewAllUsage),
 
         new(DashboardReadOnly, "Dashboard Read Only",
             "See the Dashboard: proxy/MCP/web-server state, performance, and traffic totals. No control buttons.",

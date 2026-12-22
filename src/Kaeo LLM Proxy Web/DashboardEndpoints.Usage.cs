@@ -9,10 +9,11 @@ using Microsoft.Data.Sqlite;
 namespace Kaeo.LlmProxy.Web;
 
 /// <summary>
-/// Token usage reporting for the dashboard's Usage tab. Read Only sessions always see their own
-/// consumption; Admin sessions can scope to themselves, one user, or everyone (including
-/// unattributed traffic from before API-key attribution existed). Data comes from the request
-/// log database, so it covers history rather than just the in-memory window.
+/// Token usage reporting for the dashboard's Usage tab. Sessions without the ViewAllUsage grant
+/// always see their own consumption; a Usage Read-All or Admin session can scope to themselves,
+/// one user, or everyone (including unattributed traffic from before API-key attribution existed).
+/// Data comes from the request log database, so it covers history rather than just the in-memory
+/// window.
 /// </summary>
 internal static partial class DashboardEndpoints
 {
@@ -40,12 +41,13 @@ internal static partial class DashboardEndpoints
             if (groupBy is not ("day" or "week" or "month"))
                 return Results.Json(new { error = "groupBy must be day, week, or month." }, statusCode: StatusCodes.Status400BadRequest);
 
-            bool fullVisibility = DashboardAuth.IsAdmin(context);
+            bool fullVisibility = DashboardAuth.Can(context, DashboardCapability.ViewAllUsage);
             int? callerId = int.TryParse(context.User.FindFirstValue(ClaimTypes.NameIdentifier), out int parsedId)
                 ? parsedId
                 : null;
 
-            // Non-Admin roles are pinned to their own user no matter what was requested.
+            // Without the cross-user grant the caller is pinned to their own user no matter what
+            // was requested.
             int? filterUserId;
             string scope;
             if (!fullVisibility)

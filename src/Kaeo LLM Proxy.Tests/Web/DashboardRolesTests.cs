@@ -287,4 +287,42 @@ public sealed class DashboardRolesTests
         Assert.Equal("Requests Read-Only", DashboardRoles.Find(DashboardRoles.RequestsReadOnly)?.Label);
         Assert.Equal("Requests Read-Only", DashboardRoles.Describe("requestsReadOnly"));
     }
+
+    [Fact]
+    public void UsageReadOnly_HoldsTheUsageTabButNotTheCrossUserView()
+    {
+        // The pair: Usage Read Only counts the caller's own traffic, Usage Read-All adds the
+        // everyone/user-filter/breakdown view. Neither one opens any other tab.
+        Assert.True(DashboardRoles.HasCapability(DashboardRoles.UsageReadOnly, DashboardCapability.ViewUsage));
+        Assert.False(DashboardRoles.HasCapability(DashboardRoles.UsageReadOnly, DashboardCapability.ViewAllUsage));
+        Assert.False(DashboardRoles.HasCapability(DashboardRoles.UsageReadOnly, DashboardCapability.ViewLogs));
+
+        Assert.True(DashboardRoles.HasCapability(DashboardRoles.UsageAllReadOnly, DashboardCapability.ViewUsage));
+        Assert.True(DashboardRoles.HasCapability(DashboardRoles.UsageAllReadOnly, DashboardCapability.ViewAllUsage));
+        Assert.False(DashboardRoles.HasCapability(DashboardRoles.UsageAllReadOnly, DashboardCapability.ViewLogs));
+        Assert.False(DashboardRoles.HasCapability(DashboardRoles.UsageAllReadOnly, DashboardCapability.Admin));
+        Assert.False(DashboardRoles.HasCapability(DashboardRoles.UsageAllReadOnly, DashboardCapability.ManageSettings));
+
+        // Read Only keeps its own-traffic behaviour: the wider grant is opt-in, not a side effect.
+        Assert.False(DashboardRoles.HasCapability(DashboardRoles.ReadOnly, DashboardCapability.ViewAllUsage));
+        Assert.True(DashboardRoles.HasCapability(DashboardRoles.Admin, DashboardCapability.ViewAllUsage));
+
+        // Roles are additive, so Read Only plus Usage Read-All is the usual "own requests, all usage".
+        Assert.True(DashboardRoles.HasCapability($"{DashboardRoles.ReadOnly},{DashboardRoles.UsageAllReadOnly}",
+            DashboardCapability.ViewAllUsage));
+        Assert.True(DashboardRoles.HasCapability($"{DashboardRoles.ReadOnly},{DashboardRoles.UsageAllReadOnly}",
+            DashboardCapability.ViewLogs));
+    }
+
+    [Fact]
+    public void UsageRoles_ParseAndDescribeLikeEveryOtherRole()
+    {
+        Assert.Equal([DashboardRoles.UsageReadOnly, DashboardRoles.UsageAllReadOnly],
+            DashboardRoles.Parse("usageAllReadOnly,usageReadOnly"));
+        Assert.Equal("usageAllReadOnly", DashboardRoles.Normalize("USAGEALLREADONLY"));
+        Assert.Equal("Usage Read Only", DashboardRoles.Find(DashboardRoles.UsageReadOnly)?.Label);
+        Assert.Equal("Usage Read-All", DashboardRoles.Find(DashboardRoles.UsageAllReadOnly)?.Label);
+        Assert.Equal("Usage Read Only, Usage Read-All",
+            DashboardRoles.Describe($"{DashboardRoles.UsageReadOnly},{DashboardRoles.UsageAllReadOnly}"));
+    }
 }
