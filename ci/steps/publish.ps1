@@ -19,6 +19,19 @@ Set-Location $RepoRoot
 $msbArgs = Get-KaeoVersionArgs -BuildNumber $BuildNumber
 $publishRoot = Join-Path $RepoRoot 'artifacts\publish'
 
+# A self-contained publish must never land in a folder that still holds a
+# previous runtime. The publish copy is incremental: it skips a file whose
+# destination is newer than the source, and runtime-pack files carry their
+# package timestamp. So an old coreclr.dll / System.Runtime.dll survives a
+# publish of a newer framework, and the output ships as a new-framework app
+# hosted by the old runtime (FileNotFoundException on System.Runtime at
+# startup). The agent's checkout persists between builds and artifacts/ is
+# git-ignored, so wipe the output root every run.
+if (Test-Path $publishRoot) {
+	Write-Host "Cleaning stale publish output: $publishRoot"
+	Remove-Item $publishRoot -Recurse -Force
+}
+
 $projects = @(
 	@{ Path = 'src\Kaeo LLM Proxy\Kaeo LLM Proxy.csproj';                  Out = 'tray' },
 	@{ Path = 'src\Kaeo LLM Proxy Headless\Kaeo LLM Proxy Headless.csproj'; Out = 'headless' }

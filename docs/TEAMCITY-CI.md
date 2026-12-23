@@ -66,6 +66,17 @@ TeamCity configuration:
   `New-PSDrive` establishes the SMB session, drive-qualified paths get
   mangled by core cmdlets against UNC roots — always use the full
   `\\server\share\...` path for file operations.
+- **Never publish into a folder that held a previous self-contained runtime.**
+  `dotnet publish -o` does not delete pre-existing output, and its copy is
+  incremental: a runtime file whose destination is newer than the source in
+  the NuGet package cache is skipped. After the net10 → net11 upgrade, the
+  agent's persistent `artifacts\publish` kept the old `coreclr.dll` /
+  `System.Runtime.dll`, so every build shipped a net11 app hosted by the net10
+  runtime — `FileNotFoundException: System.Runtime, Version=11.0.0.0` at
+  startup on the deployed machine. `publish.ps1` now wipes
+  `artifacts\publish` before every publish. If a deployment folder shows the
+  symptom, delete its contents and redeploy; the new runtime files must
+  replace the old ones.
 
 ## Linux build
 
