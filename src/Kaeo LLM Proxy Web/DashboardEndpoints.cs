@@ -115,6 +115,10 @@ internal static partial class DashboardEndpoints
                 isRunning = controller.McpServer.IsRunning,
                 status = controller.McpServer.Status,
                 endpointUrl = controller.McpServer.EndpointUrl,
+                // The address actually bound (empty while stopped), so the Dashboard can show the
+                // effective bind instead of leaving the user to guess from the endpoint URL.
+                listenAddress = controller.McpServer.ListenAddress,
+                listenPort = controller.McpServer.ListenPort,
             },
             modules = controller.ModuleHost.GetRegistryEntries().Select(e => new
             {
@@ -620,6 +624,8 @@ internal static partial class DashboardEndpoints
         isRunning = controller.McpServer.IsRunning,
         status = controller.McpServer.Status,
         endpointUrl = controller.McpServer.EndpointUrl,
+        listenAddress = controller.McpServer.ListenAddress,
+        listenPort = controller.McpServer.ListenPort,
     };
 
     private static object SourceStats(StatisticsService stats) => new

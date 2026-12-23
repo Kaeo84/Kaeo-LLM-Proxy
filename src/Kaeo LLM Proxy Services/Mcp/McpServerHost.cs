@@ -429,7 +429,7 @@ internal sealed class McpServerHost : IAsyncDisposable
         // DNS-rebinding / drive-by browser protection (MCP spec): a foreign Origin header means a
         // web page is trying to drive local tools. Non-browser clients send no Origin at all.
         string? origin = request.Headers["Origin"];
-        if (origin is not null && !IsAllowedOrigin(origin))
+        if (origin is not null && !IsAllowedOrigin(origin, request.Headers["Host"], _loopbackBind))
         {
             Log.Warning("Rejected MCP request with foreign Origin '{Origin}' from {Remote}", origin, request.RemoteEndPoint);
             response.StatusCode = 403;
@@ -1195,11 +1195,19 @@ internal sealed class McpServerHost : IAsyncDisposable
     }
 
     /// <summary>
-    /// Validates a browser-sent Origin header against loopback hosts (DNS-rebinding protection).
-    /// Only loopback origins are accepted: a page served from any other host must not drive the
-    /// local MCP tools, regardless of which address the server itself is bound to.
+    /// Validates a browser-sent Origin header (DNS-rebinding protection).
     /// </summary>
-    private static bool IsAllowedOrigin(string origin)
+    /// <remarks>
+    /// A loopback bind only ever accepts loopback origins: a page served from any other host must
+    /// not drive the local MCP tools. A deliberately exposed (wildcard or specific-IP) bind is
+    /// reachable by hostname, so a browser on another machine is a legitimate caller — rejecting
+    /// every non-loopback origin there made an exposed server look healthy in the dashboard while
+    /// refusing every request the Scalar GUI or a web MCP client made against it. Such a bind
+    /// therefore accepts <em>same-origin</em> requests only: the Origin's host and port must be the
+    /// authority the client actually addressed (the Host header). DNS rebinding still fails,
+    /// because the attacker's page sends its own domain as Origin while the Host names this server.
+    /// </remarks>
+    internal static bool IsAllowedOrigin(string origin, string? hostHeader, bool loopbackBind)
     {
         if (string.Equals(origin, "null", StringComparison.OrdinalIgnoreCase))
             return false;
@@ -1210,8 +1218,54 @@ internal sealed class McpServerHost : IAsyncDisposable
         if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
             return false;
 
-        return string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase)
-            || (IPAddress.TryParse(uri.Host, out IPAddress? address) && IPAddress.IsLoopback(address));
+        if (string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase)
+            || (IPAddress.TryParse(uri.Host.Trim('[', ']'), out IPAddress? address) && IPAddress.IsLoopback(address)))
+            return true;
+
+        return !loopbackBind && HostMatchesOrigin(uri, hostHeader);
+    }
+
+    /// <summary>
+    /// True when <paramref name="hostHeader"/> names the same host and port as <paramref name="origin"/>.
+    /// A Host header without a port is compared against the origin's scheme-default port.
+    /// </summary>
+    private static bool HostMatchesOrigin(Uri origin, string? hostHeader)
+    {
+        if (string.IsNullOrWhiteSpace(hostHeader))
+            return false;
+
+        string authority = hostHeader.Trim();
+        string hostPart;
+        int port = -1;
+
+        if (authority.StartsWith('['))
+        {
+            int close = authority.IndexOf(']');
+            if (close < 0)
+                return false;
+            hostPart = authority[..(close + 1)];
+            string rest = authority[(close + 1)..];
+            if (rest.StartsWith(':') && int.TryParse(rest[1..], out int bracketedPort))
+                port = bracketedPort;
+        }
+        else
+        {
+            int colon = authority.LastIndexOf(':');
+            if (colon >= 0 && int.TryParse(authority[(colon + 1)..], out int plainPort))
+            {
+                hostPart = authority[..colon];
+                port = plainPort;
+            }
+            else
+            {
+                hostPart = authority;
+            }
+        }
+
+        if (!string.Equals(hostPart.Trim('[', ']'), origin.Host.Trim('[', ']'), StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        return port < 0 || port == origin.Port;
     }
 
     /// <summary>

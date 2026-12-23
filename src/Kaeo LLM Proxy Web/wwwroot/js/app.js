@@ -557,12 +557,19 @@
         var $mcp = $('<div class="card">').append($('<h3>').text('MCP server ').append(pill(s.mcp.isRunning, 'running', 'stopped')))
             .append(kv('Status', s.mcp.status || '—'))
             .append(kv('Endpoint', s.mcp.endpointUrl || '—'));
+        // A wildcard bind reports a localhost endpoint URL, so show the address it really bound to.
+        if (s.mcp.listenAddress) $mcp.append(kv('Listen', s.mcp.listenAddress + ':' + (s.mcp.listenPort || '—')));
+        // A refused bind leaves the server stopped with the reason only in Status; repeat it as an
+        // error so it is not mistaken for "just disabled".
+        if (!s.mcp.isRunning && /^failed/i.test(s.mcp.status || '')) $mcp.append($('<p class="card-error">').text(s.mcp.status));
         var $mcpActions = $('<div class="actions">');
         $('<button type="button" class="primary">').text('Start').prop('disabled', s.mcp.isRunning)
             .on('click', function () { api('POST', '/api/mcp/start').then(refreshDashboard); }).appendTo($mcpActions);
         $('<button type="button" class="danger">').text('Stop').prop('disabled', !s.mcp.isRunning)
             .on('click', function () { api('POST', '/api/mcp/stop').then(refreshDashboard); }).appendTo($mcpActions);
-        $('<button type="button">').text('Restart').prop('disabled', !s.mcp.isRunning)
+        // Restart stays enabled while stopped: a failed bind leaves the server not running, and
+        // retrying the bind is exactly what a stopped-but-enabled server needs.
+        $('<button type="button">').text('Restart')
             .on('click', function () { api('POST', '/api/mcp/restart').then(refreshDashboard); }).appendTo($mcpActions);
         var mcpExplorer = explorers.mcp || {};
         if (mcpExplorer.enabled) {
@@ -4105,13 +4112,18 @@
     function loadMcp() {
         api('GET', '/api/mcp').then(function (m) {
             var $view = $('#mcp-view').empty();
+            var s = m.settings || {};
             var $card = $('<div class="card">')
                 .append($('<h3>').text('MCP server ').append(pill(m.isRunning, 'running', 'stopped')))
                 .append(kv('Status', m.status || '—'))
                 .append(kv('Endpoint', m.endpointUrl || '—'))
-                .append(kv('Listen', m.listenAddress + ':' + m.listenPort));
-            var s = m.settings || {};
+                .append(kv('Listen', (m.listenAddress || s.listenAddress || 'localhost') + ':' + (m.listenPort || s.listenPort || '—')));
+            // A failed bind leaves the server stopped with the reason only in the status string;
+            // repeat it as an error so it is not mistaken for "just disabled".
+            if (!m.isRunning && /^failed/i.test(m.status || ''))
+                $card.append($('<p class="card-error">').text(m.status));
             $card.append(kv('Enabled', s.enabled ? 'yes' : 'no'))
+                .append(kv('Saved listen', (s.listenAddress || 'localhost') + ':' + (s.listenPort || '—')))
                 .append(kv('API explorer', s.enableApiExplorer ? 'yes' : 'no'))
                 .append(kv('Collect request details', s.collectRequestDetails ? 'yes' : 'no'))
                 .append(kv('Collect response details', s.collectResponseDetails ? 'yes' : 'no'));
@@ -4164,9 +4176,12 @@
         }
         var $enabled = field('Enabled', $('<input type="checkbox">').prop('checked', !!s.enabled),
             'Allow the MCP server to run. Start and stop it from the Dashboard.');
-        var $address = field('Listen address', $('<input type="text">').val(m.listenAddress || 'localhost'),
-            'Address the MCP server binds to. Changes apply on the next start.');
-        var $port = field('Listen port', $('<input type="number" min="1" max="65535">').val(m.listenPort || 8388));
+        // Prefill from the persisted settings, never from the running snapshot: the snapshot is
+        // empty while the server is stopped, and saving that blank back silently reverted a saved
+        // wildcard address to localhost.
+        var $address = field('Listen address', $('<input type="text">').val(s.listenAddress || m.listenAddress || 'localhost'),
+            'Address the MCP server binds to. 0.0.0.0 listens on every interface. A running server restarts to apply the change.');
+        var $port = field('Listen port', $('<input type="number" min="1" max="65535">').val(s.listenPort || m.listenPort || 8388));
         var $explorer = field('API explorer (Scalar GUI + OpenAPI spec)', $('<input type="checkbox">').prop('checked', !!s.enableApiExplorer),
             'Disabled by default. Only served while the MCP server is running.');
         var $collectReq = field('Collect request details', $('<input type="checkbox">').prop('checked', !!s.collectRequestDetails),
@@ -4176,6 +4191,23 @@
         $body.append($('<p class="hint">').text(
             'Access is permissioned per user: MCP clients present a proxy API key whose user has '
             + '"Allow MCP server access" enabled (Users tab).'));
+        // Only meaningful for a wildcard/IP bind, so it appears once one is typed and tracks the port.
+        var $bindHint = $('<p class="hint">').hide();
+        function refreshBindHint() {
+            var host = $address.val().trim();
+            var isWildcard = !host || host === '0.0.0.0' || host === '+' || host === '*' || host === '::' || host === '[::]';
+            var specific = host && !isWildcard && host.toLowerCase() !== 'localhost' && host !== '127.0.0.1' && host !== '::1';
+            if (!isWildcard && !specific) { $bindHint.hide(); return; }
+            var prefixHost = isWildcard ? '+' : host;
+            $bindHint.text('On Windows a non-localhost bind needs the proxy to run elevated, or an HTTP '
+                + 'namespace reservation made once as administrator: netsh http add urlacl url=http://'
+                + prefixHost + ':' + ($port.val() || 8388) + '/ user="DOMAIN\\user". If the bind is refused '
+                + 'the MCP tab shows the reason under Status.').show();
+        }
+        $address.on('input', refreshBindHint);
+        $port.on('input', refreshBindHint);
+        refreshBindHint();
+        $body.append($bindHint);
 
         function save() {
             var port = parseInt($port.val(), 10);
