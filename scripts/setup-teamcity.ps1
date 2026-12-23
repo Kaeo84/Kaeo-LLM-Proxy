@@ -18,9 +18,10 @@
 	  (headless host + portable module flavors) on Linux agents, triggered on
 	  every push.
 	- Build configuration "Container Image": builds the Debian container image,
-	  smoke-tests it, and pushes it to the Gitea container registry. Triggered by
-	  Build (Linux) succeeding, not by a push, and only on agents advertising
-	  container=podman. Skipped when -RegistryToken is not supplied.
+	  smoke-tests it, and pushes it to the Gitea container registry. Triggered on
+	  every push like the other two, but held by a snapshot dependency until
+	  Build (Linux) succeeds, and only on agents advertising container=podman.
+	  Skipped when -RegistryToken is not supplied.
 
   Safe to re-run: existing objects are updated in place; steps, triggers,
   features and agent requirements are replaced wholesale.
@@ -359,9 +360,10 @@ Invoke-TcRest -Method Post -Path "/buildTypes/id:$linuxBtId/agent-requirements" 
 } | ConvertTo-Json -Depth 6) | Out-Null
 
 # 6. Container Image configuration: build the Debian image, smoke-test it, push to Gitea.
-#    Deliberately triggered by Build (Linux) succeeding rather than by a push, so a build that
-#    does not compile never spends time on an image build. There is no deploy step: pulling and
-#    restarting stays a deliberate act on the host.
+#    Queued on every push like the other two configurations, but a snapshot dependency on
+#    Build (Linux) holds it until that compile check passes, so a build that does not compile
+#    never spends time on an image build. There is no deploy step: pulling and restarting stays
+#    a deliberate act on the host.
 if (-not $RegistryToken) {
 	Write-Host ''
 	Write-Host 'Skipping the Container Image configuration: -RegistryToken was not supplied.'
@@ -380,7 +382,7 @@ else {
 
 	Invoke-TcRest -Method Put -Path "/buildTypes/id:$cid/settings/buildNumberPattern" -Body '1.0.0.%build.counter%' -ContentType 'text/plain' -Accept 'text/plain' | Out-Null
 	try {
-		Invoke-TcRest -Method Put -Path "/buildTypes/id:$cid/description" -Body 'Builds and smoke-tests the Debian container image, then pushes it to the Gitea registry. Runs when Build (Linux) succeeds. Does not deploy anything.' -ContentType 'text/plain' -Accept 'text/plain' | Out-Null
+		Invoke-TcRest -Method Put -Path "/buildTypes/id:$cid/description" -Body 'Builds and smoke-tests the Debian container image, then pushes it to the Gitea registry. Queued on every push, but waits for Build (Linux) to succeed. Does not deploy anything.' -ContentType 'text/plain' -Accept 'text/plain' | Out-Null
 	}
 	catch { }
 
@@ -449,27 +451,38 @@ else {
 	}
 	Write-Host "Container steps configured: $($containerSteps.Name -join ', ')."
 
-	# 6d. Trigger: run when Build (Linux) succeeds. No VCS trigger of its own.
+	# 6d. Trigger and dependency. The VCS trigger queues the image build on every push, exactly
+	#     like Build and Build (Linux); the snapshot dependency then holds it in the queue until
+	#     the Linux compile check passes, so a commit that does not compile never gets an image.
+	#
+	#     This replaces a finishBuild trigger, which never fired once in ten image builds. The
+	#     REST trigger endpoint performs no validation whatsoever: it accepts any type name and any
+	#     property (type='finishBuildTriggerXYZ' with a bogus property is stored without error), so
+	#     a wrong value is saved happily and the trigger silently does nothing forever. The
+	#     dependency endpoint does validate, so a mistake there fails loudly instead.
 	$triggers = Invoke-TcRest -Method Get -Path "/buildTypes/id:$cid/triggers"
 	if ($triggers.trigger) {
 		foreach ($t in @($triggers.trigger)) {
 			Invoke-TcRest -Method Delete -Path "/buildTypes/id:$cid/triggers/$($t.id)" | Out-Null
 		}
 	}
-	try {
-		Invoke-TcRest -Method Post -Path "/buildTypes/id:$cid/triggers" -Body (@{
-			type = 'finishBuildTrigger'
-			properties = @{ property = @(
-				@{ name = 'buildType'; value = $linuxBtId },
-				@{ name = 'triggerBuildRule'; value = 'success' },
-				@{ name = 'triggerChange'; value = 'true' },
-				@{ name = 'dependsOn'; value = 'false' }
-			) }
-		} | ConvertTo-Json -Depth 6) | Out-Null
-		Write-Host "Finish-build trigger added on $linuxBtId."
+	Invoke-TcRest -Method Post -Path "/buildTypes/id:$cid/triggers" -Body (@{
+		type = 'vcsTrigger'
+		properties = @{ property = @(@{ name = 'quietPeriod'; value = '0' }) }
+	} | ConvertTo-Json -Depth 6) | Out-Null
+
+	$snapDeps = Invoke-TcRest -Method Get -Path "/buildTypes/id:$cid/snapshot-dependencies"
+	if (@($snapDeps.'snapshot-dependency') | Where-Object { $_.id -eq $linuxBtId }) {
+		Write-Host "Snapshot dependency on $linuxBtId already present."
 	}
-	catch {
-		Write-Warning "Could not add the finish-build trigger via REST. Add it by hand on ${cid}: Dependency Settings -> Add trigger completion rule -> $linuxBtId, status SUCCESS."
+	else {
+		# The endpoint wants a 'snapshot_dependency' type with a kebab-case 'source-buildType'
+		# child element; the camelCase element and a same-named property are both rejected.
+		# TeamCity fills in the rest, including run-build-if-dependency-failed=MAKE_FAILED_TO_START.
+		Invoke-TcRest -Method Post -Path "/buildTypes/id:$cid/snapshot-dependencies" `
+			-ContentType 'application/xml' -Accept 'application/xml' `
+			-Body ('<snapshot-dependency type="snapshot_dependency"><source-buildType id="' + $linuxBtId + '"/></snapshot-dependency>') | Out-Null
+		Write-Host "Snapshot dependency on $linuxBtId added."
 	}
 
 	# 6e. Agent requirements: Linux, and an agent that actually has a container engine. The two

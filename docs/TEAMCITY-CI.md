@@ -13,6 +13,7 @@ is a manual copy step you control.
 | Project | `Kaeo LLM Proxy` (id `KaeoLlmProxy`) |
 | Build configuration | `Build` (id `KaeoLlmProxy_Build`) |
 | Linux build | `Build (Linux)` (id `KaeoLlmProxy_BuildLinux`) — cross-platform compile check on the Linux agents |
+| Container image | `Container Image` (id `KaeoLlmProxy_ContainerImage`) — queued on every push, but waits for `Build (Linux)` to succeed (snapshot dependency) |
 | Trigger | VCS trigger on `refs/heads/main` — fires on every push (quiet period 0) |
 | Build number | `1.0.0.<counter>` (matches `src/Version.props`) |
 | Agent requirement | Windows only (see [Windows agent](#windows-agent-required)) |
@@ -137,14 +138,25 @@ it, and pushes it to the Gitea container registry as
 **There is no deploy step.** Nothing restarts a running container. Pulling and
 restarting stays a deliberate act on the host.
 
-It is triggered by `Build (Linux)` *succeeding*, not by a push, so a build that
-does not compile never spends time on an image build. It requires a Linux agent
-advertising `container=podman`; without that capability the build simply is not
-scheduled rather than failing on a machine that cannot run containers. See
+It is queued by a VCS trigger on every push, like the other two configurations, but a
+**snapshot dependency** on `Build (Linux)` holds it in the queue until that compile check
+succeeds, so a build that does not compile never spends time on an image build. It
+requires a Linux agent advertising `container=podman`; without that capability the build
+simply is not scheduled rather than failing on a machine that cannot run containers. See
 [`ci/agent/README.md`](../ci/agent/README.md) for wiring the agent up.
 
 ### Gotchas found while building the image
 
+- **A `finishBuild` trigger created over REST never fires, and never says so.** The
+  original "run when Build (Linux) succeeds" rule was a `finishBuildTrigger` created via
+  the REST API, and the first ten image builds were all started by hand. The trigger
+  endpoint performs *no* validation: it stores any type name and any property — even
+  `type=finishBuildTriggerXYZ` with a made-up property comes back HTTP 200 — so a wrong
+  value is saved happily and the trigger silently matches nothing, forever. There is no
+  error in the UI, in the server log, or in the response. The snapshot dependency
+  replaced it because that endpoint *does* validate and rejects a malformed payload with
+  a 400. Script a trigger by copying the shape of one from a working configuration, never
+  from a guess.
 - **`dotnet-install.sh` needs bash.** Debian's `/bin/sh` is dash and the script
   uses bash-only redirection. `sh dotnet-install.sh` fails with
   `Syntax error: redirection unexpected`.
