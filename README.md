@@ -695,6 +695,13 @@ Stopping the web server does not change the *Enabled* setting, so the next proxy
 The Dashboard also shows the same **CPU**, **working set**, **GC gen2**, and **LOH** figures as the
 Windows app, refreshed with the rest of the status card.
 
+Below those figures both dashboards report the database's footprint on disk: the database file, its
+write-ahead log, the small shared-memory index over that log, and the total. SQLite creates the two
+sidecar files alongside the database whenever it is open in WAL mode, so the log is where recent
+requests sit until it is checkpointed back into the main file — a log of `0 B` is normal, not a
+missing file. These are file sizes rather than sampled metrics, so they keep updating even when
+*Enable performance sampling* is switched off on the Settings tab.
+
 Web-server requests are logged to the same database as proxied traffic under a **Web** source:
 **Traffic** → source **Web** (Admin only) in the dashboard, or the **Web** sub-tab of the Windows
 app's **Logs** tab. Both list dashboard page loads, API calls, and rejected requests (401/403)
@@ -749,7 +756,8 @@ fragments.
 - **Statistics** — total requests, total errors, prompt and completion tokens, requests per second,
   and per-model counts, plus a live **connection health** snapshot of heartbeat probes and failures
   for each model.
-- **Performance** — CPU, working set, GC gen2 collections, and LOH size sampled for the Dashboard.
+- **Performance** — CPU, working set, GC gen2 collections, and LOH size sampled for the Dashboard,
+  plus the size of the database file and its write-ahead-log sidecars.
 - **Web traffic** — dashboard page loads, API calls, and rejected requests (401/403) are logged
   under the **Web** source with the same retention as proxy traffic.
 - **Token usage** — the dedicated Usage report described below.

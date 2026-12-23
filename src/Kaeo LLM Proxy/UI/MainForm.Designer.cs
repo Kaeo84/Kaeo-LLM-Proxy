@@ -140,6 +140,14 @@ partial class MainForm
         _lblCpuValue = new Label();
         _lblRamCaption = new Label();
         _lblRamValue = new Label();
+        _lblDbCaption = new Label();
+        _lblDbValue = new Label();
+        _lblWalCaption = new Label();
+        _lblWalValue = new Label();
+        _lblShmCaption = new Label();
+        _lblShmValue = new Label();
+        _lblDbTotalCaption = new Label();
+        _lblDbTotalValue = new Label();
 
         // Logs controls
         _tlpLogs = new TableLayoutPanel();
@@ -998,9 +1006,21 @@ partial class MainForm
         _tlpPerf.Controls.Add(_lblCpuValue, 1, 0);
         _tlpPerf.Controls.Add(_lblRamCaption, 2, 0);
         _tlpPerf.Controls.Add(_lblRamValue, 3, 0);
+        _tlpPerf.Controls.Add(_lblDbCaption, 0, 1);
+        _tlpPerf.Controls.Add(_lblDbValue, 1, 1);
+        _tlpPerf.Controls.Add(_lblWalCaption, 2, 1);
+        _tlpPerf.Controls.Add(_lblWalValue, 3, 1);
+        _tlpPerf.Controls.Add(_lblShmCaption, 0, 2);
+        _tlpPerf.Controls.Add(_lblShmValue, 1, 2);
+        _tlpPerf.Controls.Add(_lblDbTotalCaption, 2, 2);
+        _tlpPerf.Controls.Add(_lblDbTotalValue, 3, 2);
         _tlpPerf.Dock = DockStyle.Fill;
         _tlpPerf.Margin = new Padding(4);
         _tlpPerf.Name = "_tlpPerf";
+        _tlpPerf.RowCount = 3;
+        _tlpPerf.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        _tlpPerf.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        _tlpPerf.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         _lblCpuCaption.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         _lblCpuCaption.AutoSize = true;
@@ -1025,6 +1045,54 @@ partial class MainForm
         _lblRamValue.Margin = new Padding(4, 8, 4, 8);
         _lblRamValue.Name = "_lblRamValue";
         _lblRamValue.Text = "0 MB";
+
+        _lblDbCaption.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        _lblDbCaption.AutoSize = true;
+        _lblDbCaption.Margin = new Padding(4, 8, 8, 8);
+        _lblDbCaption.Name = "_lblDbCaption";
+        _lblDbCaption.Text = "Database:";
+
+        _lblDbValue.AutoSize = true;
+        _lblDbValue.Font = BoldValueFont;
+        _lblDbValue.Margin = new Padding(4, 8, 4, 8);
+        _lblDbValue.Name = "_lblDbValue";
+        _lblDbValue.Text = "0 B";
+
+        _lblWalCaption.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        _lblWalCaption.AutoSize = true;
+        _lblWalCaption.Margin = new Padding(12, 8, 8, 8);
+        _lblWalCaption.Name = "_lblWalCaption";
+        _lblWalCaption.Text = "WAL:";
+
+        _lblWalValue.AutoSize = true;
+        _lblWalValue.Font = BoldValueFont;
+        _lblWalValue.Margin = new Padding(4, 8, 4, 8);
+        _lblWalValue.Name = "_lblWalValue";
+        _lblWalValue.Text = "0 B";
+
+        _lblShmCaption.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        _lblShmCaption.AutoSize = true;
+        _lblShmCaption.Margin = new Padding(4, 8, 8, 8);
+        _lblShmCaption.Name = "_lblShmCaption";
+        _lblShmCaption.Text = "Shared memory:";
+
+        _lblShmValue.AutoSize = true;
+        _lblShmValue.Font = BoldValueFont;
+        _lblShmValue.Margin = new Padding(4, 8, 4, 8);
+        _lblShmValue.Name = "_lblShmValue";
+        _lblShmValue.Text = "0 B";
+
+        _lblDbTotalCaption.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        _lblDbTotalCaption.AutoSize = true;
+        _lblDbTotalCaption.Margin = new Padding(12, 8, 8, 8);
+        _lblDbTotalCaption.Name = "_lblDbTotalCaption";
+        _lblDbTotalCaption.Text = "Total on disk:";
+
+        _lblDbTotalValue.AutoSize = true;
+        _lblDbTotalValue.Font = BoldValueFont;
+        _lblDbTotalValue.Margin = new Padding(4, 8, 4, 8);
+        _lblDbTotalValue.Name = "_lblDbTotalValue";
+        _lblDbTotalValue.Text = "0 B";
 
         // _tabLogs
         _tabLogs.Controls.Add(_tlpLogs);
@@ -3299,6 +3367,14 @@ partial class MainForm
     private Label _lblCpuValue;
     private Label _lblRamCaption;
     private Label _lblRamValue;
+    private Label _lblDbCaption;
+    private Label _lblDbValue;
+    private Label _lblWalCaption;
+    private Label _lblWalValue;
+    private Label _lblShmCaption;
+    private Label _lblShmValue;
+    private Label _lblDbTotalCaption;
+    private Label _lblDbTotalValue;
     private TableLayoutPanel _tlpLogs;
     private FlowLayoutPanel _flpLogsButtons;
     private ListView _lstLogs;

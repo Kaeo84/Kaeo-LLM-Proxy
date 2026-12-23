@@ -33,7 +33,7 @@ window.KaeoHelp = {
                 { label: 'Proxy', text: 'Listen address, port, running state, and version, plus the last start error when a bind failed. When the API explorer is enabled the card also links to the explorer and the OpenAPI document.' },
                 { label: 'MCP server', text: 'Running state, status text, the endpoint URL clients connect to, and the address it actually bound to, with the same explorer links when the MCP explorer is enabled. A refused bind is repeated as an error on the card.' },
                 { label: 'Web server', text: 'State, URL, listen address, and the certificate credential in use (a dash means plain HTTP).' },
-                { label: 'Performance', text: 'Process CPU, working set, Gen 2 collections, and large-object-heap size.' },
+                { label: 'Performance', text: 'Process CPU, working set, Gen 2 collections, and large-object-heap size, then the database footprint on disk: the database file, its write-ahead log, the shared-memory index over that log, and the total. The storage rows are file sizes rather than sampled metrics, so they stay correct with performance sampling switched off.' },
                 { label: 'Modules', text: 'Registered, enabled, and running counts for the imported MCP modules.' },
                 { label: 'Dashboard', text: 'Auth mode (login or open), scheme, and the database path this instance is using.' },
                 { label: 'Registration API', text: 'The document path and a link, shown only to roles that can read it and only while it is published.' }

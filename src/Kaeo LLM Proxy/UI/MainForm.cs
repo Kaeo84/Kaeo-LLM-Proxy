@@ -1028,7 +1028,45 @@ internal partial class MainForm : Form
     {
         _lblCpuValue.Text = $"{_perfService.CpuPercent:F1}%";
         _lblRamValue.Text = $"{_perfService.MemoryMb:F0} MB";
+        UpdateDatabaseStorageLabels();
     }
+
+    /// <summary>
+    /// Refreshes the database storage rows of the Process Performance group. The sizes are read
+    /// from the file system rather than sampled by <see cref="PerformanceService"/>, so they stay
+    /// correct when performance sampling is switched off; the dashboard tick keeps them moving in
+    /// that case.
+    /// </summary>
+    private void UpdateDatabaseStorageLabels()
+    {
+        DatabaseStorageInfo storage = _database.GetStorageInfo();
+
+        if (storage.IsInMemory)
+        {
+            _lblDbValue.Text = "in-memory";
+            _lblWalValue.Text = _lblShmValue.Text = _lblDbTotalValue.Text = "—";
+            return;
+        }
+
+        _lblDbValue.Text = FormatFileSize(storage.DatabaseBytes);
+        _lblWalValue.Text = FormatFileSize(storage.WalBytes);
+        _lblShmValue.Text = FormatFileSize(storage.SharedMemoryBytes);
+        _lblDbTotalValue.Text = FormatFileSize(storage.TotalBytes);
+    }
+
+    /// <summary>
+    /// File size in the largest unit that still leaves a whole number in front of the decimal. A
+    /// database runs from a few kilobytes to multiple gigabytes, so a fixed MB suffix would read as
+    /// 0.00 MB or 2048.00 MB.
+    /// </summary>
+    private static string FormatFileSize(long bytes) => bytes switch
+    {
+        < 0 => "?",
+        < 1024 => $"{bytes} B",
+        < 1024 * 1024 => $"{bytes / 1024.0:F1} KB",
+        < 1024L * 1024 * 1024 => $"{bytes / (1024.0 * 1024):F2} MB",
+        _ => $"{bytes / (1024.0 * 1024 * 1024):F2} GB",
+    };
 
     private void BtnResetStats_Click(object? sender, EventArgs e) =>
         RunOnceWhileDisabled(_btnResetStats, () =>
@@ -1830,6 +1868,10 @@ internal partial class MainForm : Form
     {
         if (_tabControl.SelectedTab == _tabLogs && _chkAutoRefresh.Checked)
             RefreshActiveLogTab();
+        // Storage sizes are file reads rather than sampled metrics, so this tick is what keeps them
+        // current when performance sampling is disabled and Sampled never fires.
+        else if (_tabControl.SelectedTab == _tabDashboard)
+            UpdateDatabaseStorageLabels();
     }
 
     private void RefreshActiveLogTab()

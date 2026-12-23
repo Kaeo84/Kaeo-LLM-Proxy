@@ -192,6 +192,54 @@ internal sealed class AppDatabase : IDisposable
     public string DatabasePath => _configuredDbPath;
 
     /// <summary>
+    /// Sizes of the database file and its two WAL sidecars.
+    /// </summary>
+    /// <remarks>
+    /// Only file metadata is read — no connection, no statement — so a dashboard may poll this on
+    /// its refresh interval without adding database work. A sidecar SQLite has not created yet
+    /// reports as zero rather than failing, and a degraded in-memory instance reports nothing.
+    /// </remarks>
+    public DatabaseStorageInfo GetStorageInfo()
+        => IsDegraded
+            ? new DatabaseStorageInfo(_configuredDbPath, 0, 0, 0, IsInMemory: true)
+            : ProbeStorageInfo(_configuredDbPath);
+
+    /// <summary>
+    /// Sizes of the database file at <paramref name="path"/> and its two WAL sidecars.
+    /// </summary>
+    /// <remarks>
+    /// Split out from <see cref="GetStorageInfo"/> so the file-name contract can be exercised
+    /// without an open database, and so a caller can size a database file it does not own.
+    /// </remarks>
+    public static DatabaseStorageInfo ProbeStorageInfo(string path)
+        => new(
+            path,
+            ProbeFileBytes(path),
+            ProbeFileBytes(path + "-wal"),
+            ProbeFileBytes(path + "-shm"),
+            IsInMemory: false);
+
+    /// <summary>
+    /// Length of <paramref name="path"/>, or zero when it cannot be read.
+    /// </summary>
+    private static long ProbeFileBytes(string path)
+    {
+        try
+        {
+            FileInfo info = new(path);
+            return info.Exists ? info.Length : 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Another instance (AllowMultipleInstances) can briefly hold a file, and the WAL
+            // sidecars are deleted and recreated by checkpoints. A size the dashboard cannot read
+            // is worth a debug line, not a broken card.
+            Log.Debug(ex, "Could not read the size of {Path}", path);
+            return 0;
+        }
+    }
+
+    /// <summary>
     /// Inserts a request log entry.
     /// If <paramref name="ex"/> is provided, the full exception detail is stored in the
     /// exceptions table and the generated id is linked back onto <paramref name="entry"/>.

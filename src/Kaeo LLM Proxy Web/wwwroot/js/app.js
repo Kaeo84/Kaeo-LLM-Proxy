@@ -466,6 +466,17 @@
         return $('<div class="kv">').append($('<span class="k">').text(k)).append($('<span class="v">').text(v));
     }
 
+    // Database files span orders of magnitude — a fresh store is a few kilobytes, a busy one is
+    // gigabytes — so a fixed MB suffix would read as 0.0 MB or 12345.6 MB. Show the largest unit
+    // that still leaves a whole number in front of the decimal.
+    function formatBytes(bytes) {
+        var n = Number(bytes) || 0;
+        var units = ['B', 'KB', 'MB', 'GB', 'TB'];
+        var unit = 0;
+        while (n >= 1024 && unit < units.length - 1) { n /= 1024; unit++; }
+        return (unit === 0 ? String(n) : n.toFixed(1)) + ' ' + units[unit];
+    }
+
     // The proxy and the MCP server listen on their own ports, so their explorers need absolute
     // URLs. A wildcard listen address means every interface; the host this page was reached on is
     // the one that will answer, so it is used instead.
@@ -618,11 +629,25 @@
         }
 
         var perf = s.performance || {};
-        $cards.append($('<div class="card">').append($('<h3>').text('Performance'))
+        var $perf = $('<div class="card">').append($('<h3>').text('Performance'))
             .append(kv('CPU', (perf.cpuPercent || 0).toFixed(1) + ' %'))
             .append(kv('Memory', (perf.memoryMb || 0).toFixed(1) + ' MB'))
             .append(kv('GC gen2', fmt(perf.gen2Collections)))
-            .append(kv('Large object heap', (perf.lohMb || 0).toFixed(1) + ' MB')));
+            .append(kv('Large object heap', (perf.lohMb || 0).toFixed(1) + ' MB'));
+
+        // Storage is the SQLite file set on disk: the database itself, the write-ahead log holding
+        // rows not yet checkpointed back in, and the small shared-memory index over that log. The
+        // WAL comes and goes with checkpoints, so a zero there is normal, not a missing file.
+        var storage = perf.storage || {};
+        if (storage.isInMemory) {
+            $perf.append(kv('Database storage', 'in-memory (no files)'));
+        } else if (storage.databaseBytes !== undefined) {
+            $perf.append(kv('Database file', formatBytes(storage.databaseBytes)))
+                .append(kv('Write-ahead log', formatBytes(storage.walBytes)))
+                .append(kv('Shared memory', formatBytes(storage.sharedMemoryBytes)))
+                .append(kv('Total on disk', formatBytes(storage.totalBytes)));
+        }
+        $cards.append($perf);
 
         var enabled = (s.modules || []).filter(function (m) { return m.isEnabled; }).length;
         var running = (s.modules || []).filter(function (m) { return m.isRunning; }).length;

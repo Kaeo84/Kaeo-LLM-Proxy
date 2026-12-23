@@ -43,6 +43,42 @@ public sealed class WebDashboardEndpointTests
     }
 
     /// <summary>
+    /// The Performance card reports the database footprint, so the payload has to carry all three
+    /// SQLite files. The browser reads camelCase names, and a sidecar that was never probed would
+    /// silently read as a permanent zero on the card.
+    /// </summary>
+    [Fact]
+    public async Task Status_ReportsTheDatabaseStorageFootprint()
+    {
+        await using Bundle b = await CreateBundleAsync();
+        for (int i = 0; i < 200; i++)
+        {
+            b.Database.Insert(new RequestLog
+            {
+                Timestamp = new DateTime(2026, 3, 4, 12, 0, 0, DateTimeKind.Local).AddSeconds(i),
+                Method = "POST",
+                OllamaPath = $"/api/chat/{i}",
+                StatusCode = 200,
+                Status = RequestStatus.Success,
+            });
+        }
+
+        using JsonDocument doc = JsonDocument.Parse(await b.Client.GetStringAsync("/api/status"));
+        JsonElement storage = doc.RootElement.GetProperty("performance").GetProperty("storage");
+
+        Assert.False(storage.GetProperty("isInMemory").GetBoolean());
+        Assert.Equal(b.DbPath, storage.GetProperty("databasePath").GetString());
+        Assert.Equal(new FileInfo(b.DbPath).Length, storage.GetProperty("databaseBytes").GetInt64());
+        Assert.True(storage.GetProperty("walBytes").GetInt64() > 0, "the write-ahead log should be reported");
+        Assert.True(storage.GetProperty("sharedMemoryBytes").GetInt64() > 0, "the shared-memory index should be reported");
+        Assert.Equal(
+            storage.GetProperty("databaseBytes").GetInt64()
+                + storage.GetProperty("walBytes").GetInt64()
+                + storage.GetProperty("sharedMemoryBytes").GetInt64(),
+            storage.GetProperty("totalBytes").GetInt64());
+    }
+
+    /// <summary>
     /// A loopback bind is reported as "localhost" so the URL handed to the browser (tray menu,
     /// Windows dashboard tab) is always clickable; a wildcard bind collapses the same way.
     /// </summary>

@@ -149,6 +149,9 @@ internal static partial class DashboardEndpoints
                 memoryMb = Math.Round(controller.PerfService.MemoryMb, 1),
                 gen2Collections = controller.PerfService.Gen2Collections,
                 lohMb = Math.Round(controller.PerfService.LohMb, 1),
+                // File sizes rather than sampled metrics, so the storage rows still read correctly
+                // when performance sampling is disabled.
+                storage = controller.Database.GetStorageInfo(),
             },
             // Which database this instance is actually writing to. Each build output resolves its
             // own file, so two launches (or a portable copy) can silently diverge — surfacing the
