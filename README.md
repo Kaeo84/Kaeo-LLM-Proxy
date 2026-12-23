@@ -597,6 +597,31 @@ Authentication is a bearer token: either the configured shared credential or any
 user holds the MCP grant (see [User Grants](#user-grants-models-and-mcp)). Only `/health` is open.
 Per-module grants narrow which tools that key can see and call.
 
+### Exposing the MCP server on the network
+
+The **MCP** tab's *Listen address* defaults to `localhost`, so only the machine running the proxy can
+reach the endpoint. Set it to `0.0.0.0` to listen on every interface, or to one specific IP to bind a
+single adapter. A running server restarts itself to apply the change, and **Restart** on the Dashboard
+re-attempts the bind without touching the proxy or the web server.
+
+Two things outside the app decide whether a wider bind is actually reachable:
+
+- **Windows needs permission to reserve the URL.** `http.sys` refuses a non-localhost prefix for a
+  normal user, and the MCP tab then reports `Could not bind the MCP server to http://+:8388/ (Access
+  is denied., error code 5)`. Either run the proxy elevated, or make the reservation once as
+  administrator: `netsh http add urlacl url=http://+:8388/ user="DOMAIN\user"`.
+- **The firewall must allow the port.** An inbound rule for the MCP port is required for clients on
+  other machines; the app does not create one.
+
+The endpoint URL deliberately keeps showing `http://localhost:8388/mcp` for a wildcard bind — that is
+the address a local client uses. The **Listen** row on the MCP and Dashboard cards reports the address
+that was really bound.
+
+Browser clients (the Scalar GUI, or a web MCP client) are held to the MCP spec's origin rules: a
+loopback bind accepts loopback origins only, and an exposed bind accepts a request only when its
+`Origin` names the same host and port the client actually addressed. Non-browser MCP clients send no
+`Origin` and are unaffected.
+
 Built-in and module-provided tools:
 
 | Module | Tools | What it does |

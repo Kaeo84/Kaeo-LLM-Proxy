@@ -502,7 +502,9 @@ internal partial class MainForm : Form
 
         _btnDashMcpStart.Enabled = !running && !_mcpDashOperationInProgress;
         _btnDashMcpStop.Enabled = running && !_mcpDashOperationInProgress;
-        _btnDashMcpRestart.Enabled = running && !_mcpDashOperationInProgress;
+        // Restart stays enabled while stopped: a refused bind leaves the server not running, and
+        // retrying the bind is exactly what a stopped-but-enabled server needs.
+        _btnDashMcpRestart.Enabled = !_mcpDashOperationInProgress;
     }
 
     /// <summary>

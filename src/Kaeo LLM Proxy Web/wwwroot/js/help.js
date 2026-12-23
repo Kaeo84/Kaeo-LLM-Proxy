@@ -31,7 +31,7 @@ window.KaeoHelp = {
             summary: 'Six cards: proxy, MCP server, web server, performance, modules, and dashboard identity, plus a Registration API card when that document is published. The card set refreshes every three seconds while the tab is open.',
             items: [
                 { label: 'Proxy', text: 'Listen address, port, running state, and version, plus the last start error when a bind failed. When the API explorer is enabled the card also links to the explorer and the OpenAPI document.' },
-                { label: 'MCP server', text: 'Running state, status text, and the endpoint URL clients connect to, with the same explorer links when the MCP explorer is enabled.' },
+                { label: 'MCP server', text: 'Running state, status text, the endpoint URL clients connect to, and the address it actually bound to, with the same explorer links when the MCP explorer is enabled. A refused bind is repeated as an error on the card.' },
                 { label: 'Web server', text: 'State, URL, listen address, and the certificate credential in use (a dash means plain HTTP).' },
                 { label: 'Performance', text: 'Process CPU, working set, Gen 2 collections, and large-object-heap size.' },
                 { label: 'Modules', text: 'Registered, enabled, and running counts for the imported MCP modules.' },
@@ -47,7 +47,7 @@ window.KaeoHelp = {
             summary: 'Start, Stop, and Restart for the proxy, the MCP server, and the web server, from the Dashboard cards.',
             items: [
                 { label: 'Proxy', text: 'Start binds the listen address, Stop drains in-flight requests and closes it, Restart rebinds without leaving the page.' },
-                { label: 'MCP server', text: 'The same three buttons for the MCP listener on its own port.' },
+                { label: 'MCP server', text: 'The same three buttons for the MCP listener on its own port. Restart stays available while the server is stopped, so a refused bind can be retried without restarting the proxy or the web server.' },
                 { label: 'Web server', text: 'Stop asks for confirmation first because it disconnects this page; restart it afterwards from the Windows app or the headless console.' }
             ],
             note: 'Stop never changes the Enabled setting, so the next proxy start brings the component back.'
@@ -259,9 +259,12 @@ window.KaeoHelp = {
             summary: 'The built-in Model Context Protocol server and the tools it currently exposes.',
             items: [
                 { label: 'Server', text: 'State, endpoint, listen address, API explorer on or off, auth credential name, and the request/response detail collection flags.' },
+                { label: 'Listen address', text: 'localhost binds the local machine only. 0.0.0.0 listens on every interface and a specific IP binds that one adapter. A running server restarts itself to apply the change, and the saved address is what the settings dialog reopens with even while the server is stopped.' },
+                { label: 'Reaching it from another machine', text: 'On Windows a non-localhost bind needs the app to run elevated, or a one-time reservation made as administrator: netsh http add urlacl url=http://+:8388/ user="DOMAIN\\user". A Windows Firewall inbound rule for the MCP port is also needed; the app does not create one.' },
+                { label: 'Browser clients', text: 'A loopback bind accepts loopback origins only. An exposed bind accepts a request when its Origin names the same host and port you addressed, so the Scalar explorer works from another machine while DNS rebinding stays blocked. Non-browser MCP clients send no Origin and are unaffected.' },
                 { label: 'Tools', text: 'Every tool currently exposed, with the registry id of the module that contributed it.' }
             ],
-            note: 'MCP clients authenticate with a proxy API key or the shared bearer credential. A key whose user lacks MCP access gets 403.',
+            note: 'MCP clients authenticate with a proxy API key or the shared bearer credential. A key whose user lacks MCP access gets 403. The endpoint URL keeps showing localhost for a wildcard bind — the Listen row shows the address really bound.',
             links: [
                 { explorer: 'mcp', path: '/scalar', text: 'MCP API explorer (Scalar)' },
                 { explorer: 'mcp', path: '/openapi/v1/openapi.json', text: 'MCP OpenAPI document' }
@@ -305,6 +308,8 @@ window.KaeoHelp = {
                 { label: '403 from the proxy', text: 'The user\u2019s model or MCP grant does not cover the request.' },
                 { label: '401 from the dashboard', text: 'The session expired, or the account was disabled, had its password changed, or had dashboard login turned off.' },
                 { label: 'A client does not offer a model', text: 'It is disabled or hidden on the Models tab.' },
+                { label: 'MCP server will not start on 0.0.0.0', text: 'Access is denied, error code 5 means Windows refused the URL prefix. Run the app elevated or reserve it once as administrator: netsh http add urlacl url=http://+:8388/ user="DOMAIN\\user". The reason is shown on the MCP card.' },
+                { label: 'MCP reachable locally but not from another machine', text: 'Check the MCP card shows the address you saved, then open the MCP port in Windows Firewall. A browser that loads the page but fails every request is being refused by the origin check — reach it by the same host name and port the page was opened with.' },
                 { label: 'A stream hangs', text: 'Open the Live streams panel (Admin) and check the upstream frame count and captured tails.' }
             ],
             note: 'The Sys Log tab (Admin) carries the application log with the full error text behind most failures.'
