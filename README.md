@@ -362,6 +362,31 @@ keeps a fleet of mappings on one rotating secret instead of N copies of it.
   add, edit, and delete entries; the name is the contract, so a rename is a breaking change for
   every consumer and the GUI warns before doing it.
 
+### Chaining another Kaeo proxy
+
+A Kaeo proxy is an ordinary upstream: point a mapping at the other instance's base URL, leave
+**Upstream type** on `OpenAI`, and store the key that instance issued in the credential store as the
+mapping's `CredentialName`. The name sent upstream is the mapping's **Model name**, not the local
+**Proxy name**, so the far proxy must recognise it — set **Model name** to the far proxy's name and
+give **Proxy name** whatever you want callers here to type.
+
+What the far proxy then receives follows three rules:
+
+- **The mapping's credential always wins.** If the mapping names a credential, that bearer token is
+  what leaves this proxy; a key the caller presented is never sent in its place. A `kaeo-…` key is a
+  perfectly good credential here — the prefix only disqualifies a key as a *caller's* token.
+- **No credential means no key, unless you opt in.** A credential-less mapping to a non-loopback
+  upstream forwards no `Authorization` header until **Forward client authorization** is ticked.
+  Ticking it relays the caller's header verbatim, including a `kaeo-…` key, which is how you chain a
+  proxy that authenticates the same key on both ends. Loopback upstreams need neither a credential
+  nor the tick.
+- **A caller's `kaeo-…` key is not relayed by default**, on either `Authorization` or `x-api-key`,
+  because it is a credential for *this* proxy. `x-api-key` is scrubbed even when the mapping has its
+  own credential, since the proxy only ever writes the bearer header.
+
+Discovery works across the chain too: **Auto-managed by upstream** reads the far proxy's
+`/v1/models`, so models it exposes register here automatically.
+
 ## Auto-Managed Models (Upstream Discovery)
 
 A machine that can run several models does not need several hand-written mappings. Tick

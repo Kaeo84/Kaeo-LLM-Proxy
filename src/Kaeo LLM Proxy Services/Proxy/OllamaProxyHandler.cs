@@ -1499,14 +1499,19 @@ internal sealed partial class OllamaProxyHandler(AppSettings settings, Statistic
     /// Runs after <see cref="ApplyApiKey"/> rather than inside the inbound header-copy loop, because
     /// that loop runs before the model name is parsed and the mapping is resolved: the decision needs
     /// the base URL the request is actually going to, and the header copy does not have it yet. A
-    /// mapping that supplies its own credential has already had its header replaced above, so this only
-    /// ever sees the client's own token on credential-less mappings â€” exactly the case the
-    /// <see cref="ModelMapping.ForwardClientAuthorization"/> flag exists to gate.
+    /// mapping that supplies its own credential has already had its header replaced above, so the
+    /// bearer token it carries is the operator's configured upstream key and is left alone.
     /// <para>
-    /// Loopback is allowed through without the flag so the long-standing behaviour of a local proxy
-    /// serving a local llama.cpp server is unchanged: the token never leaves the machine. Anything
-    /// else is a third-party host and needs the explicit opt-in, because a listener bound to
-    /// <c>0.0.0.0</c> or a NIC IP turns "whatever the client sent" into an exfiltration primitive.
+    /// Otherwise the caller's token is relayed only when <see cref="ModelMapping.ForwardClientAuthorization"/>
+    /// opted in, or when the upstream is loopback so the token never leaves the machine — the
+    /// long-standing behaviour of a local proxy serving a local llama.cpp server. Anything else is a
+    /// third-party host and needs the explicit opt-in, because a listener bound to <c>0.0.0.0</c> or
+    /// a NIC IP turns "whatever the client sent" into an exfiltration primitive.
+    /// </para>
+    /// <para>
+    /// A Kaeo-issued key (<c>kaeo-</c>) is a credential for this proxy, so it is withheld from a
+    /// third-party upstream even on loopback. The opt-in overrides that too: one key trusted by both
+    /// ends is a legitimate way to chain two Kaeo proxies together.
     /// </para>
     /// </remarks>
     private static void StripUnoptedClientAuthorization(HttpRequestMessage request, ModelMapping mapping, string? apiKey)
@@ -1514,28 +1519,45 @@ internal sealed partial class OllamaProxyHandler(AppSettings settings, Statistic
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(mapping);
 
-        // A Kaeo proxy API key is a credential for THIS proxy only — it must never be relayed to
-        // an upstream, regardless of mapping flags. Recognized by its distinctive "kaeo-" prefix
-        // so a mapping's own credential (already applied by ApplyApiKey) is never touched.
-        StripKaeoClientCredentials(request);
+        // ApplyApiKey has already replaced Authorization with the mapping's own credential when one
+        // is configured, so a "kaeo-" value on that header is then the operator's upstream key —
+        // exactly how a chained Kaeo proxy upstream gets authenticated — and must survive.
+        bool mappingSuppliesCredential = !string.IsNullOrWhiteSpace(apiKey);
 
-        // A mapping with its own credential (apiKey non-null) has already had its Authorization
-        // header set by ApplyApiKey above. Removing it here would defeat the configured credential
-        // and force every mapping with a key to also check ForwardClientAuthorization â€” a checkbox
-        // that is about relaying the *client's* token, not the mapping's own.
-        if (!string.IsNullOrWhiteSpace(apiKey))
+        // A Kaeo proxy API key is a credential for THIS proxy, so by default it is never relayed
+        // onward. The exception is the explicit opt-in: ticking ForwardClientAuthorization says
+        // "send the caller's Authorization upstream", and one key trusted by both proxies is a
+        // legitimate way to chain them. x-api-key is always scrubbed, because ApplyApiKey never
+        // writes it, so a Kaeo key on that header is always the caller's.
+        bool relayCallerToken = mappingSuppliesCredential || mapping.ForwardClientAuthorization;
+
+        StripKaeoClientCredentials(request, stripAuthorization: !relayCallerToken);
+
+        if (relayCallerToken)
             return;
 
-        if (mapping.ForwardClientAuthorization || NetworkingHelpers.IsLoopbackHost(mapping.UpstreamUrl))
+        // Loopback needs no opt-in: the token never leaves the machine, which keeps the
+        // long-standing behaviour of a local proxy serving a local llama.cpp server intact.
+        if (NetworkingHelpers.IsLoopbackHost(mapping.UpstreamUrl))
             return;
 
         request.Headers.Remove(HttpHeaderNames.Authorization);
     }
 
-    /// <summary>Removes any header whose value is a Kaeo proxy API key ("kaeo-…" token).</summary>
-    private static void StripKaeoClientCredentials(HttpRequestMessage request)
+    /// <summary>
+    /// Removes any header whose value is a Kaeo proxy API key ("kaeo-…" token).
+    /// </summary>
+    /// <param name="stripAuthorization">
+    /// <see langword="false"/> when the <c>Authorization</c> header is already the value the
+    /// operator meant to send: either <see cref="ApplyApiKey"/> replaced it with the mapping's own
+    /// credential, or <see cref="ModelMapping.ForwardClientAuthorization"/> opted into relaying the
+    /// caller's token verbatim. A Kaeo-prefixed value then survives — it is how a chained Kaeo proxy
+    /// upstream is authenticated. <c>x-api-key</c> is inspected either way, since
+    /// <see cref="ApplyApiKey"/> never writes it.
+    /// </param>
+    private static void StripKaeoClientCredentials(HttpRequestMessage request, bool stripAuthorization = true)
     {
-        if (request.Headers.TryGetValues(HttpHeaderNames.Authorization, out IEnumerable<string>? authValues))
+        if (stripAuthorization && request.Headers.TryGetValues(HttpHeaderNames.Authorization, out IEnumerable<string>? authValues))
         {
             foreach (string value in authValues)
             {

@@ -1915,7 +1915,7 @@
 
         (base.capabilities || []).forEach(function (t) { capAddRow(t, true); });
         var $enableApiTranslation = boolField($shaping, 'Enable API translation', base.enableApiTranslation, true, 'Translate between client wire formats (OpenAI ↔ Ollama ↔ Anthropic) and the upstream.');
-        var $forwardClientAuthorization = boolField($shaping, 'Forward client authorization', base.forwardClientAuthorization, false, 'Pass the client\'s own Authorization header upstream instead of the stored credential.');
+        var $forwardClientAuthorization = boolField($shaping, 'Forward client authorization', base.forwardClientAuthorization, false, 'Relay the caller\'s own Authorization header upstream. A stored credential on this mapping still wins; check this to chain an upstream (e.g. another proxy) that authenticates the caller\'s own key.');
         var $enableCopilotCompatibility = boolField($shaping, 'Copilot compatibility', base.enableCopilotCompatibility, true, 'Apply GitHub Copilot-specific request compatibility fixes.');
         var $enableIncludeUsage = boolField($shaping, 'Inject include_usage', base.enableIncludeUsage, false, 'Add stream_options.include_usage:true to the upstream request so it reports real token counts. The global setting on the Settings tab enables this for every model.');
 

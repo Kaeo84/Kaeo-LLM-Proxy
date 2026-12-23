@@ -14,9 +14,10 @@ namespace Kaeo.LlmProxy.Tests;
 
 /// <summary>
 /// HTTP-level tests for the proxy access gate: RequireApiKey enforcement, open-mode behavior,
-/// per-key model restrictions on chat/discovery endpoints, and the guarantee that a Kaeo client
-/// key is never relayed to the upstream. Uses the real HttpListener pipeline against a stub
-/// upstream, mirroring <see cref="E2EProxyIntegrationTests"/>.
+/// per-key model restrictions on chat/discovery endpoints, and which credential actually reaches
+/// the upstream — a mapping's own key (including a Kaeo key, for a chained proxy), the caller's
+/// key when the mapping opted into relaying it, or neither. Uses the real HttpListener pipeline
+/// against a stub upstream, mirroring <see cref="E2EProxyIntegrationTests"/>.
 /// </summary>
 [Collection("AppLogger")]
 public sealed class ProxyAccessGateTests : IAsyncDisposable
@@ -384,6 +385,97 @@ public sealed class ProxyAccessGateTests : IAsyncDisposable
         Assert.Equal(user.Id, userId);
     }
 
+    // ── Outbound credential relay (proxy chained behind proxy) ───────────────────
+
+    /// <summary>
+    /// A Kaeo proxy sitting upstream of this one is authenticated by a key that key generation
+    /// hands out, which always starts with <c>kaeo-</c>. Storing that key as the mapping's own
+    /// credential is therefore the normal way to chain two proxies, so it must reach the upstream
+    /// intact — the client-credential scrub must not mistake it for a client token.
+    /// </summary>
+    [Theory]
+    [InlineData("/v1/chat/completions")]
+    [InlineData("/api/chat")]
+    public async Task MappingCredential_WithKaeoPrefix_IsRelayedUpstream(string path)
+    {
+        string chainedKey = "kaeo-" + new string('a', 48);
+        GiveMappingCredential("alpha", "unit2", chainedKey);
+
+        HttpResponseMessage response = await _client.SendAsync(
+            Request(HttpMethod.Post, path, body: ChatBody("alpha")));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("Bearer " + chainedKey, _upstream.LastAuthorization);
+    }
+
+    /// <summary>
+    /// The mapping's configured credential always replaces whatever the caller presented, so a
+    /// client key can never shadow it in either direction.
+    /// </summary>
+    [Fact]
+    public async Task MappingCredential_ReplacesClientSuppliedKaeoKey()
+    {
+        GiveMappingCredential("alpha", "unit2", "sk-configured-upstream-key");
+        _settings.ProxySecurity.RequireApiKey = true;
+        string clientKey = CreateKey(["alpha"]);
+
+        HttpResponseMessage response = await _client.SendAsync(
+            Request(HttpMethod.Post, "/v1/chat/completions", clientKey, ChatBody("alpha")));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("Bearer sk-configured-upstream-key", _upstream.LastAuthorization);
+        Assert.DoesNotContain(clientKey, _upstream.LastAuthorization);
+    }
+
+    /// <summary>
+    /// The proxy only ever writes the bearer header, so <c>x-api-key</c> is always the caller's.
+    /// A Kaeo key arriving on it must still be scrubbed even when the mapping has its own
+    /// credential, which is the header the scrub is now permitted to skip.
+    /// </summary>
+    [Fact]
+    public async Task ClientKaeoKey_OnXApiKey_IsStillStrippedWhenMappingHasItsOwnCredential()
+    {
+        GiveMappingCredential("alpha", "unit2", "sk-configured-upstream-key");
+
+        HttpRequestMessage request = Request(HttpMethod.Post, "/v1/chat/completions", body: ChatBody("alpha"));
+        request.Headers.TryAddWithoutValidation("x-api-key", "kaeo-" + new string('b', 48));
+        HttpResponseMessage response = await _client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.DoesNotContain("kaeo-", _upstream.LastApiKeyHeader ?? "");
+        Assert.Equal("Bearer sk-configured-upstream-key", _upstream.LastAuthorization);
+    }
+
+    /// <summary>
+    /// Ticking <c>ForwardClientAuthorization</c> is the operator saying "send the caller's
+    /// Authorization upstream", and that opt-in outranks the Kaeo-key scrub: one key trusted by both
+    /// proxies is an ordinary way to chain them, so the far proxy has to receive it. Without the
+    /// tick the same key stays behind, as the relay tests above assert.
+    /// </summary>
+    [Fact]
+    public async Task ForwardClientAuthorization_RelayCallerKaeoKeyUpstream()
+    {
+        _settings.ProxySecurity.RequireApiKey = true;
+        string clientKey = CreateKey(["alpha"]);
+        _settings.ModelMappings.Single(m => m.ProxyName == "alpha").ForwardClientAuthorization = true;
+
+        HttpResponseMessage response = await _client.SendAsync(
+            Request(HttpMethod.Post, "/v1/chat/completions", clientKey, ChatBody("alpha")));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("Bearer " + clientKey, _upstream.LastAuthorization);
+    }
+
+    /// <summary>
+    /// Points a mapping at a stored credential. Settings are per test instance, so mutating them
+    /// cannot leak into another test.
+    /// </summary>
+    private void GiveMappingCredential(string proxyName, string credentialName, string secret)
+    {
+        _settings.Credentials.Add(new StoredCredential { Name = credentialName, Secret = secret });
+        _settings.ModelMappings.Single(m => m.ProxyName == proxyName).CredentialName = credentialName;
+    }
+
     private static int GetFreePort()
     {
         TcpListener probe = new(IPAddress.Loopback, 0);
@@ -399,9 +491,14 @@ public sealed class ProxyAccessGateTests : IAsyncDisposable
         private readonly HttpListener _listener;
         private readonly CancellationTokenSource _cts = new();
         private volatile string? _lastAuthorization;
+        private volatile string? _lastApiKeyHeader;
         private int _requestCount;
 
         public string? LastAuthorization => _lastAuthorization;
+
+        /// <summary>The <c>x-api-key</c> header seen on the most recent request, if any.</summary>
+        public string? LastApiKeyHeader => _lastApiKeyHeader;
+
         public int RequestCount => Volatile.Read(ref _requestCount);
 
         private StubUpstream(int port)
@@ -442,6 +539,7 @@ public sealed class ProxyAccessGateTests : IAsyncDisposable
             {
                 Interlocked.Increment(ref _requestCount);
                 _lastAuthorization = ctx.Request.Headers["Authorization"];
+                _lastApiKeyHeader = ctx.Request.Headers["x-api-key"];
                 using (StreamReader reader = new(ctx.Request.InputStream, Encoding.UTF8))
                     await reader.ReadToEndAsync();
 

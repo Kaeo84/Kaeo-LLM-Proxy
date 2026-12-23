@@ -1236,10 +1236,12 @@ internal sealed class ModelMappingDialog : Form
         _toolTip.SetToolTip(
             _chkForwardClientAuthorization,
             "OpenAI-compatible clients send their own bearer token in the Authorization header.\n"
-            + "Unchecked (default) - that header is dropped before the request leaves this process,\n"
-            + "so a mapping pointing at a third-party base URL never receives a caller's credential.\n"
+            + "Unchecked (default) - that header is dropped before the request leaves this process\n"
+            + "for a non-loopback upstream, so a mapping pointing at a third-party base URL never\n"
+            + "receives a caller's credential. A loopback upstream is exempt: the token stays local.\n"
             + "Checked - the client's header is relayed, for upstreams that expect the caller's own\n"
-            + "key (e.g. a client-supplied subscription credential).\n\n"
+            + "key (e.g. a client-supplied subscription credential, or another Kaeo proxy that\n"
+            + "authenticates the same key).\n\n"
             + "A mapping with its own configured credential is unaffected either way: its key always\n"
             + "wins, so a correctly configured upstream is never shadowed by a client token.");
 
