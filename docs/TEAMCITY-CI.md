@@ -145,6 +145,11 @@ requires a Linux agent advertising `container=podman`; without that capability t
 simply is not scheduled rather than failing on a machine that cannot run containers. See
 [`ci/agent/README.md`](../ci/agent/README.md) for wiring the agent up.
 
+The dependency sets `take-started-build-with-same-revisions=true` so the image build reuses
+the `Build (Linux)` run its own VCS trigger already started. Left at the default `false`,
+the image chain starts a *second* `Build (Linux)` at the same revision and every push pays
+for the cross-platform compile twice.
+
 ### Gotchas found while building the image
 
 - **A `finishBuild` trigger created over REST never fires, and never says so.** The

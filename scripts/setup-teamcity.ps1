@@ -471,19 +471,24 @@ else {
 		properties = @{ property = @(@{ name = 'quietPeriod'; value = '0' }) }
 	} | ConvertTo-Json -Depth 6) | Out-Null
 
+	# The endpoint wants a 'snapshot_dependency' type with a kebab-case 'source-buildType' child
+	# element; the camelCase element and a same-named property are both rejected. TeamCity fills
+	# in the rest, including run-build-if-dependency-failed=MAKE_FAILED_TO_START, which is what
+	# stops a commit that does not compile from getting an image.
 	$snapDeps = Invoke-TcRest -Method Get -Path "/buildTypes/id:$cid/snapshot-dependencies"
-	if (@($snapDeps.'snapshot-dependency') | Where-Object { $_.id -eq $linuxBtId }) {
-		Write-Host "Snapshot dependency on $linuxBtId already present."
-	}
-	else {
-		# The endpoint wants a 'snapshot_dependency' type with a kebab-case 'source-buildType'
-		# child element; the camelCase element and a same-named property are both rejected.
-		# TeamCity fills in the rest, including run-build-if-dependency-failed=MAKE_FAILED_TO_START.
+	if (-not (@($snapDeps.'snapshot-dependency') | Where-Object { $_.id -eq $linuxBtId })) {
 		Invoke-TcRest -Method Post -Path "/buildTypes/id:$cid/snapshot-dependencies" `
 			-ContentType 'application/xml' -Accept 'application/xml' `
 			-Body ('<snapshot-dependency type="snapshot_dependency"><source-buildType id="' + $linuxBtId + '"/></snapshot-dependency>') | Out-Null
 		Write-Host "Snapshot dependency on $linuxBtId added."
 	}
+	# Reuse an already-started Build (Linux) at the same revision. Without it the image build's
+	# chain starts a *second* Build (Linux) alongside the one its own VCS trigger already kicked
+	# off, so every push pays for the cross-platform compile twice. Note the locator dimension on
+	# this endpoint is 'buildType'; 'id' is rejected.
+	Invoke-TcRest -Method Put -Path "/buildTypes/id:$cid/snapshot-dependencies/buildType:$linuxBtId" `
+		-ContentType 'application/xml' -Accept 'application/xml' `
+		-Body ('<snapshot-dependency type="snapshot_dependency"><properties count="1"><property name="take-started-build-with-same-revisions" value="true"/></properties><source-buildType id="' + $linuxBtId + '"/></snapshot-dependency>') | Out-Null
 
 	# 6e. Agent requirements: Linux, and an agent that actually has a container engine. The two
 	#     Linux agents are themselves containers whose engine lives on the host, and they publish
