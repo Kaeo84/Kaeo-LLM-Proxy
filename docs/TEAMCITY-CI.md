@@ -150,6 +150,10 @@ the `Build (Linux)` run its own VCS trigger already started. Left at the default
 the image chain starts a *second* `Build (Linux)` at the same revision and every push pays
 for the cross-platform compile twice.
 
+Verified on the live server: one push produced exactly one `Build (Linux)` and one
+`Container Image`, the latter with no `user` trigger on it. Before the fix, ten consecutive
+image builds all reported `triggered type="user"`.
+
 ### Gotchas found while building the image
 
 - **A `finishBuild` trigger created over REST never fires, and never says so.** The
