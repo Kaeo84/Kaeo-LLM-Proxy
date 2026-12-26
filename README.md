@@ -62,6 +62,10 @@ what sits behind that port is now configurable, multi-protocol, and auditable.
 - User administration with name, email, notes, and multiple roles per user
 - Per-user API keys — create, delete, regenerate, and (Admin only) reveal; masked by default
 - Per-user model grants and per-user MCP tool grants; Admin always gets everything
+- **Profile page** — every signed-in user edits their own name, email, and password, and sees their
+  own roles and grants read-only
+- **Self-service API keys** — an optional role lets users mint, renew, and delete their own
+  time-limited keys; keys nobody uses are collected automatically
 - Dashboard login with optional HTTPS served from a certificate in the credential store
 
 **Operations**
@@ -541,6 +545,9 @@ a user can be, say, *User Admin* plus *Dashboard Read Only*:
   account's API key. Grants no dashboard tabs.
 - **Registration Read-Write** — Registration Read Only plus registering, updating, and removing
   models and running a discovery scan. Grants no dashboard tabs.
+- **Self-Service Tokens** — the **Profile** page's *My API keys* section, so a user can mint, renew,
+  and delete their own time-limited keys. Grants no dashboard tabs on its own, and never lets anyone
+  reveal a key. See [Profile Page and Self-Service API Keys](#profile-page-and-self-service-api-keys).
 
 Admin always holds every permission, and a user with no valid role has no dashboard access at all
 rather than falling back to Read Only. The **Sys Log** tab, the live stream panes, and the
@@ -669,7 +676,11 @@ behind a **3-dot overflow menu** so the card stays readable however many keys it
 
 - **Reveal key** — shows the stored key, masked until you ask for it, with one-click copy.
 - **Regenerate key** (web: *Regen* in the same menu) — issues a new secret in place. The label and
-  the user's grants survive; the previous key stops working immediately.
+  the user's grants survive; the previous key stops working immediately. Any lifetime the key
+  already had is carried over.
+- **Key expiry** — when creating a key the web **Users** tab offers an optional *Valid for (days)*
+  box. Leave it blank for a key that never expires; administrators are not bound by the
+  self-service ceiling described below.
 
 Users without the User Admin role (and Read Only accounts) cannot reveal or regenerate anything.
 Keys created before this feature have no stored secret, so revealing one offers to regenerate it
@@ -687,6 +698,59 @@ credentials and session cookies are not sent over untrusted HTTP networks.
 dashboard group; web: Settings → Web dashboard) turns the sign-in requirement off. It applies
 immediately, and while it is off **anyone who can reach the dashboard has full Admin access** —
 only use it on a trusted, isolated network.
+
+## Profile Page and Self-Service API Keys
+
+Every signed-in user gets a **Profile** button (web dashboard: top-right, next to the theme toggle)
+that opens a page showing and editing **only their own record**. It is reachable by any account that
+can sign in — it needs no dashboard role, because there is nothing on it belonging to anybody else.
+
+- **Your details** — display name and email address are editable. The **dashboard username is shown
+  but never changeable**; it is what the user signs in with and what the request log attributes
+  traffic to.
+- **Change password** — *New password*, *Confirm new password*, then *Current password*. The current
+  password is verified before anything is written. Each field has a **Show** toggle so a mistyped
+  value can be inspected, and a rejected change leaves all three inputs exactly as typed — only a
+  successful change clears them. Changing your password keeps you signed in.
+- **Your access** — read-only tables of your roles, your allowed models, and your MCP module access,
+  rendered as disabled checkboxes so nothing can be toggled. A section you have no access of is
+  omitted entirely, header included.
+
+### Self-service keys
+
+The **Self-Service Tokens** role adds a *My API keys* section to the same page:
+
+- **New API key** — a label plus a lifetime in days. The plaintext is shown **once**, at the moment
+  of creation, exactly as in the Users tab.
+- **Renew** — issues brand-new key material for the same label and resets the clock. The old secret
+  stops working immediately, and because the secret is new it has to be shown again.
+- **Delete** — removes the key. Only the caller's own keys are ever addressable through these
+  endpoints; another user's key id is refused.
+
+The guardrails that make this safe to hand to non-administrators:
+
+- **Lifetime ceiling** — *Settings → Proxy access security → Max self-service key lifetime (days)*,
+  default **120**. A requested lifetime above the ceiling is clamped to it. Administrator-created
+  keys are not bound by it and default to never expiring.
+- **No unmasking** — there is no reveal route on the profile surface at all. Reveal lives solely at
+  the Users tab, behind the **User Admin** role. A self-service user can create and destroy keys but
+  can never read back one that already exists.
+- **Expiry is enforced at authentication, not by deletion** — an expired key stops authenticating
+  but stays in the list so it can be renewed. Both the fresh lookup and the authentication cache
+  reject it, and the rejection is cached so it does not flip back on the next request.
+- **Unused keys are collected** — *Settings → Proxy access security → Delete keys unused for (days)*,
+  default **30**. A key that has not authenticated a request for that long is deleted, measured from
+  last use or — for a key that was minted and never presented — from its creation time. The deletion
+  is written to the **Sys Log** at Information level with the count and the cutoff, so "why did my
+  key disappear" has an answer without enabling debug logging. Set **0** to disable the sweep. This
+  applies to every key, including administrators'.
+
+Model and MCP reach always comes from the **user**, never from the key, so a key a user mints for
+themselves can never out-earn their own grants. Revoking a user or narrowing their grants has the
+same immediate effect on self-issued keys as on administrator-issued ones.
+
+The Profile page is a **web dashboard** surface; the Windows app continues to manage users and keys
+from its Users tab.
 
 ## HTTPS Certificate and Web Server Control
 
