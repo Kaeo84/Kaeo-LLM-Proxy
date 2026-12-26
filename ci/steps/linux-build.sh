@@ -65,6 +65,7 @@ for module in \
 	"src/Kaeo LLM Proxy Module Code Vector Store/Kaeo LLM Proxy Module Code Vector Store.csproj" \
 	"src/Kaeo LLM Proxy Module SSH/Kaeo LLM Proxy Module SSH.csproj" \
 	"src/Kaeo LLM Proxy Module TeamCity/Kaeo LLM Proxy Module TeamCity.csproj" \
+	"src/Kaeo LLM Proxy Module Web Browsing/Kaeo LLM Proxy Module Web Browsing.csproj" \
 	"src/Kaeo LLM Proxy Module Web Search/Kaeo LLM Proxy Module Web Search.csproj"
 do
 	echo "Building $(basename "$module" .csproj) (net11.0)..."

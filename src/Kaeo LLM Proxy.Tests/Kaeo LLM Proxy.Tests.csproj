@@ -41,6 +41,7 @@
 		<ProjectReference Include="..\Kaeo LLM Proxy Module Web Search\Kaeo LLM Proxy Module Web Search.csproj" />
 		<ProjectReference Include="..\Kaeo LLM Proxy Module Code Vector Store\Kaeo LLM Proxy Module Code Vector Store.csproj" />
 		<ProjectReference Include="..\Kaeo LLM Proxy Module TeamCity\Kaeo LLM Proxy Module TeamCity.csproj" />
+		<ProjectReference Include="..\Kaeo LLM Proxy Module Web Browsing\Kaeo LLM Proxy Module Web Browsing.csproj" />
 	</ItemGroup>
 
 </Project>

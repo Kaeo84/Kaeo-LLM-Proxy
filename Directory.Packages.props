@@ -76,6 +76,12 @@
 	<PackageVersion Include="ModelContextProtocol" Version="2.4.1" />
 	<PackageVersion Include="SSH.NET" Version="2026.0.1" />
 
+	<!-- Web Browsing module: real browser automation. The package carries a Node driver under
+			 .playwright/ that Playwright locates relative to its own on-disk assembly path, so the
+			 module must not have Microsoft.Playwright.dll embedded into its own DLL (see
+			 ModuleLargeDependencyNames in the module's .csproj). -->
+	<PackageVersion Include="Microsoft.Playwright" Version="1.66.1" />
+
 	<!-- Secret storage on Windows. -->
 	<PackageVersion Include="System.Security.Cryptography.ProtectedData" Version="11.0.1" />
 

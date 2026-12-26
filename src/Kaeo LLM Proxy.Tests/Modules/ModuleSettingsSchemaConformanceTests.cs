@@ -8,6 +8,7 @@ using Kaeo.LlmProxy.Module.ChatInterface;
 using Kaeo.LlmProxy.Module.CodeVector;
 using Kaeo.LlmProxy.Module.Ssh;
 using Kaeo.LlmProxy.Module.TeamCity;
+using Kaeo.LlmProxy.Module.WebBrowsing;
 using Kaeo.LlmProxy.Module.WebSearch;
 using Xunit;
 
@@ -38,6 +39,7 @@ public class ModuleSettingsSchemaConformanceTests
         { "chat interface", () => new ChatInterfaceModule() },
         { "code vector store", () => new CodeVectorModule() },
         { "teamcity", () => new TeamCityModule() },
+        { "web browsing", () => new WebBrowsingModule() },
     };
 
     /// <summary>

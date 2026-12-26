@@ -1,0 +1,54 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<TargetFrameworks>net11.0;net11.0-windows10.0.22000.0</TargetFrameworks>
+		<RootNamespace>Kaeo.LlmProxy.Module.WebBrowsing</RootNamespace>
+		<AssemblyName>Kaeo LLM Proxy Module Web Browsing</AssemblyName>
+		<Nullable>enable</Nullable>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<!-- WinForms UI builds only for the Windows TFM; the portable net11.0 build is UI-free
+			 so the module loads in the headless host on Linux/macOS. -->
+		<UseWindowsForms Condition="'$(TargetFramework)' == 'net11.0-windows10.0.22000.0'">true</UseWindowsForms>
+		<!-- Class libraries do not copy NuGet runtime assemblies by default; this module must
+			 ship them beside its DLL so the module load context can resolve them. Playwright also
+			 needs its Node driver (.playwright/) on disk next to the assembly. -->
+		<CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+		<!-- Playwright finds the .playwright/ driver folder by walking up from the directory of
+			 its own on-disk assembly path. Embedding the DLL into the module DLL would leave it
+			 with an empty Location and break driver discovery, so ModuleBuild.targets keeps
+			 Microsoft.Playwright as a separate file alongside this one. -->
+	</PropertyGroup>
+
+	<ItemGroup>
+		<!-- Shared libraries (contracts + infrastructure): compile-time only. The host always
+			 runs these and supplies the runtime copies, so the module's types unify with the
+			 host's at load time. ExcludeAssets=runtime;native drops the whole transitive subtree
+			 (Serilog, MCP, ...) from the module's runtime graph; the ModuleBuild.targets
+			 host-shared list then strips the Core/Infrastructure assemblies themselves. -->
+		<ProjectReference Include="..\Kaeo LLM Proxy Core\Kaeo LLM Proxy Core.csproj" Private="false" ExcludeAssets="runtime;native" />
+		<ProjectReference Include="..\Kaeo LLM Proxy Infrastructure\Kaeo LLM Proxy Infrastructure.csproj" Private="false" ExcludeAssets="runtime;native" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<!-- Runtime dependency unique to this module: ships beside the module DLL and loads
+			 into the module's own assembly load context. -->
+		<PackageReference Include="Microsoft.Playwright" />
+	</ItemGroup>
+
+	<PropertyGroup>
+		<IsModuleProject>true</IsModuleProject>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<!-- The URL guard is security-critical pure logic; let the test suite exercise it. -->
+		<InternalsVisibleTo Include="Kaeo LLM Proxy.Tests" />
+	</ItemGroup>
+
+	<!-- The WinForms configuration/help pages (UI/) compile only for the Windows TFM. -->
+	<ItemGroup Condition="'$(TargetFramework)' != 'net11.0-windows10.0.22000.0'">
+		<Compile Remove="UI\**\*.cs" />
+	</ItemGroup>
+
+	<Import Project="..\ModuleBuild.targets" />
+
+</Project>
