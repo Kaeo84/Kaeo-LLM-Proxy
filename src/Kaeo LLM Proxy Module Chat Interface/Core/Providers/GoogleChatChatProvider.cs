@@ -33,7 +33,8 @@ internal sealed class GoogleChatChatProvider(ISecretProvider secrets) : IChatPro
                 $"Channel '{channel.Name}' has no Google Chat webhook URL configured.");
 
         string json = JsonSerializer.Serialize(new { text = ChatProviderSupport.EscapeGoogleChatText(text) });
-        string body = await ChatHttp.PostJsonAsync(channel.WebhookUrl.Trim(), json, configure: null, cancellationToken)
+        string body = await ChatHttp.PostJsonAsync(
+            ChatProviderSupport.RequireHttpsWebhook(channel, "Google Chat"), json, configure: null, cancellationToken)
             .ConfigureAwait(false);
 
         try
@@ -134,6 +135,7 @@ internal sealed class GoogleChatChatProvider(ISecretProvider secrets) : IChatPro
             throw new InvalidOperationException(
                 $"Credential '{channel.CredentialName}' has no secret (Google service-account JSON).");
 
+        const string ExpectedTokenUri = "https://oauth2.googleapis.com/token";
         string clientEmail;
         string privateKeyPem;
         string tokenUri;
@@ -145,13 +147,21 @@ internal sealed class GoogleChatChatProvider(ISecretProvider secrets) : IChatPro
             privateKeyPem = ChatProviderSupport.GetStringOrNull(account.RootElement, "private_key")
                 ?? throw new InvalidOperationException("The service-account JSON has no private_key.");
             tokenUri = ChatProviderSupport.GetStringOrNull(account.RootElement, "token_uri")
-                ?? "https://oauth2.googleapis.com/token";
+                ?? ExpectedTokenUri;
         }
         catch (JsonException ex)
         {
             throw new InvalidOperationException(
                 $"Credential '{channel.CredentialName}' is not valid service-account JSON: {ex.Message}");
         }
+
+        // The assertion signed below is a usable credential for the service account. It is only
+        // ever valid for Google's own endpoint, so a service-account file naming some other host
+        // is treated as tampering rather than followed.
+        if (!string.Equals(tokenUri, ExpectedTokenUri, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException(
+                $"Credential '{channel.CredentialName}' names an unsupported token_uri; " +
+                $"only {ExpectedTokenUri} is accepted.");
 
         string assertion = BuildJwtAssertion(clientEmail, privateKeyPem, tokenUri);
         string body = await ChatHttp.PostFormAsync(tokenUri,

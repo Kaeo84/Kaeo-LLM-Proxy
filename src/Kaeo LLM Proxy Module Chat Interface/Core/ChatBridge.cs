@@ -151,7 +151,7 @@ internal sealed class ChatBridge
                     catch (Exception ex)
                     {
                         state.ConsecutiveErrors++;
-                        state.LastError = ex.Message;
+                        state.LastError = ChatHttp.RedactText(ex.Message);
                         double backoff = Math.Min(MaxBackoffSeconds,
                             Math.Max(channel.PollIntervalSeconds, 15) * Math.Pow(2, Math.Min(state.ConsecutiveErrors, 6)));
                         state.NextPollUtc = DateTime.UtcNow.AddSeconds(backoff);

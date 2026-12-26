@@ -54,10 +54,7 @@ internal sealed class DiscordChatProvider(ISecretProvider secrets) : IChatProvid
 
     private static async Task<string> SendViaWebhookAsync(ChatChannelConfig channel, string text, CancellationToken cancellationToken)
     {
-        string webhookUrl = channel.WebhookUrl!.Trim();
-        if (!Uri.TryCreate(webhookUrl, UriKind.Absolute, out Uri? uri) || uri.Scheme != Uri.UriSchemeHttps)
-            throw new InvalidOperationException(
-                $"Channel '{channel.Name}' has an invalid Discord webhook URL (must be an absolute https URL).");
+        string webhookUrl = ChatProviderSupport.RequireHttpsWebhook(channel, "Discord");
 
         string json = JsonSerializer.Serialize(new { content = text, allowed_mentions = NoAllowedMentions });
         string body = await ChatHttp.PostJsonAsync(BuildWebhookExecuteUrl(webhookUrl), json,

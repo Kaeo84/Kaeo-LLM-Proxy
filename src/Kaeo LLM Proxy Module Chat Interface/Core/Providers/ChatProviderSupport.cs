@@ -21,6 +21,20 @@ internal static class ChatProviderSupport
     }
 
     /// <summary>
+    /// Validates an operator-supplied webhook URL before anything is POSTed to it. The URL carries
+    /// the channel's secret in its path or query, so it must never travel over plaintext http.
+    /// </summary>
+    public static string RequireHttpsWebhook(ChatChannelConfig channel, string platform)
+    {
+        string url = channel.WebhookUrl!.Trim();
+        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) || uri.Scheme != Uri.UriSchemeHttps)
+            throw new InvalidOperationException(
+                $"Channel '{channel.Name}' has an invalid {platform} webhook URL (must be an absolute https URL).");
+
+        return url;
+    }
+
+    /// <summary>
     /// Escapes Slack mrkdwn special sequences. Slack interprets <c>&lt;!channel&gt;</c>,
     /// <c>&lt;!everyone&gt;</c> and <c>&lt;@U…&gt;</c> inside message text as pings, and the
     /// text we send is model-authored, so it must not be able to alert a whole workspace.

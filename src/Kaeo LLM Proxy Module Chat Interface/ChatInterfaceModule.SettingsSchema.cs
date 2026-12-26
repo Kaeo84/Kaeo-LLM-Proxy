@@ -68,6 +68,10 @@ public sealed partial class ChatInterfaceModule : IModuleSettingsSchema
 
                         Credential("credentialName", "Credential",
                             "The bot token or app secret, held in the proxy's credential store."),
+                        Credential("credentialName", "Credential",
+                            "For receiving, the credential's secret must hold the full service-account " +
+                            "JSON key (client_email, private_key, token_uri) - not just an API key.")
+                            .When("providerType", "googlechat"),
 
                         Secret("webhookUrl", "Webhook URL",
                             "Incoming webhook for sending. Blank keeps the stored URL.")

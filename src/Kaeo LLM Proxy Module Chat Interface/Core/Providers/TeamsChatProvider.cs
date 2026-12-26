@@ -30,7 +30,8 @@ internal sealed class TeamsChatProvider(ISecretProvider secrets) : IChatProvider
                 $"Channel '{channel.Name}' has no Teams incoming-webhook URL configured.");
 
         string json = JsonSerializer.Serialize(new { text });
-        string body = await ChatHttp.PostJsonAsync(channel.WebhookUrl.Trim(), json, configure: null, cancellationToken)
+        string body = await ChatHttp.PostJsonAsync(
+            ChatProviderSupport.RequireHttpsWebhook(channel, "Teams"), json, configure: null, cancellationToken)
             .ConfigureAwait(false);
 
         // Workflows webhooks usually return an empty 202 body; older connectors return JSON.

@@ -63,6 +63,34 @@ public sealed partial class ChatInterfaceModule : IKaeoModule, IMcpToolModule, I
         _repository = new ChatRepository(context.Database);
         _activity = new ChatActivityLogger(context.ActivityLog, () => _repository.LoadSettings().McpLogLevel);
         _bridge = new ChatBridge(_repository, context.Secrets, _activity);
+
+        WarnOnOpenRepliers(_repository);
+    }
+
+    /// <summary>
+    /// An empty allowed-repliers list is the shipped default and admits anyone on the channel to
+    /// answer a pending chat_ask, which is how a running task gets steered. Flipping that would
+    /// break deployments that rely on it, so the risk is announced at startup instead. Channels
+    /// that opt in explicitly with "*" stay silent.
+    /// </summary>
+    private void WarnOnOpenRepliers(ChatRepository repository)
+    {
+        try
+        {
+            foreach (ChatChannelConfig channel in repository.LoadChannels())
+            {
+                if (channel.Enabled && string.IsNullOrWhiteSpace(channel.AllowedRepliers))
+                    Log.Warning(
+                        "Chat channel '{Channel}' has no allowed-repliers list, so anyone on that channel can " +
+                        "answer chat_ask and steer a running task. Set the list, or '*' to allow this on purpose.",
+                        channel.Name);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or SqliteException)
+        {
+            // Another instance may hold the database; the warning is advisory, not load-bearing.
+            Log.Warning(ex, "Chat Interface could not read channels to check their replier allowlists");
+        }
     }
 
     /// <summary>Tool targets for the host's MCP server; the session info carries the client address.</summary>
@@ -123,6 +151,12 @@ public sealed partial class ChatInterfaceModule : IKaeoModule, IMcpToolModule, I
 
         Polling must be running (Start button on this module's settings page, or the host's
         module start) for replies to be captured. Sending works even when polling is stopped.
+
+        ONE INSTANCE PER HOST
+        Reply cursors and pending chat_ask waiters live in this process's memory, not in the
+        database. With AllowMultipleInstances every instance polls every channel, and a
+        chat_ask only completes if the instance that issued it is the one that sees your
+        reply. Run a single instance where ask/reply workflows matter; chat_send is unaffected.
 
         MULTIPLE CHANNELS AND NOTIFICATIONS
         Any number of channels can be configured at once (Discord, Teams, Slack, Google Chat
