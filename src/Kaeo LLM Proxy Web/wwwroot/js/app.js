@@ -347,7 +347,10 @@
         mcp: 'ViewDashboard',
         testconsole: 'TestConsole',
         // Help is always reachable; its own topics are filtered by capability instead.
-        help: null
+        help: null,
+        // So is Profile: it only ever shows the caller's own record, so no capability is needed to
+        // look at it. The button is hidden instead when there is no signed-in user to profile.
+        profile: null
     };
 
     function can(capability) { return !!capabilities[capability]; }
@@ -388,7 +391,8 @@
                 { key: 'testConsole', label: 'Test Console', description: 'Use the Test Console with the models this user can access.' },
                 { key: 'registrationReadOnly', label: 'Registration Read Only', description: 'The model registration API in read-only form, for a service account API key. No dashboard tabs.' },
                 { key: 'registrationReadWrite', label: 'Registration Read-Write', description: 'Registration Read Only plus registering, updating and removing models by API key. No dashboard tabs.' },
-                { key: 'requestsReadOnly', label: 'Requests Read-Only', description: 'See the full Requests and Live Streams lists, but open detail only for your own rows.' }
+                { key: 'requestsReadOnly', label: 'Requests Read-Only', description: 'See the full Requests and Live Streams lists, but open detail only for your own rows.' },
+                { key: 'selfServiceTokens', label: 'Self-Service Tokens', description: 'Mint, renew, and revoke their own time-limited API keys from the Profile page.' }
             ];
 
     function setIdentity(identity) {
@@ -427,6 +431,14 @@
             $a.toggle(visible);
             if (visible) allowed.push($a.attr('data-tab'));
         });
+
+        // Profile needs no capability, but it does need a "me": with dashboard login off there is no
+        // signed-in user, so the page would have nothing to show. It counts as an allowed tab so a
+        // self-service-only account is not bounced off it by the fallback below.
+        var profileVisible = !!currentIdentity && currentIdentity.loginRequired !== false && currentIdentity.userId != null;
+        $('#btn-profile').toggleClass('hidden', !profileVisible);
+        if (profileVisible) allowed.push('profile');
+
         $('#topbar').toggleClass('read-only', !can('DashboardControl'));
 
         // Model writes belong to the Model Admin; the read-only model roles see the table alone.
@@ -452,6 +464,8 @@
         if (!loaders[name]) name = 'dashboard';
         activeTab = name;
         $('#tabs a').removeClass('active').filter('[data-tab="' + name + '"]').addClass('active');
+        // Profile lives in the top bar rather than the nav strip, so it carries its own active mark.
+        $('#btn-profile').toggleClass('active', name === 'profile');
         $('.tab').removeClass('active');
         $('#tab-' + name).addClass('active');
         loaders[name]();
@@ -2812,8 +2826,11 @@
                                     }
                                 ]));
                             $row.append($head);
-                            $row.append($('<div class="key-meta">').text(
-                                'last used ' + (k.lastUsedUtc ? new Date(k.lastUsedUtc).toLocaleString() : 'never')));
+                            var meta = 'last used ' + (k.lastUsedUtc ? new Date(k.lastUsedUtc).toLocaleString() : 'never');
+                            if (k.expiresUtc) {
+                                meta += ' \u00b7 expires ' + new Date(k.expiresUtc).toLocaleString() + (k.isExpired ? ' (expired)' : '');
+                            }
+                            $row.append($('<div class="key-meta">').text(meta));
                             $keys.append($row);
                         });
                     }
@@ -2967,6 +2984,14 @@
             var $label = $('<input type="text">').val(existing ? existing.label : '');
             $body.append($('<div class="field">').append($('<label>').text('Label')).append($label)
                 .append($('<span class="hint">').text('What this key is for, e.g. "laptop" or "CI pipeline".')));
+            // Administrators are not bound by the self-service ceiling: blank means the key never
+            // expires, which is what a long-lived service account needs.
+            var $days = null;
+            if (!existing) {
+                $days = $('<input type="number" min="1" step="1">');
+                $body.append($('<div class="field">').append($('<label>').text('Valid for (days)')).append($days)
+                    .append($('<span class="hint">').text('Optional. Leave blank for a key that never expires.')));
+            }
             $body.append($('<p class="muted">').text(
                 'Model and MCP access belong to ' + user.name + ', not to the key, so every key they hold has the same access. Change it with "Edit user".'));
 
@@ -2979,6 +3004,9 @@
                         loadUsers();
                     }).catch(function (err) { modalError(err.message); });
                 } else {
+                    var days = $days ? parseInt($days.val(), 10) : NaN;
+                    if (days < 0) { modalError('A lifetime must be at least one day.'); return; }
+                    if (days > 0) payload.days = days;
                     api('POST', '/api/users/' + user.id + '/keys', payload).then(function (result) {
                         closeModal();
                         loadUsers();
@@ -3068,6 +3096,315 @@
     }
 
     loaders.users = loadUsers;
+
+    // ------------------------------------------------------------------ profile tab
+    // The caller's own record. Name, email, and password are editable; everything else is shown so
+    // people know what they have and is deliberately disabled, because widening someone's own roles
+    // or grants would be a privilege escalation. With the Self-Service Tokens role they may also
+    // mint, renew, and delete their own time-limited keys — and there is no reveal path here at all,
+    // since showing a stored key stays a Users-tab action.
+    var profileData = null;
+    var profileKeys = [];
+
+    // A password input with its own Show/Hide button. Each field gets an independent toggle so a
+    // user can reveal exactly the one entry they need to correct after a failed update.
+    function secretField(label, hint, autocomplete) {
+        var $input = $('<input type="password">').attr('autocomplete', autocomplete || 'new-password');
+        var $toggle = $('<button type="button" class="ghost">').text('Show').attr('aria-pressed', 'false');
+        $toggle.on('click', function () {
+            var wasShowing = $input.attr('type') === 'text';
+            $input.attr('type', wasShowing ? 'password' : 'text');
+            $toggle.text(wasShowing ? 'Show' : 'Hide').attr('aria-pressed', wasShowing ? 'false' : 'true');
+        });
+        var $field = $('<div class="field">')
+            .append($('<label>').text(label))
+            .append($input)
+            .append($('<div class="actions">').append($toggle))
+            .append($('<span class="hint">').text(hint));
+        return { $field: $field, $input: $input };
+    }
+
+    // Inline validation/error text for the Profile forms. The kind class is swapped rather than
+    // added so a success banner does not keep the red styling of the failure it replaced.
+    function showBanner($banner, message, kind) {
+        $banner.removeClass('hidden error warn info').addClass(kind || 'error').text(message);
+    }
+
+    function textInput(id, type, value) {
+        return $('<input>').attr({ type: type || 'text', id: id }).val(value == null ? '' : value);
+    }
+
+    // A read-only access section. Returns null when the caller has nothing of that type, so the
+    // heading is not rendered at all rather than sitting above an empty table.
+    function accessSection(title, note, headers, rows) {
+        if (!rows.length) return null;
+        var $section = $('<section class="profile-section">').append($('<h2>').text(title));
+        if (note) $section.append($('<p class="muted">').text(note));
+        return $section.append($('<div class="table-wrap">').append(profileTable(headers, rows)));
+    }
+
+    // A disabled checkbox column: the row reads as "you have this" while making it obvious the
+    // control is not theirs to change.
+    function heldCell() {
+        var $box = $('<input type="checkbox" disabled>').prop('checked', true);
+        return { cls: 'cell-center', text: '', $node: $box };
+    }
+
+    function appendCell($tr, cell) {
+        var $td = $('<td>').addClass(cell.cls || '');
+        if (cell.$node) $td.append(cell.$node);
+        else $td.text(cell.text != null ? cell.text : cell);
+        return $tr.append($td);
+    }
+
+    function profileTable(headers, rows) {
+        var $table = $('<table class="profile-table">');
+        var $headRow = $('<tr>');
+        headers.forEach(function (h) { $headRow.append($('<th>').addClass(h.cls || '').text(h.text != null ? h.text : h)); });
+        var $body = $('<tbody>');
+        rows.forEach(function (cells) {
+            var $tr = $('<tr>');
+            cells.forEach(function (cell) { appendCell($tr, cell); });
+            $body.append($tr);
+        });
+        return $table.append($('<thead>').append($headRow)).append($body);
+    }
+
+    function loadProfile() {
+        api('GET', '/api/profile').then(function (p) {
+            profileData = p;
+            renderProfile();
+            if (p.canManageOwnKeys) {
+                api('GET', '/api/profile/keys', undefined, { silent: true })
+                    .then(function (keys) { profileKeys = keys || []; renderProfileKeys(); })
+                    .catch(function () { profileKeys = []; renderProfileKeys(); });
+            }
+        }).catch(function (err) {
+            $('#profile-error').removeClass('hidden').text(err.message);
+            $('#profile-view').empty();
+        });
+    }
+
+    function renderProfile() {
+        var p = profileData;
+        var $view = $('#profile-view').empty();
+        $('#profile-error').addClass('hidden');
+
+        // ── Details ──
+        var $details = $('<section class="profile-section">').append($('<h2>').text('My details'));
+        var $detailsError = $('<div class="banner error hidden">');
+        var $name = textInput('profile-name', 'text', p.name);
+        var $email = textInput('profile-email', 'email', p.email);
+        var $username = textInput('profile-username', 'text', p.dashboardUsername || '').prop('disabled', true);
+
+        $details
+            .append($('<div class="field">')
+                .append($('<label for="profile-name">').text('Name'))
+                .append($name)
+                .append($('<span class="hint">').text('Your display name in the proxy.')))
+            .append($('<div class="field">')
+                .append($('<label for="profile-email">').text('Email'))
+                .append($email)
+                .append($('<span class="hint">').text('Contact record only; the proxy never sends mail.')))
+            .append($('<div class="field">')
+                .append($('<label for="profile-username">').text('Dashboard username'))
+                .append($username)
+                .append($('<span class="hint">').text('Issued by an administrator and cannot be changed.')))
+            .append($detailsError)
+            .append($('<div class="toolbar">').append(
+                $('<button type="button" class="primary" id="btn-save-profile">').text('Update')));
+
+        $details.find('#btn-save-profile').on('click', function () {
+            // Validation and the server both report into the banner above the button; the inputs are
+            // never cleared, so a correction can be made and retried immediately.
+            var name = $name.val().trim();
+            var email = $email.val().trim();
+            if (!name) { showBanner($detailsError, 'Name cannot be empty.'); return; }
+            if (email && email.indexOf('@') < 0) { showBanner($detailsError, 'Email address looks invalid.'); return; }
+            $detailsError.addClass('hidden');
+            api('PUT', '/api/profile', { name: name, email: email }).then(function (updated) {
+                profileData = updated;
+                toast('Profile updated.');
+                refreshIdentity().then(renderProfile);
+            }).catch(function (err) { showBanner($detailsError, err.message); });
+        });
+        $view.append($details);
+
+        // ── Password ──
+        var $password = $('<section class="profile-section">').append($('<h2>').text('Password'));
+        if (!p.hasDashboardPassword) {
+            $password.append($('<p class="muted">').text(
+                'This account has no dashboard password yet, so it cannot be changed here. Ask an administrator to set one.'));
+        } else {
+            var $pwError = $('<div class="banner error hidden">');
+            var $newPw = secretField('New Password', 'At least 12 characters.');
+            var $confirmPw = secretField('Confirm New Password', 'Type the new password again.');
+            var $oldPw = secretField('Old Password', 'Your current password, to confirm this is you.', 'current-password');
+
+            $password
+                .append($newPw.$field)
+                .append($confirmPw.$field)
+                .append($oldPw.$field)
+                .append($pwError)
+                .append($('<div class="toolbar">').append(
+                    $('<button type="button" class="primary" id="btn-save-password">').text('Update')));
+
+            $password.find('#btn-save-password').on('click', function () {
+                var $button = $(this).prop('disabled', true);
+                var body = {
+                    currentPassword: $oldPw.$input.val(),
+                    newPassword: $newPw.$input.val(),
+                    confirmPassword: $confirmPw.$input.val()
+                };
+                // Every check reports and returns without touching the inputs — including the
+                // server's answers — so a failed attempt keeps everything the user typed.
+                if (!body.currentPassword) { showBanner($pwError, 'Enter your current password.'); $button.prop('disabled', false); return; }
+                if (!body.newPassword) { showBanner($pwError, 'Enter a new password.'); $button.prop('disabled', false); return; }
+                if (body.newPassword !== body.confirmPassword) { showBanner($pwError, 'The new passwords do not match.'); $button.prop('disabled', false); return; }
+                if (body.newPassword.length < 12) { showBanner($pwError, 'New passwords must be at least 12 characters.'); $button.prop('disabled', false); return; }
+                $pwError.addClass('hidden');
+                api('PUT', '/api/profile/password', body).then(function () {
+                    $newPw.$input.val(''); $confirmPw.$input.val(''); $oldPw.$input.val('');
+                    showBanner($pwError, 'Password updated.', 'info');
+                    toast('Password updated.');
+                }).catch(function (err) { showBanner($pwError, err.message); })
+                    .then(function () { $button.prop('disabled', false); });
+            });
+        }
+        $view.append($password);
+
+        // ── Read-only access ──
+        var roles = (p.dashboardRoles || []).map(function (r) {
+            return [{ text: r.label }, { text: r.description, cls: 'cell-wrap' }, heldCell()];
+        });
+        var models = (p.allowedModels || []).map(function (m) {
+            return [{ text: m }, heldCell()];
+        });
+        var modules = (p.mcpModules || []).map(function (m) {
+            return [{ text: m.name }, { text: m.key, cls: 'muted' }, heldCell()];
+        });
+
+        // Each section disappears entirely when there is nothing to list, so an account with no
+        // model grants never sees a "Model Access" heading above an empty table.
+        var sections = [
+            accessSection('Roles', 'Roles are assigned by an administrator and cannot be changed here.',
+                [{ text: 'Role' }, { text: 'What it allows' }, { text: 'Held', cls: 'cell-center' }], roles),
+            accessSection('Model Access', null, [{ text: 'Model' }, { text: 'Allowed', cls: 'cell-center' }], models),
+            accessSection('MCP Module Access', null, [{ text: 'Module' }, { text: 'Key' }, { text: 'Allowed', cls: 'cell-center' }], modules)
+        ];
+        sections.forEach(function ($section) { if ($section) $view.append($section); });
+
+        // ── Self-service keys ──
+        if (p.canManageOwnKeys) {
+            var $keys = $('<section class="profile-section">')
+                .append($('<h2>').text('My API keys'))
+                .append($('<p class="muted">').text(
+                    'Keys you mint here are time-limited — the maximum is ' + p.maxSelfIssuedKeyDays +
+                    ' day(s). A key that goes unused for too long is removed automatically, and a key that has expired stops working until you renew it. ' +
+                    'For security, a key can only be shown once, at the moment it is created.'));
+            $keys.append($('<div class="toolbar">').append(
+                $('<button type="button" class="primary" id="btn-new-own-key">').text('New API key')));
+            $keys.append($('<div id="profile-keys"></div>'));
+            $view.append($keys);
+            $keys.find('#btn-new-own-key').on('click', ownKeyDialog);
+        } else {
+            profileKeys = [];
+        }
+    }
+
+    function ownKeyDialog() {
+        var max = (profileData && profileData.maxSelfIssuedKeyDays) || 120;
+        var $label = $('<input type="text">');
+        var $days = $('<input type="number" min="1" max="' + max + '" step="1">').val(max);
+        var $body = $('<div>')
+            .append($('<div class="field">').append($('<label>').text('Label')).append($label)
+                .append($('<span class="hint">').text('What this key is for, e.g. "laptop" or "CI pipeline".')))
+            .append($('<div class="field">').append($('<label>').text('Valid for (days)')).append($days)
+                .append($('<span class="hint">').text('1 to ' + max + ' days. Model and MCP access come from your account, not the key.')))
+            .append($('<div id="own-key-error" class="banner error hidden">'));
+
+        function save() {
+            var days = parseInt($days.val(), 10);
+            if (!days || days < 1) { $('#own-key-error').removeClass('hidden').text('Enter how many days the key should be valid.'); return; }
+            api('POST', '/api/profile/keys', { label: $label.val().trim(), days: days }).then(function (result) {
+                closeModal();
+                loadProfile();
+                showKeyDialog('New API key', result.plainText,
+                    'This key expires ' + new Date(result.key.expiresUtc).toLocaleString() +
+                    '. Copy it now — for security it cannot be shown again, only renewed for a new one.',
+                    false, 'you');
+            }).catch(function (err) { $('#own-key-error').removeClass('hidden').text(err.message); });
+        }
+
+        openModal('New API key', $body, [
+            { label: 'Cancel' },
+            { label: 'Create', cls: 'primary', onClick: save }
+        ]);
+    }
+
+    function renderProfileKeys() {
+        var $host = $('#profile-keys');
+        if (!$host.length) return;
+        $host.empty();
+        if (!profileKeys.length) {
+            $host.append($('<p class="muted">').text('No API keys yet. Create one to call the proxy.'));
+            return;
+        }
+
+        var $table = $('<table class="profile-table"><thead><tr><th>Label</th><th>Key</th><th>Created</th><th>Last used</th><th>Expires</th><th class="cell-center">Actions</th></tr></thead><tbody></tbody></table>');
+        var $body = $table.find('tbody');
+        profileKeys.forEach(function (k) {
+            var $tr = $('<tr>');
+            $tr.append($('<td>').text(k.label || '—'));
+            $tr.append($('<td class="mono">').text(k.keyPrefix + '…'));
+            $tr.append($('<td>').text(k.createdUtc ? new Date(k.createdUtc).toLocaleString() : '—'));
+            $tr.append($('<td>').text(k.lastUsedUtc ? new Date(k.lastUsedUtc).toLocaleString() : 'never'));
+            var $expires = $('<td>');
+            if (!k.expiresUtc) $expires.text('never');
+            else if (k.isExpired) $expires.addClass('text-error').text(new Date(k.expiresUtc).toLocaleString() + ' (expired)');
+            else $expires.text(new Date(k.expiresUtc).toLocaleString() + ' · ' + k.daysRemaining + ' day(s) left');
+            $tr.append($expires);
+
+            var $actions = $('<td class="cell-center">');
+            $actions.append($('<button type="button">').text('Renew').on('click', function () { renewOwnKey(k); }));
+            $actions.append(' ');
+            $actions.append($('<button type="button" class="danger">').text('Delete').on('click', function () { deleteOwnKey(k); }));
+            $tr.append($actions);
+            $body.append($tr);
+        });
+        $host.append($('<div class="table-wrap">').append($table));
+    }
+
+    function renewOwnKey(key) {
+        openModal('Renew API key', $('<p>').text(
+            'Renew "' + (key.label || key.keyPrefix) + '"? This issues a brand-new key rather than extending the current one, '
+            + 'so the old key stops working immediately and you will need to copy the new one.'), [
+            { label: 'Cancel' },
+            {
+                label: 'Renew', cls: 'primary', onClick: function () {
+                    closeModal();
+                    api('POST', '/api/profile/keys/' + key.id + '/renew').then(function (result) {
+                        loadProfile();
+                        showKeyDialog('Renewed API key', result.plainText,
+                            'This replaced the previous key. Copy it now — it cannot be shown again.',
+                            false, 'you');
+                    }).catch(function (err) { toast(err.message, true); });
+                }
+            }
+        ]);
+    }
+
+    function deleteOwnKey(key) {
+        confirmDialog('Delete API key', 'Delete "' + (key.label || key.keyPrefix) +
+            '"? Anything using it will stop authenticating immediately.', function () {
+                api('DELETE', '/api/profile/keys/' + key.id).then(function () {
+                    toast('Key deleted.');
+                    loadProfile();
+                });
+            });
+    }
+
+    loaders.profile = loadProfile;
 
     // ------------------------------------------------------------------ usage tab
     var USAGE_COLORS = ['#2563eb', '#16a34a', '#d97706', '#dc2626', '#7c3aed', '#0891b2', '#db2777', '#65a30d', '#ea580c', '#475569', '#0d9488', '#9333ea'];
@@ -3505,7 +3842,9 @@
         {
             title: 'Proxy access security', fields: [
                 { path: 'proxySecurity.requireApiKey', label: 'Require API key on proxy requests', type: 'bool', hint: 'Every model request must present a valid user API key (Users tab). Health and version probes stay public.', confirmOff: 'Turning this off lets any client call the proxy without an API key — every model becomes reachable by anyone who can reach the listen address.\n\nOnly do this on a trusted, loopback-only network.\n\nDisable the API key requirement?' },
-                { path: 'mcpAccess', label: 'MCP server access', type: 'note', hint: 'Always required: every MCP client must present a proxy API key whose user has "Allow MCP server access" (Users tab). Admin users always pass; each user\'s module list scopes the tools their session sees. There is no shared credential — MCP is permissioned per user, like the rest of the proxy.' }
+                { path: 'mcpAccess', label: 'MCP server access', type: 'note', hint: 'Always required: every MCP client must present a proxy API key whose user has "Allow MCP server access" (Users tab). Admin users always pass; each user\'s module list scopes the tools their session sees. There is no shared credential — MCP is permissioned per user, like the rest of the proxy.' },
+                { path: 'proxySecurity.maxSelfIssuedKeyDays', label: 'Max self-service key lifetime (days)', type: 'number', hint: '1–3650. Ceiling on the lifetime a user may ask for when minting their own key from the Profile page. Keys an administrator creates are not bound by it.' },
+                { path: 'proxySecurity.unusedKeyRetentionDays', label: 'Delete keys unused for (days)', type: 'number', hint: '0–3650. A key never presented to the proxy for this many days is removed automatically and the deletion is noted in the Sys Log. 0 disables the sweep.' }
             ]
         },
         {
@@ -4671,6 +5010,11 @@
         $(window).on('hashchange', function () { activateTab(location.hash.replace('#', '')); });
 
         $('#btn-theme').on('click', cycleTheme);
+        $('#btn-profile').on('click', function () {
+            if (location.hash !== '#profile') location.hash = 'profile';
+            else activateTab('profile');
+        });
+        $('#btn-reload-profile').on('click', loadProfile);
         $('#btn-signin').on('click', function () {
             api('POST', '/api/auth/logout', {}).then(function () {
                 window.location.replace('/login.html');

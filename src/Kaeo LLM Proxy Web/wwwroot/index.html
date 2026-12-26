@@ -27,6 +27,7 @@
             <span id="conn-state" class="pill" title="API connection state">connecting</span>
             <button id="btn-signin" class="ghost" type="button" title="Sign out of the dashboard">Sign out</button>
             <button id="btn-theme" class="ghost" type="button" title="Cycle theme: auto / light / dark">Auto</button>
+            <button id="btn-profile" class="ghost hidden" type="button" title="Your profile">Profile</button>
         </div>
     </header>
 
@@ -357,6 +358,15 @@
                 <input id="module-package-input" type="file" accept=".kaeomod" style="display:none">
             </div>
             <div id="module-cards" class="cards"></div>
+        </section>
+
+        <section id="tab-profile" class="tab">
+            <div id="profile-error" class="banner error hidden"></div>
+            <div class="toolbar">
+                <span class="muted">This page covers only your own details. Roles and access grants are set by an administrator.</span>
+                <button id="btn-reload-profile" type="button">Reload</button>
+            </div>
+            <div id="profile-view"></div>
         </section>
 
         <section id="tab-help" class="tab">
