@@ -519,26 +519,38 @@ internal sealed class ChatBridge
         if (name.Length == 0)
         {
             string configuredDefault;
+            List<ChatChannelConfig> enabled;
             try
             {
                 configuredDefault = _repository.LoadSettings().DefaultChannelName?.Trim() ?? string.Empty;
+                enabled = _repository.LoadChannels().Where(c => c.Enabled).ToList();
             }
             catch (Exception ex) when (ex is IOException or SqliteException)
             {
                 throw new InvalidOperationException(
-                    "Provide a channel name. Use chat_channels to list configured channels.", ex);
+                    "The chat settings are held by another instance right now. Retry shortly, or name a channel explicitly.", ex);
             }
 
-            if (configuredDefault.Length == 0)
+            if (configuredDefault.Length > 0)
+            {
+                if (_repository.FindChannelByName(configuredDefault) is null)
+                    throw new InvalidOperationException(
+                        $"The default chat channel '{configuredDefault}' is no longer configured. " +
+                        "Name a channel explicitly and fix the default on the Chat Interface settings page.");
+
+                name = configuredDefault;
+            }
+            else if (enabled.Count == 1)
+            {
+                // The help text promises a lone channel needs no name, so honour it. Only when
+                // exactly one channel is enabled though: guessing between several would post to
+                // somewhere the operator never intended.
+                name = enabled[0].Name;
+            }
+            else
+            {
                 throw new InvalidOperationException("Provide a channel name. Use chat_channels to list configured channels.");
-
-            ChatChannelConfig? fallback = _repository.FindChannelByName(configuredDefault);
-            if (fallback is null)
-                throw new InvalidOperationException(
-                    $"The default chat channel '{configuredDefault}' is no longer configured. " +
-                    "Name a channel explicitly and fix the default on the Chat Interface settings page.");
-
-            name = configuredDefault;
+            }
         }
 
         ChatChannelConfig channel = _repository.FindChannelByName(name)

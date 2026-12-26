@@ -34,7 +34,9 @@ internal sealed class ChatChannelDialog : Form
     private readonly Label _lblCredential = new();
     private readonly ComboBox _cmbCredential = new();
     private readonly Label _lblWebhook = new();
+    private readonly TableLayoutPanel _pnlWebhook = new();
     private readonly TextBox _txtWebhook = new();
+    private readonly CheckBox _chkShowWebhook = new();
     private readonly Label _lblTenantId = new();
     private readonly TextBox _txtTenantId = new();
     private readonly Label _lblClientId = new();
@@ -80,7 +82,23 @@ internal sealed class ChatChannelDialog : Form
         AddRow(1, _lblProvider, "Provider:", _cmbProvider);
         AddRow(2, _lblTarget, "Target:", _txtTarget);
         AddRow(3, _lblCredential, "Credential:", _cmbCredential);
-        AddRow(4, _lblWebhook, "Webhook URL:", _txtWebhook);
+        // A webhook URL carries the channel's secret in its path or query, so it is masked on
+        // screen like every other credential in the app and revealed only deliberately.
+        _pnlWebhook.ColumnCount = 2;
+        _pnlWebhook.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        _pnlWebhook.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _pnlWebhook.RowCount = 1;
+        _pnlWebhook.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+        _txtWebhook.Dock = DockStyle.Fill;
+        _txtWebhook.UseSystemPasswordChar = true;
+        _chkShowWebhook.AutoSize = true;
+        _chkShowWebhook.Anchor = AnchorStyles.Left;
+        _chkShowWebhook.Margin = new Padding(8, 0, 0, 0);
+        _chkShowWebhook.Text = "Show";
+        _chkShowWebhook.CheckedChanged += (_, _) => _txtWebhook.UseSystemPasswordChar = !_chkShowWebhook.Checked;
+        _pnlWebhook.Controls.Add(_txtWebhook, 0, 0);
+        _pnlWebhook.Controls.Add(_chkShowWebhook, 1, 0);
+        AddRow(4, _lblWebhook, "Webhook URL:", _pnlWebhook);
         AddRow(5, _lblTenantId, "Tenant id:", _txtTenantId);
         AddRow(6, _lblClientId, "Client id:", _txtClientId);
         AddRow(7, _lblChatId, "Chat id:", _txtChatId);
@@ -214,7 +232,7 @@ internal sealed class ChatChannelDialog : Form
         SetRowVisible(_lblChatId, _txtChatId, teams);
         SetRowVisible(_lblAccountId, _txtAccountId, zoom);
         _lblGoogleNote.Visible = google;
-        SetRowVisible(_lblWebhook, _txtWebhook, webhook);
+        SetRowVisible(_lblWebhook, _pnlWebhook, webhook);
         SetRowVisible(_lblTarget, _txtTarget, true);
 
         _lblHint.Text = type switch

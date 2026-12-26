@@ -183,11 +183,50 @@ public class ReplierAllowlistAndDefaultChannelTests
     // ── Default channel resolution ──────────────────────────────────────────
 
     [Fact]
-    public async Task OmittingTheChannel_WithoutADefault_AskForItByName()
+    public async Task OmittingTheChannel_WithSeveralChannels_AskForItByName()
+    {
+        using var fixture = new Fixture();
+        fixture.Module.Repository.InsertChannel(NewChannel("oncall", admitAll: true));
+        fixture.Module.Repository.InsertChannel(NewChannel("standup", admitAll: true));
+
+        // Guessing between two channels would post somewhere the operator never intended.
+        InvalidOperationException ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => fixture.Module.Bridge.ReadAsync("", 60, 20, CancellationToken.None));
+
+        Assert.Contains("Provide a channel name", ex.Message);
+    }
+
+    [Fact]
+    public async Task OmittingTheChannel_WithNoChannelsConfigured_AskForItByName()
+    {
+        using var fixture = new Fixture();
+
+        InvalidOperationException ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => fixture.Module.Bridge.ReadAsync("", 60, 20, CancellationToken.None));
+
+        Assert.Contains("Provide a channel name", ex.Message);
+    }
+
+    [Fact]
+    public async Task OmittingTheChannel_WithASingleChannel_UsesIt()
     {
         using var fixture = new Fixture();
         fixture.Module.Repository.InsertChannel(NewChannel("oncall", admitAll: true));
 
+        // The help text promises that a lone channel needs no name, so a fresh single-channel
+        // setup works without visiting Tools && Limits first.
+        string result = await fixture.Module.Bridge.ReadAsync("", 60, 20, CancellationToken.None);
+
+        Assert.Contains("'oncall'", result);
+    }
+
+    [Fact]
+    public async Task OmittingTheChannel_WithOnlyADisabledChannel_AskForItByName()
+    {
+        using var fixture = new Fixture();
+        fixture.Module.Repository.InsertChannel(NewChannel("oncall", admitAll: true, enabled: false));
+
+        // A disabled channel is not a usable fallback; naming it makes the real problem obvious.
         InvalidOperationException ex = await Assert.ThrowsAsync<InvalidOperationException>(
             () => fixture.Module.Bridge.ReadAsync("", 60, 20, CancellationToken.None));
 
