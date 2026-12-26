@@ -66,6 +66,10 @@
 
     $(function () {
         applyStoredTheme();
+        // The same in-input eye the dashboard uses. The sign-in page is where a mistyped password
+        // costs the most, and the confirm box only appears during setup.
+        window.KaeoSecrets.attachSecretToggle($('#login-password'), 'Password');
+        window.KaeoSecrets.attachSecretToggle($('#login-confirm'), 'Confirm password');
         $('#login-form').on('submit', function (e) { e.preventDefault(); submit(); });
         $.ajax({ url: '/api/auth/status', method: 'GET', dataType: 'json' })
             .done(function (status) {

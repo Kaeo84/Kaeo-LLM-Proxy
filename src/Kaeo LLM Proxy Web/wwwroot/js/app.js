@@ -2279,8 +2279,13 @@
         if (editing) $name.prop('readonly', true);
         var $description = field('Description', $('<input type="text">').val(editing ? (existing.description || '') : ''));
         var $username = field('Username', $('<input type="text">').val(editing ? (existing.username || '') : ''));
-        var $secret = field('Secret / API key', $('<input type="password" autocomplete="new-password">'),
-            editing ? 'Leave blank to keep the stored value.' + (can('Admin') ? ' Use Reveal to load and unmask it.' : '') : 'Write-only: never returned by the list API.');
+        var $secret = $('<input type="password" autocomplete="new-password">');
+        var $secretReveal = window.KaeoSecrets.attachSecretToggle($secret, 'Secret / API key');
+        $body.append($('<div class="field">')
+            .append($('<label>').text('Secret / API key'))
+            .append($secretReveal)
+            .append($('<span class="hint">').text(
+                editing ? 'Leave blank to keep the stored value.' + (can('Admin') ? ' Use Reveal to load and unmask it.' : '') : 'Write-only: never returned by the list API.')));
         var $privateKey = field('Private key (PEM, optional)', $('<textarea rows="4">'),
             editing ? 'Leave blank to keep the stored key.' : null);
         var $certificate = field('Certificate (PFX as base64 or PEM, optional)', $('<textarea rows="4">'),
@@ -2319,12 +2324,6 @@
         attachImport($certificate);
 
         if (editing && can('Admin')) {
-            var unmasked = false;
-            var $toggleBtn = $('<button type="button">').text('Show').on('click', function () {
-                unmasked = !unmasked;
-                $secret.attr('type', unmasked ? 'text' : 'password');
-                $toggleBtn.text(unmasked ? 'Hide' : 'Show');
-            });
             var $revealBtn = $('<button type="button">').text('Reveal stored secret').on('click', function () {
                 $revealBtn.prop('disabled', true);
                 api('GET', '/api/credentials/' + encodeURIComponent(existing.name) + '/reveal')
@@ -2332,9 +2331,7 @@
                         if (res.secret) $secret.val(res.secret);
                         if (res.privateKey) $privateKey.val(res.privateKey);
                         if (res.certificate) $certificate.val(res.certificate);
-                        unmasked = true;
-                        $secret.attr('type', 'text');
-                        $toggleBtn.text('Hide');
+                        $secretReveal.setRevealed(true);
                         toast('Stored secret material loaded.');
                     })
                     .catch(function (err) { modalError(err.message); })
@@ -2342,8 +2339,8 @@
             });
             $body.append($('<div class="field">')
                 .append($('<label>').text('Stored secret material'))
-                .append($('<div class="actions">').append($revealBtn).append(' ').append($toggleBtn))
-                .append($('<span class="hint">').text('Reveal loads the stored secret, private key, and certificate from the server. Admin only; the reveal is audited in the log.')));
+                .append($('<div class="actions">').append($revealBtn))
+                .append($('<span class="hint">').text('Reveal loads the stored secret, private key, and certificate from the server. Admin only; the reveal is audited in the log. The eye in the field above unmasks it without another round trip.')));
         }
 
         function save() {
@@ -2883,8 +2880,12 @@
             $body.append($('<div class="field bool">').append($loginEnabled).append($('<label>').text('Enable dashboard login')));
             var $username = field('Dashboard username', $('<input type="text" autocomplete="username">')
                 .val(existing ? existing.dashboardUsername : ''), 'Separate from the proxy API keys used by model clients.');
-            var $password = field('Dashboard password', $('<input type="password" autocomplete="new-password">'),
-                existing && existing.hasDashboardPassword ? 'Leave blank to keep the current password; enter a new one to reset it.' : 'Use at least 12 characters.');
+            var $password = $('<input type="password" autocomplete="new-password">');
+            $body.append($('<div class="field">')
+                .append($('<label>').text('Dashboard password'))
+                .append(window.KaeoSecrets.attachSecretToggle($password, 'Dashboard password'))
+                .append($('<span class="hint">').text(
+                    existing && existing.hasDashboardPassword ? 'Leave blank to keep the current password; enter a new one to reset it.' : 'Use at least 12 characters.')));
 
             var held = (existing && existing.dashboardRoles) || (existing && existing.dashboardRole ? [existing.dashboardRole] : ['readOnly']);
             var $roles = $('<div class="model-checks">');
@@ -3054,22 +3055,18 @@
     // Shared by create, reveal, and regenerate. When startMasked is set the value stays hidden
     // until the operator asks for it, so a revealed key is not left on screen by accident.
     function showKeyDialog(title, plainText, note, startMasked, subject) {
-        var masked = !!startMasked;
         var $input = $('<input type="text" readonly>').val(plainText).on('focus', function () { this.select(); });
-        if (masked) $input.attr('type', 'password');
-        var $showToggle = $('<input type="checkbox">').prop('checked', !masked).on('change', function () {
-            masked = !this.checked;
-            $input.attr('type', masked ? 'password' : 'text');
-        });
+        var keyLabel = subject ? 'API key for ' + subject : 'API key';
+        var $reveal = window.KaeoSecrets.attachSecretToggle($input, keyLabel, !startMasked);
         var $body = $('<div>')
             .append($('<p>').text(note))
-            .append($('<div class="field">').append($('<label>').text(subject ? 'API key for ' + subject : 'API key')).append($input))
-            .append($('<div class="field bool">').append($showToggle).append($('<label>').text('Show key')));
+            .append($('<div class="field">').append($('<label>').text(keyLabel)).append($reveal));
         openModal(title, $body, [
             {
                 label: 'Copy', cls: 'primary', onClick: function () {
                     function fallback() {
-                        $input.attr('type', 'text').trigger('focus').trigger('select');
+                        $reveal.setRevealed(true);
+                        $input.trigger('focus').trigger('select');
                         try { document.execCommand('copy'); toast('Key copied to clipboard.'); }
                         catch (e) { toast('Copy failed - select the text and copy manually.', true); }
                     }
@@ -3134,53 +3131,9 @@
     // this one, and while they do the profile content sits detached in the modal layer stack.
     var profileBody = null;
 
-    // An open or crossed-out eye, drawn with currentColor so it follows the theme. Crossed out means
-    // the field is masked and clicking will reveal it.
-    function eyeIcon(revealed) {
-        var svg = svgEl('svg', {
-            viewBox: '0 0 24 24', width: 15, height: 15, fill: 'none',
-            stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
-            'aria-hidden': 'true'
-        });
-        if (revealed) {
-            svg.appendChild(svgEl('path', { d: 'M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z' }));
-            svg.appendChild(svgEl('circle', { cx: 12, cy: 12, r: 3 }));
-        } else {
-            svg.appendChild(svgEl('path', {
-                d: 'M17.94 17.94A10.07 10.07 0 0 1 12 20C5 20 1 12 1 12a18.5 18.5 0 0 1 5.06-5.94' +
-                  'M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19' +
-                  'm-6.72-1.07a3 3 0 1 1-4.24-4.24'
-            }));
-            svg.appendChild(svgEl('line', { x1: 1, y1: 1, x2: 23, y2: 23 }));
-        }
-        return svg;
-    }
-
-    // A password input with its own reveal toggle. Each field gets an independent eye inside the
-    // input's right edge so a user can reveal exactly the one entry they need to correct after a
-    // failed update, without the button widening or reflowing the field.
-    function secretField(label, hint, autocomplete) {
-        var $input = $('<input type="password">').attr('autocomplete', autocomplete || 'new-password');
-        var $toggle = $('<button type="button" class="secret-toggle">')
-            .attr('aria-pressed', 'false')
-            .attr('aria-label', 'Show ' + label)
-            .attr('title', 'Show')
-            .append(eyeIcon(false));
-        $toggle.on('click', function () {
-            var wasShowing = $input.attr('type') === 'text';
-            $input.attr('type', wasShowing ? 'password' : 'text');
-            $toggle.empty()
-                .append(eyeIcon(!wasShowing))
-                .attr('aria-pressed', wasShowing ? 'false' : 'true')
-                .attr('aria-label', (wasShowing ? 'Show ' : 'Hide ') + label)
-                .attr('title', wasShowing ? 'Show' : 'Hide');
-        });
-        var $field = $('<div class="field">')
-            .append($('<label>').text(label))
-            .append($('<div class="secret-wrap">').append($input).append($toggle))
-            .append($('<span class="hint">').text(hint));
-        return { $field: $field, $input: $input };
-    }
+    // The reveal control itself lives in js/secrets.js so the sign-in page, which never loads this
+    // file, shows exactly the same eye instead of a second implementation.
+    var secretField = window.KaeoSecrets.secretField;
 
     // Inline validation/error text for the Profile forms. The kind class is swapped rather than
     // added so a success banner does not keep the red styling of the failure it replaced.
@@ -4090,7 +4043,7 @@
                         .val(value || '').attr('placeholder', f.placeholder || '(unchanged)');
                     $field.append($('<label>').attr('for', id).text(f.label));
                     $field.append($('<span class="hint">').text(f.hint || 'Leave blank to keep the stored value.'));
-                    $field.append($secret);
+                    $field.append(window.KaeoSecrets.attachSecretToggle($secret, f.label));
                     // Blank means "unchanged", never "cleared" — a settings page can be shown and
                     // saved without the secret ever being read back off the server.
                     read = function () { return $secret.val() ? $secret.val() : FORM_SKIP; };
@@ -4474,7 +4427,9 @@
                 // Only ever disable here: an async field (credentials) enables itself once its
                 // options exist, and re-enabling it here would let Save submit an empty value.
                 if (f.readonly) $input.prop('disabled', true);
-                var $field = $('<div class="field">').append($('<label>').text(f.label)).append($input);
+                // A masked setting gets the same in-input eye as every other secret in the dashboard.
+                var $control = f.type === 'password' ? window.KaeoSecrets.attachSecretToggle($input, f.label) : $input;
+                var $field = $('<div class="field">').append($('<label>').text(f.label)).append($control);
                 if ($extra) $field.append($extra);
                 if (f.hint) $field.append($('<span class="hint">').text(f.hint));
                 if (f.readonly) $field.append($('<span class="hint">').text('Read-only here.'));

@@ -66,6 +66,8 @@ what sits behind that port is now configurable, multi-protocol, and auditable.
   own roles and grants read-only
 - **Self-service API keys** — an optional role lets users mint, renew, and delete their own
   time-limited keys; keys nobody uses are collected automatically
+- Every masked field — sign-in, passwords, stored credentials, and API keys — carries the same
+  in-input eye, so a value can be checked without retyping it
 - Dashboard login with optional HTTPS served from a certificate in the credential store
 
 **Operations**
@@ -674,7 +676,8 @@ Keys authenticate by hash, and the full value is also kept under reversible encr
 **Admin** can read it back. Each user card and each key row in the **Users** tab keeps its actions
 behind a **3-dot overflow menu** so the card stays readable however many keys it holds:
 
-- **Reveal key** — shows the stored key, masked until you ask for it, with one-click copy.
+- **Reveal key** — shows the stored key, masked until you ask for it, with one-click copy. The eye
+  inside the field toggles the mask.
 - **Regenerate key** (web: *Regen* in the same menu) — issues a new secret in place. The label and
   the user's grants survive; the previous key stops working immediately. Any lifetime the key
   already had is carried over.

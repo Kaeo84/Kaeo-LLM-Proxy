@@ -562,6 +562,33 @@ fieldset.group legend { font-weight: 700; padding: 0 6px; }
 .group-hint { display: block; font-size: 11px; color: var(--fg-muted); margin-bottom: 8px; }
 button.small { padding: 3px 10px; font-size: 12px; }
 
+/* ---- secret fields (passwords, credentials, API keys) ---- */
+/* The eye sits inside the input's right edge so the field keeps exactly the same width and
+   alignment as every other field, and the reserved padding stops typed text sliding under the
+   glyph. The wrapper is flex rather than block because a block box sizes itself by line-height
+   around the inline-block input, and the leftover descender space would ride the glyph low. */
+.secret-wrap { position: relative; display: flex; }
+.secret-wrap input { padding-right: 30px; }
+.secret-toggle {
+    position: absolute;
+    right: 4px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--fg-muted);
+}
+.secret-toggle:hover { background: var(--row-hover); color: var(--fg); }
+.secret-toggle svg { display: block; }
+.secret-toggle[aria-pressed="true"] { color: var(--accent); }
+
 /* ---- record lists (module providers, repositories, channels, rules) ---- */
 /* Each record is a bordered block holding the same field grid the rest of the dashboard uses, so a
    module's list reads like the desktop's editable grid rather than a wall of inputs. */
@@ -600,32 +627,6 @@ button.small { padding: 3px 10px; font-size: 12px; }
 .profile-table td.cell-center input[type="checkbox"] { accent-color: var(--accent); }
 /* The stacked sections already space themselves, so the first one needs no extra gap under the note. */
 #modal-body > section.profile-section:first-of-type { margin-top: 0; }
-
-/* Password reveal: the eye sits inside the input's right edge so the field keeps exactly the same
-   width and alignment as every other field, and the reserved padding stops typed text sliding under
-   the glyph. The wrapper is flex rather than block because a block box sizes itself by line-height
-   around the inline-block input, and the leftover descender space would ride the glyph low. */
-.secret-wrap { position: relative; display: flex; }
-.secret-wrap input { padding-right: 30px; }
-.secret-toggle {
-    position: absolute;
-    right: 4px;
-    top: 50%;
-    transform: translateY(-50%);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 22px;
-    padding: 0;
-    border: 0;
-    border-radius: 5px;
-    background: transparent;
-    color: var(--fg-muted);
-}
-.secret-toggle:hover { background: var(--row-hover); color: var(--fg); }
-.secret-toggle svg { display: block; }
-.secret-toggle[aria-pressed="true"] { color: var(--accent); }
 
 #toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 60; max-width: 420px; }
 .toast {
