@@ -114,6 +114,7 @@ internal sealed class ProxyHostController : IAsyncDisposable, IDisposable
         ModuleHost.BindActivityLog(new McpActivityLogAdapter(McpStats));
 
         Access = new ProxyAccessService(Database);
+        Access.UpdateKeyRetention(Settings.ProxySecurity.UnusedKeyRetentionDays);
         McpServer = new McpServerService(Database, ModuleHost, McpStats, Access);
         WebDashboard = new WebDashboardService(Settings);
         PerfService = new PerformanceService(Settings.EnablePerformanceSampling);
@@ -352,6 +353,7 @@ internal sealed class ProxyHostController : IAsyncDisposable, IDisposable
         McpStats.Dispose();
         NonProxiedStats.Dispose();
         WebStats.Dispose();
+        Access.Dispose();
         WebDashboard.Dispose();
         PerfService.Dispose();
         // The database is owned by the host entry point (created and disposed there); only one

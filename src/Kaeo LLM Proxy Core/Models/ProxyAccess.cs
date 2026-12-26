@@ -95,6 +95,19 @@ internal sealed class ProxyApiKey
     public DateTime? LastUsedUtc { get; set; }
 
     /// <summary>
+    /// When the key stops authenticating (UTC). Null means the key never expires, which is the
+    /// case for every key an administrator creates. Keys minted from the Profile page are always
+    /// time-limited (see <c>ProxySecuritySettings.MaxSelfIssuedKeyDays</c>). An expired key is
+    /// kept in the database rather than deleted so its owner can renew it; it simply stops being
+    /// accepted by <c>ProxyAccessService.Authenticate</c>.
+    /// </summary>
+    public DateTime? ExpiresUtc { get; set; }
+
+    /// <summary>True when an expiry is set and has passed.</summary>
+    public bool IsExpired(DateTime nowUtc)
+        => ExpiresUtc is DateTime expires && expires <= nowUtc;
+
+    /// <summary>
     /// Legacy per-key model grants. Superseded by <see cref="ProxyUser.AllowedModels"/>: the
     /// database keeps the column so pre-existing databases still load, and the startup migration
     /// folds any grants found here into the owning user. Nothing reads it for authorization.

@@ -1982,6 +1982,7 @@ internal sealed class AppDatabase : IDisposable
                     key_secret TEXT NULL,
                     created_utc TEXT NOT NULL,
                     last_used_utc TEXT NULL,
+                    expires_utc TEXT NULL,
                     allowed_models TEXT NOT NULL DEFAULT '[]',
                     mcp_access INTEGER NOT NULL DEFAULT 0
                 );
@@ -2385,6 +2386,7 @@ internal sealed class AppDatabase : IDisposable
                                 ("proxy_api_keys", "key_secret", "TEXT NULL"),
                                 ("proxy_api_keys", "created_utc", "TEXT NOT NULL DEFAULT ''"),
                                 ("proxy_api_keys", "last_used_utc", "TEXT NULL"),
+                                ("proxy_api_keys", "expires_utc", "TEXT NULL"),
                                 ("proxy_api_keys", "allowed_models", "TEXT NOT NULL DEFAULT '[]'"),
                                 ("proxy_api_keys", "mcp_access", "INTEGER NOT NULL DEFAULT 0"),
                             ];
@@ -3794,7 +3796,7 @@ internal sealed class AppDatabase : IDisposable
             using SqliteCommand command = connection.CreateCommand();
             command.CommandText =
                 """
-                SELECT id, user_id, label, key_hash, key_prefix, created_utc, last_used_utc, allowed_models, mcp_access, key_secret
+                SELECT id, user_id, label, key_hash, key_prefix, created_utc, last_used_utc, allowed_models, mcp_access, key_secret, expires_utc
                 FROM proxy_api_keys
                 ORDER BY id;
                 """;
@@ -3819,7 +3821,7 @@ internal sealed class AppDatabase : IDisposable
             using SqliteCommand command = connection.CreateCommand();
             command.CommandText =
                 """
-                SELECT id, user_id, label, key_hash, key_prefix, created_utc, last_used_utc, allowed_models, mcp_access, key_secret
+                SELECT id, user_id, label, key_hash, key_prefix, created_utc, last_used_utc, allowed_models, mcp_access, key_secret, expires_utc
                 FROM proxy_api_keys
                 WHERE key_hash = $keyHash;
                 """;
@@ -3885,8 +3887,8 @@ internal sealed class AppDatabase : IDisposable
             using SqliteCommand command = connection.CreateCommand();
             command.CommandText =
                 """
-                INSERT INTO proxy_api_keys (user_id, label, key_hash, key_prefix, key_secret, created_utc, last_used_utc, allowed_models, mcp_access)
-                VALUES ($userId, $label, $keyHash, $keyPrefix, $keySecret, $createdUtc, $lastUsedUtc, $allowedModels, $mcpAccess);
+                INSERT INTO proxy_api_keys (user_id, label, key_hash, key_prefix, key_secret, created_utc, last_used_utc, expires_utc, allowed_models, mcp_access)
+                VALUES ($userId, $label, $keyHash, $keyPrefix, $keySecret, $createdUtc, $lastUsedUtc, $expiresUtc, $allowedModels, $mcpAccess);
                 SELECT last_insert_rowid();
                 """;
             command.Parameters.AddWithValue("$userId", key.UserId);
@@ -3896,6 +3898,7 @@ internal sealed class AppDatabase : IDisposable
             command.Parameters.AddWithValue("$keySecret", (object?)key.KeySecret ?? DBNull.Value);
             command.Parameters.AddWithValue("$createdUtc", ToUtcText(key.CreatedUtc));
             command.Parameters.AddWithValue("$lastUsedUtc", key.LastUsedUtc is { } used ? ToUtcText(used) : DBNull.Value);
+            command.Parameters.AddWithValue("$expiresUtc", key.ExpiresUtc is { } expires ? ToUtcText(expires) : DBNull.Value);
             command.Parameters.AddWithValue("$allowedModels", JsonSerializer.Serialize(key.AllowedModels, _jsonOptions));
             command.Parameters.AddWithValue("$mcpAccess", ToSqliteBoolean(key.McpAccess));
 
@@ -3928,11 +3931,12 @@ internal sealed class AppDatabase : IDisposable
     }
 
     /// <summary>
-    /// Replaces an API key's secret material in place (the "regenerate" operation): new hash,
-    /// display prefix, protected plaintext, and creation time. The label, model grants, and MCP
+    /// Replaces an API key's secret material in place (the "regenerate" and "renew" operations): new
+    /// hash, display prefix, protected plaintext, and creation time. The label, model grants, and MCP
     /// grant stay untouched, and the previous key stops authenticating because its hash is gone.
+    /// <paramref name="expiresUtc"/> sets the new lifetime; null means the key never expires.
     /// </summary>
-    public void UpdateProxyApiKeyMaterial(int id, string keyHash, string keyPrefix, string? keySecret, DateTime createdUtc)
+    public void UpdateProxyApiKeyMaterial(int id, string keyHash, string keyPrefix, string? keySecret, DateTime createdUtc, DateTime? expiresUtc = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(keyHash);
 
@@ -3944,7 +3948,7 @@ internal sealed class AppDatabase : IDisposable
                 """
                 UPDATE proxy_api_keys
                 SET key_hash = $keyHash, key_prefix = $keyPrefix, key_secret = $keySecret,
-                    created_utc = $createdUtc, last_used_utc = NULL
+                    created_utc = $createdUtc, last_used_utc = NULL, expires_utc = $expiresUtc
                 WHERE id = $id;
                 """;
             command.Parameters.AddWithValue("$id", id);
@@ -3952,6 +3956,7 @@ internal sealed class AppDatabase : IDisposable
             command.Parameters.AddWithValue("$keyPrefix", keyPrefix);
             command.Parameters.AddWithValue("$keySecret", (object?)keySecret ?? DBNull.Value);
             command.Parameters.AddWithValue("$createdUtc", ToUtcText(createdUtc));
+            command.Parameters.AddWithValue("$expiresUtc", (object?)expiresUtc ?? DBNull.Value);
             command.ExecuteNonQuery();
         }
     }
@@ -3980,6 +3985,33 @@ internal sealed class AppDatabase : IDisposable
             command.CommandText = "DELETE FROM proxy_api_keys WHERE id = $id;";
             command.Parameters.AddWithValue("$id", id);
             command.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>
+    /// Deletes every API key that has not authenticated a request since <paramref name="cutoff"/>.
+    /// A key that has never been used is measured from its creation time, so a key minted and then
+    /// forgotten is collected just like one that went quiet. Returns the number of rows removed so
+    /// the caller can record why keys disappeared.
+    /// </summary>
+    public int PruneUnusedProxyApiKeys(DateTime cutoff)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection connection = OpenConnection();
+            using SqliteCommand command = connection.CreateCommand();
+            command.CommandText =
+                """
+                DELETE FROM proxy_api_keys
+                WHERE COALESCE(last_used_utc, created_utc) < $cutoff;
+                """;
+            command.Parameters.AddWithValue("$cutoff", ToUtcText(cutoff));
+            int deleted = command.ExecuteNonQuery();
+
+            if (deleted > 0)
+                Log.Debug("AppDatabase pruned {Count} API key(s) last used before {Cutoff:u}", deleted, cutoff);
+
+            return deleted;
         }
     }
 
@@ -4013,6 +4045,7 @@ internal sealed class AppDatabase : IDisposable
         AllowedModels = DeserializeAllowedModels(reader.IsDBNull(7) ? null : reader.GetString(7)),
         McpAccess = reader.FieldCount > 8 && !reader.IsDBNull(8) && ReadBoolean(reader, 8),
         KeySecret = reader.FieldCount > 9 && !reader.IsDBNull(9) ? reader.GetString(9) : null,
+        ExpiresUtc = reader.FieldCount > 10 && !reader.IsDBNull(10) ? ReadUtc(reader, 10) : null,
     };
 
     private static List<string> DeserializeAllowedModels(string? json)

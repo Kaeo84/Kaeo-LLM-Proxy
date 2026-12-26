@@ -31,7 +31,16 @@ internal sealed class ProxyAccessService(AppDatabase database, ApiKeyProtector? 
     private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan LastUsedWriteInterval = TimeSpan.FromSeconds(60);
 
+    // How often the unused-key sweep runs once enabled. The window it enforces is a setting, so
+    // six hours is only the granularity of enforcement, not the retention period itself.
+    private static readonly TimeSpan PruneInterval = TimeSpan.FromHours(6);
+
     private readonly AppDatabase _database = database;
+
+    // Started by UpdateKeyRetention when a non-zero retention window is configured; null while
+    // pruning is disabled.
+    private System.Threading.Timer? _pruneTimer;
+    private int _unusedRetentionDays;
 
     // Reversible envelope for stored keys. Defaults to a key file beside the application
     // database so reveal/regenerate work with no extra configuration.
@@ -115,6 +124,14 @@ internal sealed class ProxyAccessService(AppDatabase database, ApiKeyProtector? 
 
         if (_cache.TryGetValue(hash, out var cached) && now - cached.LoadedUtc < CacheTtl)
         {
+            // A cached principal is not exempt from its expiry: replace the entry with a negative
+            // result so the rejection sticks rather than flipping back on the next request.
+            if (cached.Principal is { } hit && hit.Key.IsExpired(now))
+            {
+                _cache[hash] = (null, now);
+                return null;
+            }
+
             if (cached.Principal is not null)
                 TouchLastUsed(cached.Principal.Key, now);
             return cached.Principal;
@@ -128,7 +145,18 @@ internal sealed class ProxyAccessService(AppDatabase database, ApiKeyProtector? 
             {
                 ProxyUser? user = _database.FindProxyUser(key.UserId);
                 if (user is { IsEnabled: true })
-                    principal = new ProxyAccessPrincipal(user, key);
+                {
+                    if (key.IsExpired(now))
+                    {
+                        Log.Debug(
+                            "API key {KeyId} ({KeyPrefix}) was presented after it expired on {Expires:u}",
+                            key.Id, key.KeyPrefix, key.ExpiresUtc);
+                    }
+                    else
+                    {
+                        principal = new ProxyAccessPrincipal(user, key);
+                    }
+                }
             }
         }
         catch (Exception ex) when (ex is IOException or SqliteException)
@@ -217,6 +245,64 @@ internal sealed class ProxyAccessService(AppDatabase database, ApiKeyProtector? 
     {
         _cache.Clear();
         _lastUsedWrites.Clear();
+    }
+
+    /// <summary>
+    /// Sets how many days an API key may go without authenticating a request before it is collected.
+    /// Zero disables the sweep entirely. Called at startup and again whenever the setting is saved,
+    /// so a change takes effect without a restart. The first sweep runs a few minutes after
+    /// enabling so a freshly started process does not do database work during startup.
+    /// </summary>
+    internal void UpdateKeyRetention(int unusedRetentionDays)
+    {
+        _unusedRetentionDays = Math.Max(unusedRetentionDays, 0);
+
+        if (_unusedRetentionDays == 0)
+        {
+            _pruneTimer?.Dispose();
+            _pruneTimer = null;
+            return;
+        }
+
+        _pruneTimer ??= new System.Threading.Timer(
+            _ => PruneUnusedKeys(), null, TimeSpan.FromMinutes(5), PruneInterval);
+    }
+
+    /// <summary>
+    /// Deletes keys nobody has used inside the retention window. The removal is logged at
+    /// Information so the system log answers the "why did my API key disappear" question without
+    /// anyone having to enable debug logging.
+    /// </summary>
+    private void PruneUnusedKeys()
+    {
+        int days = _unusedRetentionDays;
+        if (days <= 0)
+            return;
+
+        try
+        {
+            DateTime cutoff = DateTime.UtcNow.AddDays(-days);
+            int deleted = _database.PruneUnusedProxyApiKeys(cutoff);
+            if (deleted == 0)
+                return;
+
+            InvalidateCache();
+            Log.Information(
+                "Pruned {Count} API key(s) unused for more than {Days} days (cutoff {Cutoff:u}). "
+                + "Owners can mint a replacement from their Profile page or ask an administrator.",
+                deleted, days, cutoff);
+        }
+        catch (Exception ex) when (ex is IOException or SqliteException or ObjectDisposedException)
+        {
+            Log.Warning(ex, "API key retention cleanup failed");
+        }
+    }
+
+    /// <summary>Stops the retention sweep.</summary>
+    public void Dispose()
+    {
+        _pruneTimer?.Dispose();
+        _pruneTimer = null;
     }
 
     private void TouchLastUsed(ProxyApiKey key, DateTime now)

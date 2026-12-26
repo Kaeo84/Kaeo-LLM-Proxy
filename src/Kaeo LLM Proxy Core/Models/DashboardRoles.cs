@@ -71,6 +71,13 @@ internal enum DashboardCapability
     /// pinned to the caller, which is what the Usage Read Only role gives.
     /// </summary>
     ViewAllUsage = 1 << 15,
+
+    /// <summary>
+    /// Mint, renew, and revoke <em>one's own</em> time-limited API keys from the Profile page.
+    /// Deliberately does not imply <see cref="ManageUsers"/>: a holder can never reach another
+    /// person's keys and can never reveal a stored key, which stays a User Admin action.
+    /// </summary>
+    ManageOwnKeys = 1 << 16,
 }
 
 /// <summary>
@@ -105,6 +112,7 @@ internal static class DashboardRoles
     public const string RegistrationReadOnly = "registrationReadOnly";
     public const string RegistrationReadWrite = "registrationReadWrite";
     public const string RequestsReadOnly = "requestsReadOnly";
+    public const string SelfServiceTokens = "selfServiceTokens";
 
     private const DashboardCapability AllCapabilities =
         DashboardCapability.ViewLogs
@@ -122,7 +130,8 @@ internal static class DashboardRoles
         | DashboardCapability.ManageRegistration
         | DashboardCapability.BrowseLogs
         | DashboardCapability.BrowseStreams
-        | DashboardCapability.ViewAllUsage;
+        | DashboardCapability.ViewAllUsage
+        | DashboardCapability.ManageOwnKeys;
 
     /// <summary>Roles in display order: the broad ones first, then the additive ones.</summary>
     public static IReadOnlyList<DashboardRoleDefinition> All { get; } =
@@ -187,6 +196,11 @@ internal static class DashboardRoles
         new(RequestsReadOnly, "Requests Read-Only",
             "See the full Requests and Live Streams lists, but open detail only for rows attributed to this user.",
             DashboardCapability.ViewLogs | DashboardCapability.BrowseLogs | DashboardCapability.BrowseStreams),
+
+        new(SelfServiceTokens, "Self-Service Tokens",
+            "Mint, renew, and revoke their own time-limited API keys from the Profile page. " +
+            "They can never reveal a stored key or touch anyone else's keys.",
+            DashboardCapability.ManageOwnKeys),
     ];
 
     private static readonly Dictionary<string, DashboardRoleDefinition> ByKey =

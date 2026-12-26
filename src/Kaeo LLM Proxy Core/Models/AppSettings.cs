@@ -1273,6 +1273,21 @@ internal sealed class ProxySecuritySettings
     /// turns the requirement off (both GUIs require an explicit acknowledgement to do so).
     /// </summary>
     public bool RequireApiKey { get; set; } = true;
+
+    /// <summary>
+    /// Longest lifetime, in days, that a user holding the Self-Service Tokens role may ask for when
+    /// minting or renewing a key from their own Profile page. A request for more is clamped to this
+    /// value rather than rejected, so the GUI never has to guess the ceiling. Administrators are
+    /// not bound by it. Default: 120 days.
+    /// </summary>
+    public int MaxSelfIssuedKeyDays { get; set; } = 120;
+
+    /// <summary>
+    /// API keys that have not authenticated a request for this many days are deleted automatically,
+    /// with the removal recorded in the system log so a vanished key can be explained. Keys that
+    /// have never been used are measured from creation. Set to 0 to keep keys forever. Default: 30.
+    /// </summary>
+    public int UnusedKeyRetentionDays { get; set; } = 30;
 }
 
 /// <summary>Persisted application settings.</summary>
@@ -2010,6 +2025,9 @@ internal sealed class AppSettings
         Logging.AppLogFileSizeLimitMb = Math.Clamp(Logging.AppLogFileSizeLimitMb, 1, 1000);
         Logging.AppLogRetainedFileCount = Math.Clamp(Logging.AppLogRetainedFileCount, 1, 999);
         Logging.LogRetentionHours = Math.Max(Logging.LogRetentionHours, 0);
+        // A zero-day ceiling would make self-service minting impossible, so it floors at one day.
+        ProxySecurity.MaxSelfIssuedKeyDays = Math.Max(ProxySecurity.MaxSelfIssuedKeyDays, 1);
+        ProxySecurity.UnusedKeyRetentionDays = Math.Max(ProxySecurity.UnusedKeyRetentionDays, 0);
         SseKeepAliveIntervalSeconds = Math.Clamp(
             SseKeepAliveIntervalSeconds, MinSseKeepAliveIntervalSeconds, MaxSseKeepAliveIntervalSeconds);
         HeartbeatIntervalSeconds = Math.Clamp(
