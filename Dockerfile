@@ -57,15 +57,43 @@ RUN set -eu; \
 # ios, linux-ppc64le, win-arm64 and win-x86 binaries, 327 MB of which this image can never use.
 # Scoping to the RID flattens the remaining linux-x64 .so files next to the module DLL, which
 # is the first path ModuleAssemblyLoadContext.LoadUnmanagedDll probes. Verified: 327 MB -> 57 MB.
+#
+# BUNDLE_MODULES decides which modules this image carries: "all" (the default, so existing builds
+# are unchanged), "none" for a proxy with no MCP surface at all, or a comma/space-separated list
+# of name fragments matched case-sensitively against the name after "Kaeo LLM Proxy Module "
+# ("SSH,TeamCity", or "Web" for both Web modules). Modules are plugins: the host references none
+# of them, ModuleHost never scans a directory, and nothing here is required for the proxy, the
+# dashboard or the MCP endpoint to start. A deployment that wants to keep every module out can
+# also leave the image alone and clear KAEO_MODULE_SEED_DIRECTORY at runtime instead.
+ARG BUNDLE_MODULES=all
 RUN set -eu; \
-    for project in src/Kaeo\ LLM\ Proxy\ Module*/*.csproj; do \
-        name="$(basename "$project" .csproj)"; \
-        echo "Publishing module $name"; \
-        dotnet publish "$project" \
-            -c Release -f net11.0 -p:TargetFrameworks=net11.0 -p:PackModuleOnBuild=false \
-            -r linux-x64 --self-contained false \
-            -o "/publish/modules/$name"; \
-    done
+    mkdir -p /publish/modules; \
+    if [ "${BUNDLE_MODULES}" = "none" ]; then \
+        echo "BUNDLE_MODULES=none: publishing no modules"; \
+    else \
+        wanted="$(printf '%s' "${BUNDLE_MODULES}" | tr ',' ' ')"; \
+        for project in src/Kaeo\ LLM\ Proxy\ Module*/*.csproj; do \
+            name="$(basename "$project" .csproj)"; \
+            short="${name#Kaeo LLM Proxy Module }"; \
+            selected=0; \
+            if [ "${BUNDLE_MODULES}" = "all" ]; then \
+                selected=1; \
+            else \
+                for word in $wanted; do \
+                    case "$short" in *"$word"*) selected=1 ;; esac; \
+                done; \
+            fi; \
+            if [ "$selected" -eq 0 ]; then \
+                echo "skipping module $name (not selected by BUNDLE_MODULES=${BUNDLE_MODULES})"; \
+                continue; \
+            fi; \
+            echo "Publishing module $name"; \
+            dotnet publish "$project" \
+                -c Release -f net11.0 -p:TargetFrameworks=net11.0 -p:PackModuleOnBuild=false \
+                -r linux-x64 --self-contained false \
+                -o "/publish/modules/$name"; \
+        done; \
+    fi
 
 # ---------------------------------------------------------------------------
 # runtime

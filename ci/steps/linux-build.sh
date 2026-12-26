@@ -28,12 +28,34 @@ CONFIGURATION="${1:-Release}"
 #     files, so it has by far the widest window. Deleting the entry alone never recovered it.
 #
 # A failed restore therefore escalates instead of repeating itself: drop the entry the error
-# named, then re-download past the http cache, then abandon the shared volume for a cache on
-# the agent's own disk. Restores are also serialised with flock, so the race that produces the
-# broken entry in the first place cannot happen between containers on the same host.
+# named, then re-download past the http cache, then abandon the shared volume for a private
+# cache. Restores are also serialised with flock, so the race that produces the broken entry in
+# the first place cannot happen between containers on the same host.
 CACHE_ROOT="${NUGET_PACKAGES:-$HOME/.nuget/packages}"
-ISOLATED_ROOT="${HOME}/.nuget/packages-ci"
+# The last-resort cache has to sit on a *different* filesystem from the shared one. $HOME is the
+# wrong fallback: on these agents it resolves onto the work volume, which runs at 92% full and
+# cannot hold Playwright's ~900 MB unpack. /tmp is the container's own overlay, independent of
+# both the shared cache and the work volume.
+ISOLATED_ROOT="${KAEO_NUGET_ISOLATED_CACHE:-${TMPDIR:-/tmp}/kaeo-nuget-cache}"
 RESTORE_CACHE_ROOT=""	# set by restore() when it had to abandon the shared cache
+
+# Serialises restores against the other containers sharing this cache.
+#
+# Best-effort on purpose: a cache without a lock is still a usable cache, whereas a lock that
+# cannot be opened must never take the build down. The descriptor has to be opened with `exec`
+# in the shell that will run flock -- the shorter-looking `: 9>file && flock 9` opens fd 9 only
+# for the duration of the no-op, so flock always saw a closed descriptor and died with
+# "flock: 9: Bad file descriptor", which failed every single restore in a build.
+lock_restore() {
+	local lock="$1/.kaeo-restore.lock"
+	command -v flock >/dev/null 2>&1 || return 0
+	touch "$lock" 2>/dev/null || return 0
+	exec 9>"$lock" || return 0
+	# A half-hour wait covers a cold download of the largest package; past that the holder is
+	# wedged and this restore is better off running unlocked than waiting forever.
+	flock -w 1800 9 || return 0
+	return 0
+}
 
 # usage: restore_attempt <cache-root> <bypass-http-cache:0|1> <project> [restore args...]
 restore_attempt() {
@@ -42,22 +64,11 @@ restore_attempt() {
 	if [ "$nocache" = "1" ]; then
 		set -- "$@" --no-cache
 	fi
-	if command -v flock >/dev/null 2>&1; then
-		(
-			export NUGET_PACKAGES="$root"
-			# A half-hour wait covers a cold download of the largest package; past that the
-			# holder is wedged and this build is better off escalating to its own cache.
-			if : 9>"$root/.restore.lock" 2>/dev/null && flock -w 1800 9; then
-				exec dotnet restore "$@"
-			fi
-			exit 1
-		) 2>&1
-	else
-		(
-			export NUGET_PACKAGES="$root"
-			exec dotnet restore "$@"
-		) 2>&1
-	fi
+	(
+		export NUGET_PACKAGES="$root"
+		lock_restore "$root"
+		exec dotnet restore "$@"
+	) 2>&1
 }
 
 # The "<id>/<version>" folders a failed restore pointed at, never the cache root itself.
@@ -102,11 +113,17 @@ restore() {
 
 		suspect="$(suspect_entries "$output" "$root")"
 		{
-			echo "Restore of $name failed (attempt $attempt, cache $root)." >&2
+			echo "Restore of $name failed (attempt $attempt of 4, cache $root)." >&2
+			# The tail is what distinguishes a cache problem from a tooling or disk problem; without
+			# it a broken lock looked exactly like a genuine restore failure.
+			echo "--- restore output (tail) ---"
+			printf '%s\n' "$output" | tail -n 25
 			echo "--- diagnostics ---"
 			df -h "$root" . 2>&1 || true
 			if [ -n "$suspect" ]; then
 				printf 'suspect entries:\n%s\n' "$suspect"
+			else
+				echo "the error named no cache entry, so cache repair cannot help here." >&2
 			fi
 		} >&2
 
@@ -118,15 +135,20 @@ restore() {
 		drop_entries "$suspect"
 	done
 
-	echo "Restore of $name failed after 4 attempts." >&2
+	echo "Restore of $name failed after $attempt attempt(s)." >&2
 	return 1
 }
 
 # A restore that fell back to the isolated cache wrote absolute package paths into that
 # project's assets file, so only its own build may see that cache root.
+#
+# The restore status is checked explicitly rather than left to errexit: build_project is called
+# as the operand of an `if`, which disables errexit for the whole call tree, and a
+# `dotnet build --no-restore` after a failed restore produces a confusing second failure (or,
+# worse, silently builds against stale assets from a previous run).
 build_project() {
 	local project="$1"; shift
-	restore "$project" "$@"
+	restore "$project" "$@" || return 1
 	if [ -n "$RESTORE_CACHE_ROOT" ]; then
 		NUGET_PACKAGES="$RESTORE_CACHE_ROOT" dotnet build "$project" -c "$CONFIGURATION" --no-restore "$@"
 	else
@@ -134,19 +156,91 @@ build_project() {
 	fi
 }
 
-echo "Building headless host ($CONFIGURATION)..."
-build_project "src/Kaeo LLM Proxy Headless/Kaeo LLM Proxy Headless.csproj"
+# ---------------------------------------------------------------------------
+# What to build.
+#
+# Every module is a separate build with its own restore, its own output and its own verdict. A
+# module that fails is recorded and the loop carries on, so one broken module no longer hides
+# whether the other five and the host are healthy. The host references none of the modules, so a
+# module can never block it; the reverse is not true, and a host failure still stops the run.
+#
+# The selector is the second argument, or KAEO_BUILD_TARGET:
+#   all      the host, then every module (default)
+#   host     the headless host only
+#   modules  every module, skipping the host
+#   none     nothing (validates the selector wiring without compiling)
+#   <text>   only modules whose path contains <text>, e.g. "Web Browsing"
+# Pointing a dedicated TeamCity step at one module name is what gives a module its own build and
+# its own red/green, without a separate script per module.
+#
+# Modules are discovered from the tree rather than listed here, so adding or removing a module
+# project cannot leave this script silently out of sync. KAEO_MODULES overrides discovery with a
+# newline-separated list of project paths.
+# ---------------------------------------------------------------------------
+SELECTOR="${2:-${KAEO_BUILD_TARGET:-all}}"
 
-for module in \
-	"src/Kaeo LLM Proxy Module Chat Interface/Kaeo LLM Proxy Module Chat Interface.csproj" \
-	"src/Kaeo LLM Proxy Module Code Vector Store/Kaeo LLM Proxy Module Code Vector Store.csproj" \
-	"src/Kaeo LLM Proxy Module SSH/Kaeo LLM Proxy Module SSH.csproj" \
-	"src/Kaeo LLM Proxy Module TeamCity/Kaeo LLM Proxy Module TeamCity.csproj" \
-	"src/Kaeo LLM Proxy Module Web Browsing/Kaeo LLM Proxy Module Web Browsing.csproj" \
-	"src/Kaeo LLM Proxy Module Web Search/Kaeo LLM Proxy Module Web Search.csproj"
-do
-	echo "Building $(basename "$module" .csproj) (net11.0)..."
-	build_project "$module" -p:TargetFrameworks=net11.0
+BUILD_HOST=0
+WANT_MODULES=0
+case "$SELECTOR" in
+	all)     BUILD_HOST=1; WANT_MODULES=1 ;;
+	host)    BUILD_HOST=1 ;;
+	modules) WANT_MODULES=1 ;;
+	none)    ;;
+	*)       WANT_MODULES=1 ;;
+esac
+
+discover_modules() {
+	if [ -n "${KAEO_MODULES:-}" ]; then
+		printf '%s\n' "$KAEO_MODULES"
+	else
+		find src -maxdepth 2 -type f -path '*/Kaeo LLM Proxy Module*/*.csproj' | sort
+	fi
+}
+
+MODULES=()
+if [ "$WANT_MODULES" = "1" ]; then
+	while IFS= read -r project; do
+		[ -n "$project" ] || continue
+		if [ "$SELECTOR" = "all" ] || [ "$SELECTOR" = "modules" ] || [[ "$project" == *"$SELECTOR"* ]]; then
+			MODULES+=("$project")
+		fi
+	done < <(discover_modules)
+fi
+
+HOST_PROJECT="src/Kaeo LLM Proxy Headless/Kaeo LLM Proxy Headless.csproj"
+FAILED=()
+
+if [ "$BUILD_HOST" = "1" ]; then
+	echo "Building headless host ($CONFIGURATION)..."
+	if ! build_project "$HOST_PROJECT"; then
+		echo "The headless host failed to build; every module depends on it, stopping." >&2
+		exit 1
+	fi
+	echo "Headless host OK."
+	echo
+fi
+
+for module in ${MODULES[@]+"${MODULES[@]}"}; do
+	name="$(basename "$module" .csproj)"
+	echo "Building module $name (net11.0)..."
+	# The subshell scopes RESTORE_CACHE_ROOT, which restore() sets when it falls back to the
+	# isolated cache. Leaking it into the next module would point that build at the wrong assets.
+	if ( build_project "$module" -p:TargetFrameworks=net11.0 ); then
+		echo "$name OK."
+	else
+		FAILED+=("$name")
+		echo "$name FAILED." >&2
+	fi
+	echo
 done
 
+echo "=== Linux build summary ==="
+if [ "$WANT_MODULES" = "1" ] && [ "${#MODULES[@]}" -eq 0 ]; then
+	echo "no module matched selector '$SELECTOR'." >&2
+	exit 1
+fi
+if [ "${#FAILED[@]}" -gt 0 ]; then
+	printf 'failed modules: %s\n' "${FAILED[*]}" >&2
+	exit 1
+fi
 echo "Linux build complete."

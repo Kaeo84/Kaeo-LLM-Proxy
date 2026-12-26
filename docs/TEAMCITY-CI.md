@@ -41,6 +41,11 @@ them.
    both reference the Web project. The self-contained outputs carry the .NET
    runtime, so they can be deployed to a machine without the SDK/runtime
    installed.
+   Pass `-IncludeModulePackages` to also publish each MCP module into
+   `artifacts\publish\modules\<name>` and emit an upload-ready `.kaeomod` per
+   module. Off by default: no host project references a module, so a module's
+   build must never gate the app's release. When it is on, every module is
+   published and the failures are reported together at the end.
 4. **Stage to output share** — `ci/steps/stage-output.ps1`: zips the publish
    outputs, writes `BUILD-INFO.txt`, and prunes old versions.
 
@@ -91,13 +96,64 @@ TFM), and the VS extension are Windows-only and are not built there, and
 nothing is staged to the output share. Its value is catching cross-platform
 compile breaks before they reach a release.
 
+### Building one thing at a time
+
+The second argument (or the `KAEO_BUILD_TARGET` variable) selects what gets
+built. Modules are discovered from the tree, so the script cannot drift out of
+sync with the solution:
+
+| Selector | Builds |
+| --- | --- |
+| `all` (default) | the headless host, then every module |
+| `host` | the headless host only |
+| `modules` | every module, no host |
+| `none` | nothing — validates the script itself |
+| anything else | modules whose project path contains the text, host skipped |
+
+Each module is restored and built in its own `dotnet build`, and a failure is
+recorded against that module rather than aborting the step. The run ends with a
+summary and a non-zero exit if any of them failed. To give a module its own
+red/green in TeamCity, add a Command Line step per module:
+
+```
+bash ci/steps/linux-build.sh Release "Web Browsing"
+```
+
+That is the whole configuration — the name is matched against the project path,
+so it needs no script of its own and no edit here when a module is added.
+
+### Restore cache repair
+
+`/data/nuget-cache` is shared by every agent on the machine, and a package
+extracted by an older SDK can leave a `.nupkg.metadata` whose recorded
+`contentHash` does not match the `.nupkg` on disk. NuGet then fails the restore
+with `Could not find file '/data/nuget-cache/<pkg>/<ver>/<random>.<ext>'` — the
+name of a temp file that was already cleaned up. The failure is permanent until
+the entry is deleted, and it is not visible in the message.
+
+`linux-build.sh` detects that shape, deletes the offending package directories,
+and escalates: shared cache → shared cache again → shared cache with
+`--no-cache` → an isolated cache under `${TMPDIR:-/tmp}/kaeo-nuget-cache`. The
+isolated cache is deliberately *not* under `$HOME`: the agent work volume runs
+near full and a Playwright restore needs ~900 MB.
+
+Concurrent agents share the cache, so restores are serialised per root with
+`flock` where it exists. The lock is an optimisation, never a requirement — if
+`flock` is missing or the lock cannot be taken, the restore proceeds unlocked.
+(A lock that fails to open must not fail the build; an earlier revision did
+exactly that, reporting `flock: 9: Bad file descriptor` for every attempt.)
+
+When the error names no cache entry, cache repair cannot help; the script says
+so instead of burning the remaining attempts.
+
 The modules are built with `-p:TargetFrameworks=net11.0` rather than
 `-f net11.0`: `-f` restricts only the build, while restore still evaluates the
 Windows flavor and fails on Linux with `NETSDK1100`.
 
 The Linux agents need the .NET SDK installed (same requirement as the Windows
 agent's SDK step), and the `Container Image` configuration additionally needs a
-working container engine.
+working container engine. See [CONTAINER.md](CONTAINER.md) for the
+`BUNDLE_MODULES` argument that selects which modules the image ships.
 
 ### The Linux distributable
 

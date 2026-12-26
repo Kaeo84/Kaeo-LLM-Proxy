@@ -51,7 +51,7 @@ replaced by the environment value at the next launch.
 | `KAEO_REQUIRE_LOGIN` | unset | Setting this to `false` removes authentication from the dashboard. Not advised on a published port |
 | `KAEO_ALLOW_REMOTE_FIRST_RUN_SETUP` | unset | Unset means decide by container detection. Set `false` to force loopback-only setup |
 | `DOTNET_RUNNING_IN_CONTAINER` | `true` | Set by the image so detection does not depend on runtime-specific marker files |
-| `KAEO_MODULE_SEED_DIRECTORY` | `/app/modules` | Directory the host seeds modules from on startup |
+| `KAEO_MODULE_SEED_DIRECTORY` | `/app/modules` | Directory the host seeds modules from on startup. Set it **empty** to start with no modules at all |
 | `KAEO_SECURITY_PASSPHRASE` | unset | Encrypts upstream credentials. **Without it they will not decrypt after a container is recreated** |
 
 `KAEO_SECURITY_PASSPHRASE` deserves the emphasis: it is never written to disk by design, so losing
@@ -60,14 +60,28 @@ before you back up `/data`.
 
 ## Modules
 
-Four modules ship read-only in the image at `/app/modules` and are registered on first run:
-Web Search, SSH Command, Code Vector Store, Chat Interface.
+**No module is required.** The proxy, the dashboard and the MCP endpoint all start and work with
+zero modules loaded — modules are plugins, the host projects reference none of them, and
+`ModuleHost` never scans a directory on its own. Six ship in the image by default: Chat Interface,
+Code Vector Store, SSH, TeamCity, Web Browsing and Web Search.
 
-Seeding is opt-in and idempotent. `ModuleHost` never scans a directory on its own; the seeder runs
-only when `KAEO_MODULE_SEED_DIRECTORY` is set, routes everything through the normal import path so
-signature policy still applies, and stops once the registry rows exist. After the first run the
-database is the source of truth — **delete a module in the dashboard and it stays deleted**, it does
-not come back on restart.
+Two independent ways to have fewer of them:
+
+- **At build time** — `--build-arg BUNDLE_MODULES=` selects what the image carries at all, so the
+  unwanted code is not merely disabled but absent. See *Building the image yourself*.
+- **At runtime** — clear the seed directory. The modules stay on disk but nothing is registered:
+
+  ```yaml
+  environment:
+    KAEO_MODULE_SEED_DIRECTORY: ""
+  ```
+
+Either way, deleting a module in the dashboard is permanent; nothing re-adds it.
+
+Seeding is opt-in and idempotent. The seeder runs only when `KAEO_MODULE_SEED_DIRECTORY` is set,
+routes everything through the normal import path so signature policy still applies, and stops once
+the registry rows exist. After the first run the database is the source of truth — **delete a
+module in the dashboard and it stays deleted**, it does not come back on restart.
 
 To add your own, mount a directory and point the variable at it:
 
@@ -87,6 +101,21 @@ extract into `/data` and persist.
 ```bash
 docker build -t kaeo-llm-proxy:local .
 ```
+
+`BUNDLE_MODULES` decides which modules the image carries. It defaults to `all`, so an unqualified
+build is unchanged.
+
+```bash
+# No MCP modules at all: smallest image, nothing registered on first run.
+docker build --build-arg BUNDLE_MODULES=none -t kaeo-llm-proxy:lean .
+
+# A subset. Values are comma- or space-separated fragments of the name after
+# "Kaeo LLM Proxy Module ", so "Web" matches both Web Browsing and Web Search.
+docker build --build-arg BUNDLE_MODULES="SSH,TeamCity" -t kaeo-llm-proxy:ci .
+```
+
+Each selected module is published in its own `dotnet publish`, so a module that fails is reported
+against its own name instead of obscuring the rest.
 
 The runtime stage is `debian:trixie-slim` with the ASP.NET Core runtime installed by
 `dotnet-install.sh`. That is deliberate: **Microsoft publishes no Debian container image for .NET

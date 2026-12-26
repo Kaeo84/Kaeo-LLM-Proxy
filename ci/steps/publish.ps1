@@ -9,7 +9,8 @@
 param(
 	[string]$BuildNumber,
 	[string]$Configuration = 'Release',
-	[string]$Runtime = 'win-x64'
+	[string]$Runtime = 'win-x64',
+	[switch]$IncludeModulePackages
 )
 
 $ErrorActionPreference = 'Stop'
@@ -52,3 +53,32 @@ $linuxOut = Join-Path $publishRoot 'headless-linux-x64'
 Write-Host "Publishing src\Kaeo LLM Proxy Headless\Kaeo LLM Proxy Headless.csproj -> $linuxOut (linux-x64)"
 dotnet publish 'src\Kaeo LLM Proxy Headless\Kaeo LLM Proxy Headless.csproj' -c $Configuration -r linux-x64 --self-contained false @msbArgs -o $linuxOut
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+# MCP modules are plugins: no host project references one, and ModuleHost never
+# scans a directory, so nothing here is required to run the app. Publishing them
+# separately emits an upload-ready .kaeomod per module (ModuleBuild.targets does
+# that on Publish), which is how a user installs only the modules they want.
+# Opt-in so a module's build never gates the app's release.
+if ($IncludeModulePackages) {
+	$moduleRoot = Join-Path $publishRoot 'modules'
+	$failed = @()
+	$moduleDirs = Get-ChildItem (Join-Path $RepoRoot 'src') -Directory -Filter 'Kaeo LLM Proxy Module*' | Sort-Object Name
+	foreach ($dir in $moduleDirs) {
+		$proj = Get-ChildItem $dir.FullName -Filter '*.csproj' | Select-Object -First 1
+		if (-not $proj) { continue }
+		$out = Join-Path $moduleRoot $dir.Name
+		Write-Host "Publishing module $($dir.Name) -> $out"
+		# -f, not -p:TargetFrameworks: publish does not support the cross-targeting
+		# path (NETSDK1129). The portable net11.0 flavor is what both the tray host
+		# and the headless/Linux host load, so one package serves both.
+		dotnet publish $proj.FullName -c $Configuration -f net11.0 --self-contained false @msbArgs -o $out
+		if ($LASTEXITCODE -ne 0) { $failed += $dir.Name; continue }
+		$pkg = Get-ChildItem $out -Filter '*.kaeomod' -ErrorAction SilentlyContinue | Select-Object -First 1
+		if ($pkg) { Write-Host "  package: $($pkg.Name)" }
+		else { Write-Warning "  no .kaeomod produced for $($dir.Name); the folder is still usable with the manual --module-pack CLI" }
+	}
+	if ($failed.Count -gt 0) {
+		Write-Host "Module publish failed: $($failed -join ', ')"
+		exit 1
+	}
+}

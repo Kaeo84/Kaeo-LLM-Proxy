@@ -40,9 +40,14 @@ if [ "$(basename "$CONTAINER_CLI")" = "podman" ]; then
 	format_args=(--format docker)
 fi
 
-echo "building ${IMAGE}:${VERSION}"
+# Which modules the image carries. Empty means "whatever the Dockerfile defaults to" (all), so
+# this only has to be set to slim an image down or to ship a subset.
+BUNDLE_MODULES="${BUNDLE_MODULES:-all}"
+
+echo "building ${IMAGE}:${VERSION} (BUNDLE_MODULES=${BUNDLE_MODULES})"
 "$CONTAINER_CLI" build \
 	"${format_args[@]}" \
+	--build-arg BUNDLE_MODULES="$BUNDLE_MODULES" \
 	${BUILD_NUM:+--build-arg KAEO_BUILD_NUMBER="$BUILD_NUM"} \
 	--build-arg BUILD_TIMESTAMP="$STAMP" \
 	--build-arg IMAGE_VERSION="$VERSION" \
