@@ -27,9 +27,10 @@
       </PropertyGroup>
 
   <!-- Acknowledge the two System.Text.Json advisories. The pinned version is forced by the
-       Visual Studio host (devenv.exe.config binds at most assembly version 10.0.0.10) and the
-       assembly is never shipped in the VSIX, so the lowest clean package version (10.0.16)
-       cannot be referenced without breaking the extension. Any NEW advisory still warns. -->
+        Visual Studio host (devenv.exe.config binds at most assembly version 10.0.0.14, and
+        10.0.0.10 on Visual Studio 18.12 and earlier) and the assembly is never shipped in the
+        VSIX, so the lowest clean package version (10.0.16) cannot be referenced without breaking
+        the extension. Any NEW advisory still warns. -->
   <ItemGroup>
     <NuGetAuditSuppress Include="https://github.com/advisories/GHSA-jhxf-6qff-p2jg" />
     <NuGetAuditSuppress Include="https://github.com/advisories/GHSA-mr7c-36pq-2g89" />
@@ -53,14 +54,16 @@
     <PackageReference Include="Microsoft.Extensions.AI.Abstractions">
       <ForceIncludeInVSIX>true</ForceIncludeInVSIX>
     </PackageReference>
-    <!-- BCL polyfills: devenv.exe.config binds 0.0.0.0-10.0.0.10 to the SharedAssemblies copies
-         (assembly version 10.0.0.10, verified on VS 18.12.12412.261). Pinning NuGet 10.0.10 makes
-         our compile-time references land exactly on that unified version, so IAsyncEnumerable<T>
-         and friends are the same type identity as VS's MEAI 10.4.0 sees them. Do NOT ship our own
-         copies (no ForceIncludeInVSIX): a second copy at a different version is what caused the
-         TypeLoadException. Going above 10.0.10 is also not an option - VSSDK excludes these
-         assemblies from the VSIX by simple name, so a 10.0.16 reference would have no local copy
-         to fall back on and would fail to bind. The GHSA-jhxf-6qff-p2jg / GHSA-mr7c-36pq-2g89
+    <!-- BCL polyfills: devenv.exe.config binds 0.0.0.0-10.0.0.14 to the SharedAssemblies copies
+         (assembly version 10.0.0.14, verified on VS 18.13.12514.329; the ceiling was 10.0.0.10 on
+         18.12). Pinning NuGet 10.0.10 rather than matching the ceiling keeps the VSIX loadable on
+         both - the redirect rolls forward - while a 10.0.14 pin would fail on any install that has
+         not taken the 18.13 update. Our compile-time references land on a version the host unifies
+         upward, so IAsyncEnumerable<T> and friends are the same type identity as VS's MEAI 10.4.0
+         sees them. Do NOT ship our own copies (no ForceIncludeInVSIX): a second copy at a different
+         version is what caused the TypeLoadException. Going above the ceiling is also not an option
+         - VSSDK excludes these assemblies from the VSIX by simple name, so a 10.0.16 reference
+         would have no local copy to fall back on and would fail to bind. The GHSA-jhxf-6qff-p2jg / GHSA-mr7c-36pq-2g89
          advisory on [10.0.0, 10.0.15] is therefore owned by Visual Studio servicing, which is why
          NU1903 is suppressed above. -->
     <PackageReference Include="System.Text.Json" />

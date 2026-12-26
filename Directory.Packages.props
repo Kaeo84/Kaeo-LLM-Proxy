@@ -15,9 +15,14 @@
 	had moved on.
 
 	A project that genuinely needs a different version must say so explicitly
-	with <PackageReference Include="..." VersionOverride="..." />. Use that only
-	for the documented Visual Studio host constraints below - never to "get
-	ahead" of the central version.
+	with <PackageReference Include="..." VersionOverride="..." />. There are exactly
+	two legitimate reasons, and both are documented at their call site:
+		* a Visual Studio host constraint - the VSIX cannot reference higher than
+			devenv.exe.config binds; and
+		* a .NET 11 floor, where a third-party package asks for only a 10.x asset and
+			the consuming project refuses to ship it inside a net11 process
+			(Microsoft.Extensions.AI.Abstractions in Infrastructure).
+	Never use it to "get ahead" of the central version.
 
 	Scope:
 	  * Applies to every project under src\.
@@ -42,6 +47,12 @@
   <ItemGroup Label="Cross-platform application stack (net11.0)">
 
 	<!--
+	  POLICY: the solution is .NET 11 and nothing in the application's own graph may sit on the
+	  .NET 10 release line. Microsoft's BCL and data packages are versioned with the runtime, so
+	  a 10.x pin here means a net10 assembly is shipped inside a net11 process. Anything that is
+	  still 10.x is either listed in the VS-host group below (forced by devenv.exe.config) or an
+	  outright mistake - bump it to the current 11.x patch.
+
 	  Logging. Used by 88 source files across every layer, so it is declared in
 	  Kaeo LLM Proxy Core (the de-facto shared library) and flows transitively to
 	  the modules, which compile against it but never ship it.
@@ -53,17 +64,20 @@
 	<!-- Storage. SQLitePCLRaw.lib.e_sqlite3 is declared explicitly as a security floor:
 		 GHSA-2m69-gcr7-jv3q is fixed in 2.1.11, and pinning it here guarantees the patched
 		 native library even if a future Microsoft.Data.Sqlite relaxes the requirement.
-		 2.1.14 is also the version Microsoft.Data.Sqlite 10.0.16 resolves to, so the pin
-		 does not downgrade anything. -->
-	<PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.16" />
-	<PackageVersion Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.14" />
+		 The 3.x line is what Microsoft.Data.Sqlite 11.0.1 resolves to, so the pin does not
+		 downgrade anything, and the two must move together: a 2.x native provider under a
+		 3.x core is an ABI mismatch, not a warning. Note that lib.e_sqlite3 left the
+		 SQLitePCLRaw release scheme in 3.x and now tracks the bundled SQLite version, so the
+		 floor is 3.50.3 - not 3.0.5, which has never existed and would raise NU1603. -->
+	<PackageVersion Include="Microsoft.Data.Sqlite" Version="11.0.1" />
+	<PackageVersion Include="SQLitePCLRaw.lib.e_sqlite3" Version="3.50.3" />
 
 	<!-- Protocols / transports. -->
 	<PackageVersion Include="ModelContextProtocol" Version="2.4.1" />
 	<PackageVersion Include="SSH.NET" Version="2026.0.1" />
 
 	<!-- Secret storage on Windows. -->
-	<PackageVersion Include="System.Security.Cryptography.ProtectedData" Version="10.0.16" />
+	<PackageVersion Include="System.Security.Cryptography.ProtectedData" Version="11.0.1" />
 
 	<!-- Code Vector Store module: native search + git + ONNX embeddings. -->
 	<PackageVersion Include="sqlite-vec" Version="0.1.7-alpha.2.1" />
@@ -93,18 +107,24 @@
 	  binds, because the VSIX deliberately does NOT ship these assemblies - the
 	  host's copy is the one that executes.
 
-	  Verified against Visual Studio 18.12.12412.261 (Enterprise):
-		devenv.exe.config binding redirects, oldVersion="0.0.0.0-10.0.0.10"
-		SharedAssemblies\System.Text.Json\10.0.0.10\10.0.10\netfx\...
-		SharedAssemblies\Microsoft.Bcl.AsyncInterfaces\10.0.0.10\...
-		SharedAssemblies\System.IO.Pipelines\10.0.0.10\...
+		Verified against Visual Studio 18.13.12514.329 (Enterprise):
+		devenv.exe.config binding redirects, oldVersion="0.0.0.0-10.0.0.14"
+		SharedAssemblies\System.Text.Json\10.0.0.14\10.0.14\netfx\...
+		SharedAssemblies\Microsoft.Bcl.AsyncInterfaces\10.0.0.14\...
+		SharedAssemblies\System.IO.Pipelines\10.0.0.14\...
 
-	  Referencing a package whose assembly version is HIGHER than the ceiling
-	  (e.g. System.Text.Json 10.0.16 -> assembly version 10.0.0.16) produces a
-	  reference that cannot bind at runtime: VSSDK excludes the assembly from the
-	  VSIX by simple name, so there is no local copy to fall back on, and the
-	  redirect refuses to roll forward past 10.0.0.10. The result is a
-	  FileLoadException inside devenv.
+		The ceiling moved from 10.0.0.10 to 10.0.0.14 between VS 18.12 and 18.13. The pins
+		below deliberately stay at 10.0.10 rather than matching it: the redirect rolls
+		forward, so 10.0.10 loads on both, while 10.0.14 would fail on any install that has
+		not taken the 18.13 update yet. Bumping them buys nothing either - 10.0.14 is still
+		inside the advisory range quoted further down.
+
+		Referencing a package whose assembly version is HIGHER than the ceiling
+		(e.g. System.Text.Json 10.0.16 -> assembly version 10.0.0.16) produces a
+		reference that cannot bind at runtime: VSSDK excludes the assembly from the
+		VSIX by simple name, so there is no local copy to fall back on, and the
+		redirect refuses to roll forward past 10.0.0.14. The result is a
+		FileLoadException inside devenv.
 
 	  KNOWN RESIDUAL ADVISORY (deliberately acknowledged):
 	  GHSA-jhxf-6qff-p2jg and GHSA-mr7c-36pq-2g89 cover System.Text.Json

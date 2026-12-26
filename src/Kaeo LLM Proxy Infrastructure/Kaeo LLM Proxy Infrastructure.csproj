@@ -18,6 +18,13 @@
 		<PackageReference Include="ModelContextProtocol" />
 		<!-- Security floor for the native SQLite library (GHSA-2m69-gcr7-jv3q, fixed in 2.1.11). -->
 		<PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" />
+		<!-- .NET 11 floor. ModelContextProtocol.Core only asks for >= 10.11.0, so without this the
+				 MCP server drags the net10.0 build of Microsoft.Extensions.AI.Abstractions into a net11
+				 process. The central pin stays at 10.4.0 because devenv.exe.config binds no higher than
+				 10.4.0.0 and the VSIX shares the library, so the override is applied here - the one
+				 project that owns the ModelContextProtocol reference and is never loaded by Visual
+				 Studio. -->
+		<PackageReference Include="Microsoft.Extensions.AI.Abstractions" VersionOverride="11.1.0" />
 		<!-- Serilog is referenced centrally in Kaeo LLM Proxy Core and flows in transitively. -->
 		<PackageReference Include="Serilog.Formatting.Compact" />
 		<PackageReference Include="Serilog.Sinks.File" />

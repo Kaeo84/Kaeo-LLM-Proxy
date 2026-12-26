@@ -283,11 +283,11 @@ fails the restore with `NU1903`/`NU1902` rather than only showing up in the repo
 
 The `net48` VSIX and the `netstandard2.0` `Kaeo VS Extension.Core` are deliberately **not** on the newest
 packages. `devenv.exe.config` binds a fixed assembly-version ceiling and Visual Studio loads its own copy
-of several assemblies from `SharedAssemblies`. Verified against Visual Studio 18.12.12412.261:
+of several assemblies from `SharedAssemblies`. Verified against Visual Studio 18.13.12514.329:
 
 | Package | Pinned | Assembly version VS binds | Why it stops there |
 | --- | --- | --- | --- |
-| `System.Text.Json`, `Microsoft.Bcl.AsyncInterfaces`, `System.IO.Pipelines` | 10.0.10 | `0.0.0.0–10.0.0.10` | VSSDK excludes these from the VSIX by simple name, so a higher reference has no local copy to fall back on and fails to bind |
+| `System.Text.Json`, `Microsoft.Bcl.AsyncInterfaces`, `System.IO.Pipelines` | 10.0.10 | `0.0.0.0–10.0.0.14` (VS 18.13; 18.12 and earlier stop at `10.0.0.10`) | VSSDK excludes these from the VSIX by simple name, so a higher reference has no local copy to fall back on and fails to bind |
 | `Microsoft.Extensions.AI`, `.Abstractions` | 10.4.0 | `0.0.0.0–10.4.0.0` | VS ships 10.4.0.0; a second copy caused the original `TypeLoadException` |
 | `Microsoft.CodeAnalysis.CSharp` | 5.12.0 | `0.0.0.0–5.12.0.0` | Roslyn must not be bundled |
 | `Microsoft.VisualStudio.*`, `Community.VisualStudio.Toolkit.17` | 17.14.x | — | the SDK generation VS 2026 targets |
@@ -297,12 +297,16 @@ The consequence is a **known, accepted advisory**: GHSA-jhxf-6qff-p2jg and GHSA-
 the current Visual Studio can load. The extension never ships its own `System.Text.Json.dll` — the copy that
 executes inside `devenv.exe` is Microsoft's, so this is remediated by a Visual Studio update, not by a
 package bump. Both advisories are acknowledged with `NuGetAuditSuppress` in the two projects (any *new*
-advisory still warns). When a VS release raises the ceiling to `10.0.0.16` or beyond, bump the three pins in
-`Directory.Packages.props` and delete the two `NuGetAuditSuppress` items.
+advisory still warns). Visual Studio 18.13 moved the ceiling from `10.0.0.10` to `10.0.0.14`, which is still
+inside the advisory range, so the pins deliberately stay at 10.0.10 — that keeps the VSIX loadable on
+pre-18.13 installs too, and the redirect rolls forward on newer ones. When a VS release raises the ceiling
+to `10.0.0.16` or beyond, bump the three pins in `Directory.Packages.props` and delete the two
+`NuGetAuditSuppress` items.
 
-The .NET 10 side has no such constraint, but it uses the in-box `System.Text.Json` from the installed
-shared framework — keeping the **runtime** patched (10.0.16 or later) is what protects the proxy, which
-parses JSON from untrusted upstream providers and dashboard clients.
+The .NET 11 side has no such constraint: it uses the in-box `System.Text.Json` that ships with the
+installed shared framework (11.0.1), so there is no package to bump there — keeping the **.NET 11 runtime**
+itself patched is what protects the proxy, which parses JSON from untrusted upstream providers and
+dashboard clients.
 
 ## Configuration
 
@@ -1028,7 +1032,7 @@ and configuration details.
 ## System Requirements
 
 - Windows 10 version 22000 (21H2) or later for the tray app
-- [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)
+- [.NET 11 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/11.0)
 
 ### Platform support
 

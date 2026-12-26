@@ -54,7 +54,7 @@ a decision you make.
   framework-dependent `linux-x64` headless tar.gz), stage to
   `\\WIN25-SERVER\TeamCity Build Output`.
 - **`Build (Linux)`** (`KaeoLlmProxy_BuildLinux`) — Linux agent: compile-only
-  check of the headless host and the portable `net10.0` module flavors via
+  check of the headless host and the portable `net11.0` module flavors via
   `ci/steps/linux-build.sh`.
 
 There is no container tooling in this repository: no `Dockerfile`, no
@@ -151,7 +151,7 @@ works, provided the entrypoint `exec`s the app so PID 1 receives the signal.
 passed into the build stage. No file stamping.
 
 **8. The test suite cannot run in the Linux image build.**
-`Kaeo LLM Proxy.Tests` targets `net10.0-windows10.0.22000.0` with
+`Kaeo LLM Proxy.Tests` targets `net11.0-windows10.0.22000.0` with
 `UseWindowsForms` and references the WinForms tray app. Unit tests stay on the
 Windows configuration; the container configuration gets a runtime smoke test
 instead.

@@ -1,7 +1,7 @@
 # Copilot Instructions — Kaeo LLM Proxy
 
 ## Project Overview
-This is a **WinForms .NET 10** application that acts as an Ollama-compatible API proxy,
+This is a **WinForms .NET 11** application that acts as an Ollama-compatible API proxy,
 routing requests from Ollama clients to a llama.cpp server's OpenAI-compatible `/v1/` API.
 
 ## Repository Layout
