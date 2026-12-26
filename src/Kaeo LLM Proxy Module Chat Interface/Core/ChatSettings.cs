@@ -24,6 +24,12 @@ internal sealed class ChatSettings
     /// <summary>Default seconds between receive polls for newly added channels (clamped 5..300).</summary>
     public int DefaultPollIntervalSeconds { get; set; } = 15;
 
+    /// <summary>
+    /// Channel used when a tool call omits the channel argument. Empty means the argument is
+    /// required, which is the historical behaviour.
+    /// </summary>
+    public string DefaultChannelName { get; set; } = string.Empty;
+
     /// <summary>How much chat activity is recorded into the host's MCP request log.</summary>
     public ChatMcpLogLevel McpLogLevel { get; set; } = ChatMcpLogLevel.Connectivity;
 }

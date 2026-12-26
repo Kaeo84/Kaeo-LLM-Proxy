@@ -18,6 +18,7 @@ internal sealed class ChatRepository(IModuleDatabase database)
     private const string DefaultAskTimeoutKey = "default_ask_timeout_seconds";
     private const string MaxMessageCharsKey = "max_message_chars";
     private const string DefaultPollIntervalKey = "default_poll_interval_seconds";
+    private const string DefaultChannelKey = "default_channel_name";
     private const string McpLogLevelKey = "mcp_log_level";
 
     private readonly IModuleDatabase _database = database;
@@ -37,6 +38,7 @@ internal sealed class ChatRepository(IModuleDatabase database)
             DefaultAskTimeoutSeconds = Math.Clamp(ReadInt(values, DefaultAskTimeoutKey, 300), 10, 3_600),
             MaxMessageChars = Math.Clamp(ReadInt(values, MaxMessageCharsKey, 4_000), 500, 50_000),
             DefaultPollIntervalSeconds = Math.Clamp(ReadInt(values, DefaultPollIntervalKey, 15), 5, 300),
+            DefaultChannelName = values.TryGetValue(DefaultChannelKey, out string? channel) ? channel.Trim() : string.Empty,
             McpLogLevel = ReadLogLevel(values, McpLogLevelKey, ChatMcpLogLevel.Connectivity),
         };
     }
@@ -52,6 +54,7 @@ internal sealed class ChatRepository(IModuleDatabase database)
         UpsertKeyValue("mcp_chat_settings", DefaultAskTimeoutKey, Math.Clamp(settings.DefaultAskTimeoutSeconds, 10, 3_600).ToString());
         UpsertKeyValue("mcp_chat_settings", MaxMessageCharsKey, Math.Clamp(settings.MaxMessageChars, 500, 50_000).ToString());
         UpsertKeyValue("mcp_chat_settings", DefaultPollIntervalKey, Math.Clamp(settings.DefaultPollIntervalSeconds, 5, 300).ToString());
+        UpsertKeyValue("mcp_chat_settings", DefaultChannelKey, settings.DefaultChannelName?.Trim() ?? string.Empty);
         UpsertKeyValue("mcp_chat_settings", McpLogLevelKey, settings.McpLogLevel.ToString());
     }
 
@@ -61,7 +64,7 @@ internal sealed class ChatRepository(IModuleDatabase database)
         _database.Query(
             """
             SELECT id, name, provider_type, target, credential_name, webhook_url, config_json,
-                   enabled, poll_interval_seconds
+                   enabled, poll_interval_seconds, allowed_repliers
             FROM mcp_chat_channels
             ORDER BY name;
             """,
@@ -75,7 +78,7 @@ internal sealed class ChatRepository(IModuleDatabase database)
         IReadOnlyList<ChatChannelConfig> matches = _database.Query(
             """
             SELECT id, name, provider_type, target, credential_name, webhook_url, config_json,
-                   enabled, poll_interval_seconds
+                   enabled, poll_interval_seconds, allowed_repliers
             FROM mcp_chat_channels
             WHERE name = $name COLLATE NOCASE
             LIMIT 1;
@@ -94,8 +97,10 @@ internal sealed class ChatRepository(IModuleDatabase database)
         object? id = _database.ExecuteScalar(
             """
             INSERT INTO mcp_chat_channels
-                (name, provider_type, target, credential_name, webhook_url, config_json, enabled, poll_interval_seconds)
-            VALUES ($name, $providerType, $target, $credentialName, $webhookUrl, $configJson, $enabled, $pollInterval);
+                (name, provider_type, target, credential_name, webhook_url, config_json, enabled,
+                 poll_interval_seconds, allowed_repliers)
+            VALUES ($name, $providerType, $target, $credentialName, $webhookUrl, $configJson, $enabled,
+                    $pollInterval, $allowedRepliers);
             SELECT last_insert_rowid();
             """,
             command => ConfigureChannelParameters(command, channel));
@@ -113,7 +118,8 @@ internal sealed class ChatRepository(IModuleDatabase database)
             UPDATE mcp_chat_channels
             SET name = $name, provider_type = $providerType, target = $target,
                 credential_name = $credentialName, webhook_url = $webhookUrl, config_json = $configJson,
-                enabled = $enabled, poll_interval_seconds = $pollInterval
+                enabled = $enabled, poll_interval_seconds = $pollInterval,
+                allowed_repliers = $allowedRepliers
             WHERE id = $id;
             """,
             command =>
@@ -183,6 +189,7 @@ internal sealed class ChatRepository(IModuleDatabase database)
         ConfigJson = reader.IsDBNull(6) ? null : reader.GetString(6),
         Enabled = reader.GetInt32(7) != 0,
         PollIntervalSeconds = Math.Clamp(reader.GetInt32(8), 5, 300),
+        AllowedRepliers = reader.IsDBNull(9) ? string.Empty : reader.GetString(9),
     };
 
     private static void ConfigureChannelParameters(DbCommand command, ChatChannelConfig channel)
@@ -195,6 +202,7 @@ internal sealed class ChatRepository(IModuleDatabase database)
         AddParameter(command, "$configJson", string.IsNullOrWhiteSpace(channel.ConfigJson) ? null : channel.ConfigJson);
         AddParameter(command, "$enabled", channel.Enabled ? 1 : 0);
         AddParameter(command, "$pollInterval", Math.Clamp(channel.PollIntervalSeconds, 5, 300));
+        AddParameter(command, "$allowedRepliers", string.IsNullOrWhiteSpace(channel.AllowedRepliers) ? null : channel.AllowedRepliers.Trim());
     }
 
     private Dictionary<string, string> LoadKeyValueTable(string table)

@@ -211,7 +211,7 @@ internal sealed class ChatBridge
                     }
 
                     if (!message.AuthorIsBot)
-                        CompleteMatchingWaiter(state, message);
+                        CompleteMatchingWaiter(channel, state, message);
                 }
             }
 
@@ -240,8 +240,28 @@ internal sealed class ChatBridge
     /// to the question, or the first human message posted after the question was sent (with a
     /// small clock-skew tolerance). Called under <see cref="ChannelState.Sync"/>.
     /// </summary>
-    private static void CompleteMatchingWaiter(ChannelState state, ChatIncomingMessage message)
+    /// <remarks>
+    /// A channel's replier allowlist gates this entirely: a message from anyone not listed is
+    /// still buffered and readable through chat_read, but it is never handed to the model as
+    /// the answer to a question. Without the gate, any member of a shared channel could steer
+    /// a running task simply by posting while a question was pending.
+    /// </remarks>
+    private void CompleteMatchingWaiter(ChatChannelConfig channel, ChannelState state, ChatIncomingMessage message)
     {
+        if (state.Waiters.Count == 0 || !channel.IsAllowedReplier(message.Author))
+        {
+            if (state.Waiters.Count > 0)
+            {
+                _activity.WriteAtFull(new McpActivityEntry(ChatActivityLogger.Source, "ask-ignored")
+                {
+                    Target = channel.Name,
+                    ResponseDetail = $"{message.Author} is not in the channel's allowed repliers.",
+                });
+            }
+
+            return;
+        }
+
         for (int i = 0; i < state.Waiters.Count; i++)
         {
             AskWaiter waiter = state.Waiters[i];
@@ -305,7 +325,7 @@ internal sealed class ChatBridge
             foreach (ChatIncomingMessage buffered in state.Buffer)
             {
                 if (!buffered.AuthorIsBot)
-                    CompleteMatchingWaiter(state, buffered);
+                    CompleteMatchingWaiter(channel, state, buffered);
                 if (waiter.Completion.Task.IsCompleted)
                     break;
             }
@@ -488,14 +508,42 @@ internal sealed class ChatBridge
         }
     }
 
+    /// <summary>
+    /// Resolves a channel by name, falling back to the configured default channel when the
+    /// caller omitted the argument. A default that no longer names a real channel is reported
+    /// rather than silently ignored, so the operator sees why every call suddenly fails.
+    /// </summary>
     private ChatChannelConfig ResolveChannel(string channelName)
     {
-        if (string.IsNullOrWhiteSpace(channelName))
-            throw new InvalidOperationException("Provide a channel name. Use chat_channels to list configured channels.");
+        string name = channelName?.Trim() ?? string.Empty;
+        if (name.Length == 0)
+        {
+            string configuredDefault;
+            try
+            {
+                configuredDefault = _repository.LoadSettings().DefaultChannelName?.Trim() ?? string.Empty;
+            }
+            catch (Exception ex) when (ex is IOException or SqliteException)
+            {
+                throw new InvalidOperationException(
+                    "Provide a channel name. Use chat_channels to list configured channels.", ex);
+            }
 
-        ChatChannelConfig channel = _repository.FindChannelByName(channelName.Trim())
+            if (configuredDefault.Length == 0)
+                throw new InvalidOperationException("Provide a channel name. Use chat_channels to list configured channels.");
+
+            ChatChannelConfig? fallback = _repository.FindChannelByName(configuredDefault);
+            if (fallback is null)
+                throw new InvalidOperationException(
+                    $"The default chat channel '{configuredDefault}' is no longer configured. " +
+                    "Name a channel explicitly and fix the default on the Chat Interface settings page.");
+
+            name = configuredDefault;
+        }
+
+        ChatChannelConfig channel = _repository.FindChannelByName(name)
             ?? throw new InvalidOperationException(
-                $"No chat channel named '{channelName.Trim()}' is configured. Use chat_channels to list channels.");
+                $"No chat channel named '{name}' is configured. Use chat_channels to list channels.");
 
         return channel.Enabled
             ? channel

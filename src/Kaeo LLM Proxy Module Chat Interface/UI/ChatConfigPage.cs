@@ -26,6 +26,7 @@ internal sealed class ChatConfigPage : TabPage
     private ComboBox _cmbLogLevel = null!;
 
     // Channels controls
+    private ComboBox _cmbDefaultChannel = null!;
     private ListView _lstChannels = null!;
     private Button _btnAddChannel = null!;
     private Button _btnEditChannel = null!;
@@ -148,9 +149,10 @@ internal sealed class ChatConfigPage : TabPage
     {
         GroupBox group = new() { Text = "Channels", Dock = DockStyle.Fill, Height = 220, Padding = new Padding(6) };
 
-        TableLayoutPanel inner = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+        TableLayoutPanel inner = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
         inner.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
         inner.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+        inner.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         inner.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         _lstChannels = new ListView
@@ -185,6 +187,19 @@ internal sealed class ChatConfigPage : TabPage
         buttons.Controls.Add(_btnRemoveChannel);
         buttons.Controls.Add(_btnRefresh);
         inner.Controls.Add(buttons, 0, 1);
+
+        // Editable so a channel can be set as default before it exists in the list.
+        _cmbDefaultChannel = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDown,
+            Width = 220,
+            Margin = new Padding(0, 4, 0, 0),
+        };
+        _cmbDefaultChannel.TextChanged += ChatSetting_Changed;
+        FlowLayoutPanel defaultRow = new() { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false };
+        defaultRow.Controls.Add(MakeCaption("Default channel for tools that omit it:"));
+        defaultRow.Controls.Add(_cmbDefaultChannel);
+        inner.Controls.Add(defaultRow, 0, 2);
 
         group.Controls.Add(inner);
         return group;
@@ -228,6 +243,7 @@ internal sealed class ChatConfigPage : TabPage
             _nudMaxMessageChars.Value = settings.MaxMessageChars;
             _nudPollInterval.Value = settings.DefaultPollIntervalSeconds;
             _cmbLogLevel.SelectedIndex = (int)settings.McpLogLevel;
+            _cmbDefaultChannel.Text = settings.DefaultChannelName;
         }
         catch (Exception ex) when (ex is IOException or SqliteException)
         {
@@ -257,6 +273,7 @@ internal sealed class ChatConfigPage : TabPage
                 MaxMessageChars = (int)_nudMaxMessageChars.Value,
                 DefaultPollIntervalSeconds = (int)_nudPollInterval.Value,
                 McpLogLevel = (ChatMcpLogLevel)Math.Max(_cmbLogLevel.SelectedIndex, 0),
+                DefaultChannelName = _cmbDefaultChannel.Text.Trim(),
             });
         }
         catch (Exception ex) when (ex is IOException or SqliteException)
@@ -278,6 +295,23 @@ internal sealed class ChatConfigPage : TabPage
             Log.Warning(ex, "Chat Interface channels could not be loaded");
             _lblStatus.Text = "Database unavailable; channels could not be loaded.";
             return;
+        }
+
+        // Repopulating the combo fires TextChanged; suppress the debounced save while we do it.
+        _loading = true;
+        try
+        {
+            string current = _cmbDefaultChannel.Text;
+            _cmbDefaultChannel.BeginUpdate();
+            _cmbDefaultChannel.Items.Clear();
+            foreach (ChatChannelStatus status in statuses)
+                _cmbDefaultChannel.Items.Add(status.Name);
+            _cmbDefaultChannel.Text = current;
+            _cmbDefaultChannel.EndUpdate();
+        }
+        finally
+        {
+            _loading = false;
         }
 
         _lstChannels.BeginUpdate();

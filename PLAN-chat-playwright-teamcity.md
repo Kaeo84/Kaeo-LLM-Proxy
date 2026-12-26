@@ -62,31 +62,41 @@ and the framing envelope, settings JSON returns only a `hasWebhookUrl` marker so
 never sees a stored secret, TLS + 30 s timeout + 1 MB response cap, no local listener, and
 fail-closed behaviour when the database is unavailable.
 
+Finding 2 (any member of a shared channel could answer a pending `chat_ask`) is closed by the
+replier allowlist in A.3.1.
+
 Plaintext `webhook_url` at rest in SQLite is already recorded in `SECURITY-REVIEW.md` and is
 not re-litigated here.
 
-### A.3 Remaining Chat work (needs approval)
+### A.3 Remaining Chat work
 
-1. **Replier allowlist (finding 2).** Add `allowedRepliers` (comma-separated display names or
-   ids) to the channel record and to `ChatChannelConfig`. When non-empty, `CompleteMatchingWaiter`
-   only completes on a message from a listed author; when empty, behaviour is unchanged so
-   existing installs are unaffected. Default: empty. WinForms + web schema, one `ChatBridge`
-   predicate, four tests.
-2. **Default channel.** Add `defaultChannelName` to `mcp_chat_settings` and make the
-   `channel` argument on `chat_send` / `chat_ask` / `chat_read` optional, falling back to it.
-   Without this, every model call must name a channel, which is the main friction for the
-   "notify me when you're done" workflow. Tool descriptions then say "omit to use the default".
-3. **Completion-notification convention.** Document a house style in `HelpText` and the README
-   ("post a short `[done] <task>` on the default channel when work finishes") so different
-   models behave alike and `chat_read` stays skimmable. Docs only.
-4. **`chat_ask` while stopped.** Keep the current honest "polling is not running" message
-   rather than auto-starting: an operator's explicit Stop should not be silently overridden.
-   The message will name the Start button.
+1. **Replier allowlist (finding 2) — done.** `allowedRepliers` lives on the channel record
+   (`mcp_chat_channels.allowed_repliers`) and on `ChatChannelConfig`, which owns the
+   `IsAllowedReplier` predicate: blank admits anyone (so existing installs are unaffected),
+   `*` is an explicit admit-all, otherwise the author must match an entry case-insensitively.
+   `CompleteMatchingWaiter` declines a non-listed author while still buffering the message for
+   `chat_read`, and writes an `ask-ignored` line to the MCP activity log so a silently ignored
+   operator is diagnosable. WinForms dialog row, web schema field, and an idempotent
+   `ALTER TABLE` migration for databases created before the column existed.
+2. **Default channel — done.** `defaultChannelName` in `mcp_chat_settings`, editable on the
+   desktop page (combo of configured channels) and the web page. `channel` is now optional on
+   `chat_send` / `chat_ask` / `chat_read`; a blank argument resolves through the default, and a
+   default that no longer names a channel is reported by name rather than silently ignored.
+3. **Completion-notification convention — done.** `HelpText` and the README describe the
+   `[done] <what>` house style, the default channel, and the replier allowlist.
+4. **`chat_ask` while stopped — deliberately unchanged.** The honest "polling is not running"
+   message stays; an operator's explicit Stop should not be silently overridden.
 
 ### A.4 Test depth for Chat
 
 Current coverage is one file (12 tests: Discord webhook + URL redaction). New tests added with
 A.2 bring 28 more (redaction shapes, free-text masking, mention escaping, `SecretRedactor`).
+Shipped with A.3: `ReplierAllowlistAndDefaultChannelTests` (27 tests) covers the allowlist
+predicate in both directions, `allowed_repliers` and `default_channel_name` persistence through
+the repository and the web settings surface, the `ALTER TABLE` migration against a database
+created before the column existed, and every default-channel resolution path (no default, a
+working default, a deleted default, an explicit name overriding it, a disabled default).
+
 Proposed next tranche, in value order:
 
 - `ChatBridgeTests` — waiter matching (reply-to vs recency, the 5 s window, bot-authored

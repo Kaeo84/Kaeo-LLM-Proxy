@@ -33,4 +33,36 @@ internal sealed class ChatChannelConfig
 
     /// <summary>Seconds between receive polls for this channel (clamped 5..300).</summary>
     public int PollIntervalSeconds { get; set; } = 15;
+
+    /// <summary>
+    /// Comma-separated display names or ids of the people whose messages may answer a
+    /// <c>chat_ask</c>. Empty means any human on the channel may answer, which is the
+    /// historical behaviour; set it on any channel with more than one member so an unrelated
+    /// reply from a third party cannot be handed to the model as the operator's instruction.
+    /// Comparison is case-insensitive and trims surrounding whitespace.
+    /// </summary>
+    public string AllowedRepliers { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Whether <paramref name="author"/> may answer a pending question on this channel. A
+    /// blank allowlist admits everyone; otherwise the author must match one entry exactly
+    /// (case-insensitive) or one entry may be the <c>*</c> wildcard.
+    /// </summary>
+    public bool IsAllowedReplier(string? author)
+    {
+        if (string.IsNullOrWhiteSpace(AllowedRepliers))
+            return true;
+
+        string who = author?.Trim() ?? string.Empty;
+        if (who.Length == 0)
+            return false;
+
+        foreach (string entry in AllowedRepliers.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (entry == "*" || string.Equals(entry, who, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
+    }
 }

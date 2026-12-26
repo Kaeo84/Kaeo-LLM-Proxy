@@ -46,6 +46,8 @@ internal sealed class ChatChannelDialog : Form
     private readonly Label _lblGoogleNote = new();
     private readonly Label _lblPollInterval = new();
     private readonly NumericUpDown _nudPollInterval = new();
+    private readonly Label _lblAllowedRepliers = new();
+    private readonly TextBox _txtAllowedRepliers = new();
     private readonly CheckBox _chkEnabled = new();
     private readonly Label _lblHint = new();
     private readonly FlowLayoutPanel _flpButtons = new();
@@ -70,8 +72,8 @@ internal sealed class ChatChannelDialog : Form
         _tlpMain.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
         _tlpMain.Dock = DockStyle.Fill;
         _tlpMain.Padding = new Padding(8);
-        _tlpMain.RowCount = 14;
-        for (int i = 0; i < 14; i++)
+        _tlpMain.RowCount = 15;
+        for (int i = 0; i < 15; i++)
             _tlpMain.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         AddRow(0, _lblName, "Name:", _txtName);
@@ -94,20 +96,21 @@ internal sealed class ChatChannelDialog : Form
         _tlpMain.Controls.Add(_lblGoogleNote, 0, 9);
 
         AddRow(10, _lblPollInterval, "Poll interval (s):", _nudPollInterval);
+        AddRow(11, _lblAllowedRepliers, "Allowed repliers:", _txtAllowedRepliers);
 
         _chkEnabled.AutoSize = true;
         _chkEnabled.Checked = true;
         _chkEnabled.Margin = new Padding(0, 4, 0, 4);
         _chkEnabled.Text = "Enabled";
         _tlpMain.SetColumnSpan(_chkEnabled, 2);
-        _tlpMain.Controls.Add(_chkEnabled, 0, 11);
+        _tlpMain.Controls.Add(_chkEnabled, 0, 12);
 
         _lblHint.AutoSize = true;
         _lblHint.ForeColor = SystemColors.GrayText;
         _lblHint.Margin = new Padding(0, 4, 0, 4);
         _lblHint.MaximumSize = new Size(420, 0);
         _tlpMain.SetColumnSpan(_lblHint, 2);
-        _tlpMain.Controls.Add(_lblHint, 0, 12);
+        _tlpMain.Controls.Add(_lblHint, 0, 13);
 
         _txtName.PlaceholderText = "e.g. team-alerts";
         _txtTarget.PlaceholderText = "Channel / chat id, or spaces/AAAA for Google Chat";
@@ -116,6 +119,7 @@ internal sealed class ChatChannelDialog : Form
         _txtClientId.PlaceholderText = "App registration client id (receive only)";
         _txtChatId.PlaceholderText = "Graph chat id, e.g. 19:...@thread.v2 (receive only)";
         _txtAccountId.PlaceholderText = "Zoom account id (Server-to-Server OAuth app)";
+        _txtAllowedRepliers.PlaceholderText = "Comma-separated names; blank lets anyone reply";
 
         _cmbProvider.DropDownStyle = ComboBoxStyle.DropDownList;
         foreach ((string display, _) in Providers)
@@ -141,7 +145,7 @@ internal sealed class ChatChannelDialog : Form
         _flpButtons.Controls.Add(_btnOk);
         _flpButtons.Controls.Add(_btnTest);
         _tlpMain.SetColumnSpan(_flpButtons, 2);
-        _tlpMain.Controls.Add(_flpButtons, 0, 13);
+        _tlpMain.Controls.Add(_flpButtons, 0, 14);
 
         _btnOk.AutoSize = true;
         _btnOk.MinimumSize = new Size(80, 28);
@@ -266,6 +270,7 @@ internal sealed class ChatChannelDialog : Form
             ConfigJson = configJson,
             Enabled = _chkEnabled.Checked,
             PollIntervalSeconds = (int)_nudPollInterval.Value,
+            AllowedRepliers = _txtAllowedRepliers.Text.Trim(),
         };
     }
 
@@ -280,6 +285,7 @@ internal sealed class ChatChannelDialog : Form
             _cmbCredential.SelectedIndex = 0;
         _txtWebhook.Text = config.WebhookUrl ?? string.Empty;
         _nudPollInterval.Value = Math.Clamp(config.PollIntervalSeconds, (int)_nudPollInterval.Minimum, (int)_nudPollInterval.Maximum);
+        _txtAllowedRepliers.Text = config.AllowedRepliers ?? string.Empty;
         _chkEnabled.Checked = config.Enabled;
 
         if (!string.IsNullOrWhiteSpace(config.ConfigJson))

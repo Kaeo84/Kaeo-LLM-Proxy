@@ -33,6 +33,9 @@ public sealed partial class ChatInterfaceModule : IModuleSettingsSchema
                     "Truncates a long incoming message before the model sees it."),
                 Int("defaultPollIntervalSeconds", "Default poll interval (seconds)", 5, 300,
                     "Applied to channels that have not set their own."),
+                Text("defaultChannelName", "Default channel",
+                    "Used when a tool call names no channel. Leave blank to require one every time.",
+                    "oncall"),
                 Enum("mcpLogLevel", "Activity logging",
                     "Full records every tool call with its arguments and the message text.",
                     ("errors", "Errors only"),
@@ -89,6 +92,10 @@ public sealed partial class ChatInterfaceModule : IModuleSettingsSchema
                         Bool("enabled", "Enabled"),
                         Int("pollIntervalSeconds", "Poll interval (seconds)", 5, 300,
                             "How often to check this channel for new messages."),
+                        Text("allowedRepliers", "Allowed repliers",
+                            "Comma-separated names allowed to answer chat_ask. " +
+                            "Blank lets anyone on the channel answer.",
+                            "Chad, chad.doe"),
                     ])),
         ],
     };

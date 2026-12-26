@@ -663,7 +663,7 @@ Built-in and module-provided tools:
 | **Web Search** | `web_search`, `web_fetch` | Search the web and fetch a page as clean text for the model to read. |
 | **SSH** | `ssh_connect`, `ssh_exec`, `ssh_disconnect`, `ssh_list` | Run commands on remote hosts over SSH, with connection reuse. |
 | **Code Vector Store** | `code_search`, `code_index`, `code_sync_repo`, `code_list_collections`, `code_status`, `code_remove`, `code_reindex` | Index a codebase into embeddings and answer "where is X handled?" with real file/line evidence. Supports remote HTTP embedding endpoints and a local ONNX CPU backend, agent-pushed indexing, and server-side git mirrors. |
-| **Chat Interface** | `chat_send`, `chat_ask`, `chat_read`, `chat_channels` | Bridge the model to Discord, Microsoft Teams, Slack, Google Chat, and Zoom channels. |
+| **Chat Interface** | `chat_send`, `chat_ask`, `chat_read`, `chat_channels` | Bridge the model to Discord, Microsoft Teams, Slack, Google Chat, and Zoom channels. Any number of channels can be configured at once and are polled independently; a default channel serves calls that omit the argument, and a per-channel replier allowlist limits who may answer a `chat_ask`. |
 
 Modules are packaged as `.kaeomod` files (signed when you want tamper detection) and managed on the
 **Modules** tab. They are per-platform when they carry native dependencies — see

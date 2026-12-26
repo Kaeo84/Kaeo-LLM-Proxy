@@ -37,6 +37,7 @@ public sealed partial class ChatInterfaceModule : IModuleSettingsJson
                     ["credentialName"] = c.CredentialName,
                     ["enabled"] = c.Enabled,
                     ["pollIntervalSeconds"] = c.PollIntervalSeconds,
+                    ["allowedRepliers"] = c.AllowedRepliers,
                     ["hasWebhookUrl"] = !string.IsNullOrWhiteSpace(c.WebhookUrl),
                 };
                 foreach ((string key, string jsonKey) in ConfigKeys)
@@ -121,6 +122,7 @@ public sealed partial class ChatInterfaceModule : IModuleSettingsJson
                 ConfigJson = configJson,
                 Enabled = c.Enabled,
                 PollIntervalSeconds = Math.Clamp(c.PollIntervalSeconds == 0 ? 15 : c.PollIntervalSeconds, 5, 300),
+                AllowedRepliers = c.AllowedRepliers?.Trim() ?? string.Empty,
             });
         }
 
@@ -187,6 +189,7 @@ public sealed partial class ChatInterfaceModule : IModuleSettingsJson
         public string? WebhookUrl { get; set; }
         public bool Enabled { get; set; } = true;
         public int PollIntervalSeconds { get; set; }
+        public string? AllowedRepliers { get; set; }
         public string? TenantId { get; set; }
         public string? ClientId { get; set; }
         public string? ChatId { get; set; }

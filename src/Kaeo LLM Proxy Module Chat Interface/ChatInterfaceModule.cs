@@ -51,6 +51,7 @@ public sealed partial class ChatInterfaceModule : IKaeoModule, IMcpToolModule, I
         try
         {
             ApplySchema(context.Database);
+            MigrateSchema(context.Database);
         }
         catch (Exception ex) when (ex is IOException or SqliteException)
         {
@@ -116,8 +117,32 @@ public sealed partial class ChatInterfaceModule : IKaeoModule, IMcpToolModule, I
         - chat_channels: lists configured channels, whether they can receive replies, and
           their poll health.
 
+        The channel argument is optional on all three tools. When it is omitted the channel
+        named in "Default channel" (Tools && Limits) is used; if none is set, the single
+        configured channel is used when there is exactly one.
+
         Polling must be running (Start button on this module's settings page, or the host's
         module start) for replies to be captured. Sending works even when polling is stopped.
+
+        MULTIPLE CHANNELS AND NOTIFICATIONS
+        Any number of channels can be configured at once (Discord, Teams, Slack, Google Chat
+        in any mix) and are polled independently, each with its own backoff and health. Point
+        a model at a specific channel with the channel argument, or leave it blank to use the
+        default. A common setup is a low-noise "notify" channel for fire-and-forget updates
+        and a personal DM channel for chat_ask.
+
+        For completion notices, agree on a marker with your models so the notifications stand
+        out in the channel, e.g. instruct them to start the chat_send text with "[done]"
+        followed by what finished. chat_send itself is plain text; the marker is purely a
+        convention you can filter or colour on.
+
+        WHO MAY ANSWER
+        chat_ask accepts a reply from any author seen on the channel while a question is
+        pending. On a shared channel, set "Allowed repliers" on the channel to a comma
+        separated list of display names or ids (for example "Chad, chad.doe") so only those
+        people can answer; "*" admits anyone, and leaving it blank admits everyone. Replies
+        from others are still recorded for chat_read but are ignored by a pending chat_ask,
+        and the decline is written to the MCP activity log.
 
         PLATFORM SETUP
 
@@ -202,7 +227,9 @@ CREATE TABLE IF NOT EXISTS mcp_chat_channels (
     webhook_url TEXT NULL,
     config_json TEXT NULL,
     enabled INTEGER NOT NULL DEFAULT 1,
-    poll_interval_seconds INTEGER NOT NULL DEFAULT 15
+    poll_interval_seconds INTEGER NOT NULL DEFAULT 15,
+    -- Comma-separated display names/ids allowed to answer chat_ask; NULL or empty admits any.
+    allowed_repliers TEXT NULL
 );
 
 -- Key/value settings for the Chat Interface feature (tool toggles, ask timeout, message cap,
@@ -214,4 +241,16 @@ CREATE TABLE IF NOT EXISTS mcp_chat_settings (
 """;
 
     private static void ApplySchema(IModuleDatabase database) => database.ExecuteSchemaScript(SchemaScript);
+
+    /// <summary>
+    /// Adds columns introduced after a database was first created. CREATE TABLE IF NOT EXISTS
+    /// leaves an existing table untouched, so a column only reachable through this path would
+    /// otherwise be missing on every install that predates it. Idempotent.
+    /// </summary>
+    private static void MigrateSchema(IModuleDatabase database)
+    {
+        IReadOnlyList<string> columns = database.Query("PRAGMA table_info(mcp_chat_channels);", reader => reader.GetString(1));
+        if (!columns.Contains("allowed_repliers", StringComparer.OrdinalIgnoreCase))
+            database.Execute("ALTER TABLE mcp_chat_channels ADD COLUMN allowed_repliers TEXT NULL;", _ => { });
+    }
 }
