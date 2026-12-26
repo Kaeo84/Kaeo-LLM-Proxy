@@ -182,6 +182,7 @@ internal static partial class DashboardEndpoints
                         return Results.NotFound(new { error = $"User {id} not found." });
 
                     (string plainText, string hash, string prefix, string? secret) = controller.Access.GenerateKeyMaterial();
+                    DateTime createdUtc = DateTime.UtcNow;
                     ProxyApiKey key = new()
                     {
                         UserId = id,
@@ -189,7 +190,12 @@ internal static partial class DashboardEndpoints
                         KeyHash = hash,
                         KeyPrefix = prefix,
                         KeySecret = secret,
-                        CreatedUtc = DateTime.UtcNow,
+                        CreatedUtc = createdUtc,
+                        // Administrators are not bound by the self-service maximum; a key they
+                        // create without a lifetime simply never expires.
+                        ExpiresUtc = write.Days is { } days && days > 0
+                            ? createdUtc.AddDays(days)
+                            : null,
                     };
 
                     controller.Database.InsertProxyApiKey(key);
@@ -267,7 +273,7 @@ internal static partial class DashboardEndpoints
                     (string plainText, string hash, string prefix, string? secret) = controller.Access.GenerateKeyMaterial();
                     DateTime createdUtc = DateTime.UtcNow;
 
-                    controller.Database.UpdateProxyApiKeyMaterial(id, hash, prefix, secret, createdUtc);
+                    controller.Database.UpdateProxyApiKeyMaterial(id, hash, prefix, secret, createdUtc, key.ExpiresUtc);
                     controller.Access.InvalidateCache();
 
                     key.KeyHash = hash;
@@ -401,16 +407,22 @@ internal static partial class DashboardEndpoints
 
     // Metadata only: prefix is a short non-secret fragment; hash and plaintext never appear.
     // canReveal tells the UI whether a reveal is possible or the key must be regenerated first.
-    private static object KeyView(ProxyApiKey key) => new
+    private static object KeyView(ProxyApiKey key)
     {
-        id = key.Id,
-        userId = key.UserId,
-        label = key.Label,
-        keyPrefix = key.KeyPrefix,
-        createdUtc = key.CreatedUtc,
-        lastUsedUtc = key.LastUsedUtc,
-        canReveal = !string.IsNullOrEmpty(key.KeySecret),
-    };
+        DateTime now = DateTime.UtcNow;
+        return new
+        {
+            id = key.Id,
+            userId = key.UserId,
+            label = key.Label,
+            keyPrefix = key.KeyPrefix,
+            createdUtc = key.CreatedUtc,
+            lastUsedUtc = key.LastUsedUtc,
+            expiresUtc = key.ExpiresUtc,
+            isExpired = key.IsExpired(now),
+            canReveal = !string.IsNullOrEmpty(key.KeySecret),
+        };
+    }
 
     // Built from the role vocabulary so a new role can never be missing from the message.
         private static readonly string RolesError =

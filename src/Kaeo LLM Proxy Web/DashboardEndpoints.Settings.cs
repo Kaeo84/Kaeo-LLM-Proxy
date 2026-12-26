@@ -131,6 +131,8 @@ internal static partial class DashboardEndpoints
             proxySecurity = new
             {
                 requireApiKey = s.ProxySecurity.RequireApiKey,
+                maxSelfIssuedKeyDays = s.ProxySecurity.MaxSelfIssuedKeyDays,
+                unusedKeyRetentionDays = s.ProxySecurity.UnusedKeyRetentionDays,
             },
             // Read-only convenience for the model editor's instruction-set picker. Names and
             // descriptions only — the injected instruction text never leaves the app.
@@ -181,6 +183,13 @@ internal static partial class DashboardEndpoints
                 if (!Enum.TryParse<NonProxiedCategory>(name, out NonProxiedCategory parsed) || !NonProxiedCategorySet.All.Contains(parsed))
                     return $"CollectNonProxiedCategories contains an unknown category '{name}'.";
             }
+        }
+        if (u.ProxySecurity is { } ps)
+        {
+            if (ps.MaxSelfIssuedKeyDays is < 1 or > 3650)
+                return "ProxySecurity.MaxSelfIssuedKeyDays must be between 1 and 3650 days.";
+            if (ps.UnusedKeyRetentionDays is < 0 or > 3650)
+                return "ProxySecurity.UnusedKeyRetentionDays must be between 0 and 3650 (0 keeps keys forever).";
         }
         if (u.Logging is { } lg)
         {
@@ -285,8 +294,15 @@ internal static partial class DashboardEndpoints
             if (wd.CertificatePassword is { } cpw) target.CertificatePassword = cpw;
         }
 
-        if (u.ProxySecurity is { } ps && ps.RequireApiKey is { } prak)
-            s.ProxySecurity.RequireApiKey = prak;
+        if (u.ProxySecurity is { } ps)
+        {
+            if (ps.RequireApiKey is { } prak)
+                s.ProxySecurity.RequireApiKey = prak;
+            if (ps.MaxSelfIssuedKeyDays is { } maxDays)
+                s.ProxySecurity.MaxSelfIssuedKeyDays = maxDays;
+            if (ps.UnusedKeyRetentionDays is { } retention)
+                s.ProxySecurity.UnusedKeyRetentionDays = retention;
+        }
 
         if (u.Logging is { } lg)
         {
@@ -316,5 +332,9 @@ internal static partial class DashboardEndpoints
         controller.McpStats.UpdateMaxEntriesWithBodies(s.Logging.MaxLogEntriesWithBodies);
         controller.NonProxiedStats.UpdateMaxEntriesWithBodies(s.Logging.MaxLogEntriesWithBodies);
         controller.WebStats.UpdateMaxEntriesWithBodies(s.Logging.MaxLogEntriesWithBodies);
+
+        // The unused-key sweep reads its window from here too, so changing the retention period
+        // takes effect without a restart (0 disables the timer entirely).
+        controller.Access.UpdateKeyRetention(s.ProxySecurity.UnusedKeyRetentionDays);
     }
 }

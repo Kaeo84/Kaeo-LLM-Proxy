@@ -175,6 +175,47 @@ internal sealed class WebDashboardUpdate
 internal sealed class ProxySecurityUpdate
 {
     public bool? RequireApiKey { get; set; }
+
+    /// <summary>Longest lifetime, in days, a user may ask for when minting their own key.</summary>
+    public int? MaxSelfIssuedKeyDays { get; set; }
+
+    /// <summary>Days an API key may go unused before it is pruned; 0 keeps keys forever.</summary>
+    public int? UnusedKeyRetentionDays { get; set; }
+}
+
+/// <summary>
+/// Self-service profile update from the Profile page. Deliberately carries nothing but name and
+/// email: the dashboard username is immutable, and roles and access grants belong to an
+/// administrator, so a crafted body cannot even attempt to widen the caller's own access.
+/// </summary>
+internal sealed class ProfileWrite
+{
+    public string? Name { get; set; }
+    public string? Email { get; set; }
+}
+
+/// <summary>
+/// Self-service password change. The current password is verified before the new one is applied,
+/// and <see cref="ConfirmPassword"/> must match <see cref="NewPassword"/> exactly.
+/// </summary>
+internal sealed class PasswordChangeWrite
+{
+    public string? CurrentPassword { get; set; }
+    public string? NewPassword { get; set; }
+    public string? ConfirmPassword { get; set; }
+}
+
+/// <summary>
+/// Key minted from the Profile page. The owner is always the signed-in user, so unlike the
+/// administrator payload there is no user id; <see cref="Days"/> is clamped to the configured
+/// maximum rather than being honoured verbatim.
+/// </summary>
+internal sealed class OwnKeyWrite
+{
+    public string? Label { get; set; }
+
+    /// <summary>Requested lifetime in days. Null asks for the configured maximum.</summary>
+    public int? Days { get; set; }
 }
 
 /// <summary>Proxy user create/update payload. Null fields on update are left untouched.</summary>
@@ -228,6 +269,12 @@ internal sealed class DashboardSetupWrite
 internal sealed class KeyWrite
 {
     public string? Label { get; set; }
+
+    /// <summary>
+    /// Lifetime in days for an administrator-created key. Null (the default) creates a key that
+    /// never expires — administrators are not bound by the self-service maximum.
+    /// </summary>
+    public int? Days { get; set; }
 }
 
 /// <summary>

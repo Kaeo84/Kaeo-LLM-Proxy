@@ -78,6 +78,7 @@ internal static partial class DashboardEndpoints
         MapCredentials(app, controller);
         MapModules(app, controller);
         MapUsers(app, controller);
+        MapProfile(app, controller);
         MapTestConsole(app, settings, controller);
     }
 
