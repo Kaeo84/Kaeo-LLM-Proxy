@@ -58,6 +58,31 @@ public sealed class ProxyAccessServiceTests : IDisposable
         return (key, plainText);
     }
 
+    private ProxyApiKey? FindKey(int id) => _database.LoadProxyApiKeys().FirstOrDefault(k => k.Id == id);
+
+    // Mints a key with a back-dated creation time and/or an explicit lifetime, which is what the
+    // self-service tokens feature writes and what the authenticator and sweeper have to honour.
+    private (ProxyApiKey Key, string PlainText) CreateKeyCreatedOn(
+        int userId, DateTime createdUtc, DateTime? expiresUtc = null)
+    {
+        (string plainText, string hash, string prefix) = ProxyAccessService.GenerateKey();
+        ProxyApiKey key = new()
+        {
+            UserId = userId,
+            Label = "scoped",
+            KeyHash = hash,
+            KeyPrefix = prefix,
+            CreatedUtc = createdUtc,
+            ExpiresUtc = expiresUtc,
+        };
+        _database.InsertProxyApiKey(key);
+        _access.InvalidateCache();
+        return (key, plainText);
+    }
+
+    private (ProxyApiKey Key, string PlainText) CreateKeyWithExpiry(int userId, DateTime? expiresUtc) =>
+        CreateKeyCreatedOn(userId, DateTime.UtcNow, expiresUtc);
+
     // Model and MCP grants live on the user now; every key that user holds inherits them.
     private ProxyUser GrantToUser(ProxyUser user, List<string>? allowedModels = null, bool mcpAccess = false)
     {
@@ -313,5 +338,126 @@ public sealed class ProxyAccessServiceTests : IDisposable
         Assert.True(ProxyAccessService.IsMcpModuleAllowed(new ProxyAccessPrincipal(admin, adminKey), "code-vector"));
         Assert.True(ProxyAccessService.IsMcpModuleAllowed(null, "code-vector"));
         Assert.Null(ProxyAccessService.AllowedMcpModules(new ProxyAccessPrincipal(admin, adminKey)));
+    }
+
+    [Fact]
+    public void ApiKey_ExpiresUtc_RoundTrips_AndClearingItRestoresAnUnlimitedKey()
+    {
+        ProxyUser user = CreateUser();
+        DateTime expiry = new(2030, 5, 4, 6, 7, 8, DateTimeKind.Utc);
+        (ProxyApiKey key, _) = CreateKeyWithExpiry(user.Id, expiry);
+
+        Assert.Equal(expiry, _database.FindProxyApiKeyByHash(key.KeyHash)!.ExpiresUtc);
+        Assert.True(_database.FindProxyApiKeyByHash(key.KeyHash)!.IsExpired(expiry));
+
+        (string hash, string prefix, _) = ProxyAccessService.GenerateKey();
+        _database.UpdateProxyApiKeyMaterial(key.Id, hash, prefix, null, DateTime.UtcNow, null);
+        ProxyApiKey unlimited = _database.FindProxyApiKeyByHash(hash)!;
+        Assert.Null(unlimited.ExpiresUtc);
+        Assert.False(unlimited.IsExpired(DateTime.UtcNow));
+    }
+
+    [Fact]
+    public void IsExpired_OnlyWhenTheInstantHasPassed()
+    {
+        ProxyApiKey key = new() { UserId = 1, KeyHash = "h" };
+        Assert.False(key.IsExpired(DateTime.UtcNow));
+
+        key.ExpiresUtc = DateTime.UtcNow.AddMinutes(5);
+        Assert.False(key.IsExpired(DateTime.UtcNow));
+
+        key.ExpiresUtc = DateTime.UtcNow.AddMinutes(-5);
+        Assert.True(key.IsExpired(DateTime.UtcNow));
+    }
+
+    [Fact]
+    public void Authenticate_ExpiredKey_ReturnsNull_ButTheRowSurvivesForRenewal()
+    {
+        ProxyUser user = CreateUser();
+        (ProxyApiKey key, string plainText) = CreateKeyWithExpiry(user.Id, DateTime.UtcNow.AddMinutes(-1));
+
+        Assert.Null(_access.Authenticate(plainText));
+
+        // Expired keys are inert, not deleted: the Profile page needs them to offer a renewal.
+        Assert.NotNull(FindKey(key.Id));
+    }
+
+    [Fact]
+    public void Authenticate_KeyExpiringInTheFuture_IsAccepted_AndAnUnlimitedKeyAlwaysIs()
+    {
+        ProxyUser user = CreateUser();
+        (ProxyApiKey limited, string limitedText) = CreateKeyWithExpiry(user.Id, DateTime.UtcNow.AddDays(30));
+        (ProxyApiKey unlimited, string unlimitedText) = CreateKey(user.Id);
+
+        Assert.NotNull(_access.Authenticate(limitedText));
+        Assert.NotNull(_access.Authenticate(unlimitedText));
+        Assert.Equal(limited.Id, _access.Authenticate(limitedText)!.Key.Id);
+    }
+
+    [Fact]
+    public void Authenticate_KeyThatExpiresWhileCached_IsRejected_AndTheRejectionSticks()
+    {
+        ProxyUser user = CreateUser();
+        (ProxyApiKey key, string plainText) = CreateKeyWithExpiry(user.Id, DateTime.UtcNow.AddSeconds(1));
+        Assert.NotNull(_access.Authenticate(plainText));
+
+        // Wait out the expiry but stay well inside the 5 second cache window, so the second call
+        // is served from the cache and has to notice the expiry there rather than re-reading.
+        Thread.Sleep(1600);
+
+        Assert.Null(_access.Authenticate(plainText));
+        Assert.Null(_access.Authenticate(plainText));
+        Assert.NotNull(FindKey(key.Id));
+    }
+
+    [Fact]
+    public void PruneUnusedProxyApiKeys_CollectsQuietKeys_AndMeasuresNeverUsedKeysFromCreation()
+    {
+        ProxyUser user = CreateUser();
+        (ProxyApiKey staleAndNeverUsed, _) = CreateKeyCreatedOn(user.Id, DateTime.UtcNow.AddDays(-45));
+        (ProxyApiKey wentQuiet, _) = CreateKey(user.Id);
+        (ProxyApiKey justMinted, _) = CreateKey(user.Id);
+        (ProxyApiKey stillActive, _) = CreateKey(user.Id);
+
+        _database.UpdateProxyApiKeyLastUsed(wentQuiet.Id, DateTime.UtcNow.AddDays(-45));
+        _database.UpdateProxyApiKeyLastUsed(stillActive.Id, DateTime.UtcNow.AddDays(-2));
+        // justMinted is never used but was created now, so the creation-time fallback keeps it.
+
+        int deleted = _database.PruneUnusedProxyApiKeys(DateTime.UtcNow.AddDays(-30));
+
+        Assert.Equal(2, deleted);
+        Assert.Null(FindKey(staleAndNeverUsed.Id));
+        Assert.Null(FindKey(wentQuiet.Id));
+        Assert.NotNull(FindKey(justMinted.Id));
+        Assert.NotNull(FindKey(stillActive.Id));
+    }
+
+    [Fact]
+    public void PruneUnusedProxyApiKeys_WithNoKeysPastTheCutoff_RemovesNothing()
+    {
+        ProxyUser user = CreateUser();
+        (ProxyApiKey key, _) = CreateKey(user.Id);
+
+        Assert.Equal(0, _database.PruneUnusedProxyApiKeys(DateTime.UtcNow.AddDays(-30)));
+        Assert.NotNull(FindKey(key.Id));
+    }
+
+    [Fact]
+    public void UpdateKeyRetention_AcceptsChangesAtRuntime_AndZeroDisablesTheSweep()
+    {
+        ProxyUser user = CreateUser();
+        (ProxyApiKey key, _) = CreateKey(user.Id);
+        _database.UpdateProxyApiKeyLastUsed(key.Id, DateTime.UtcNow.AddDays(-400));
+
+        // The sweep is timer-driven (first run five minutes in), so what is observable here is that
+        // retuning repeatedly, disabling, and disposing never throw and never touch the data.
+        _access.UpdateKeyRetention(30);
+        _access.UpdateKeyRetention(120);
+        _access.UpdateKeyRetention(0);
+        _access.UpdateKeyRetention(-5);
+        _access.Dispose();
+        _access.Dispose();
+
+        Assert.NotNull(FindKey(key.Id));
     }
 }

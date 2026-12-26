@@ -602,9 +602,11 @@ public class AppDatabaseSchemaTests
         using AppDatabase database = OpenDatabase(path);
 
         Assert.Contains("key_secret", ReadColumnNames(path, "proxy_api_keys"));
+        Assert.Contains("expires_utc", ReadColumnNames(path, "proxy_api_keys"));
         ProxyApiKey key = Assert.Single(database.LoadProxyApiKeys());
         Assert.Equal("legacy", key.Label);
         Assert.Null(key.KeySecret);
+        Assert.Null(key.ExpiresUtc);
 
         ProxyAccessService access = new(database);
         Assert.Null(access.RevealKey(key));
@@ -616,4 +618,54 @@ public class AppDatabaseSchemaTests
         ProxyApiKey reloaded = Assert.Single(database.LoadProxyApiKeys());
         Assert.Equal(plainText, access.RevealKey(reloaded));
     }
-            }
+
+    [Fact]
+    public void ProxyApiKeys_ExpiresUtc_IsInTheBaseline_AndRoundTripsBetweenNullAndAValue()
+    {
+        string path = NewDatabasePath();
+        using AppDatabase database = OpenDatabase(path);
+
+        // The reader consumes expires_utc by ordinal, so a baseline that omits it would only show up
+        // at runtime as "no such column". Pin both the column and its null handling here instead.
+        Assert.Contains("expires_utc", ReadColumnNames(path, "proxy_api_keys"));
+
+        ProxyUser user = new()
+        {
+            Name = "Ada",
+            Email = "ada@example.com",
+            CreatedUtc = new DateTime(2026, 3, 4, 5, 6, 7, DateTimeKind.Utc),
+            IsEnabled = true,
+            DashboardRole = "readOnly",
+        };
+        database.InsertProxyUser(user);
+
+        DateTime expiry = new(2031, 8, 9, 10, 11, 12, DateTimeKind.Utc);
+        database.InsertProxyApiKey(new ProxyApiKey
+        {
+            UserId = user.Id,
+            Label = "limited",
+            KeyHash = "hash-limited",
+            KeyPrefix = "kaeo-limited01",
+            CreatedUtc = new DateTime(2026, 3, 4, 5, 6, 7, DateTimeKind.Utc),
+            ExpiresUtc = expiry,
+        });
+        database.InsertProxyApiKey(new ProxyApiKey
+        {
+            UserId = user.Id,
+            Label = "unlimited",
+            KeyHash = "hash-unlimited",
+            KeyPrefix = "kaeo-unlimited01",
+            CreatedUtc = new DateTime(2026, 3, 4, 5, 6, 7, DateTimeKind.Utc),
+        });
+
+        IReadOnlyList<ProxyApiKey> keys = database.LoadProxyApiKeys();
+        Assert.Equal(2, keys.Count);
+        Assert.Equal(expiry, Assert.Single(keys, k => k.Label == "limited").ExpiresUtc);
+        Assert.Null(Assert.Single(keys, k => k.Label == "unlimited").ExpiresUtc);
+
+        // Reopening the same file must not disturb the stored lifetime.
+        database.Dispose();
+        using AppDatabase reopened = OpenDatabase(path);
+        Assert.Equal(expiry, Assert.Single(reopened.LoadProxyApiKeys(), k => k.Label == "limited").ExpiresUtc);
+    }
+}
