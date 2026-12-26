@@ -27,6 +27,9 @@ internal sealed class DiscordChatProvider(ISecretProvider secrets) : IChatProvid
     public bool CanReceive(ChatChannelConfig channel) =>
         !string.IsNullOrWhiteSpace(channel.CredentialName) && !string.IsNullOrWhiteSpace(channel.Target);
 
+    // Message text is model-authored, so never let it ping @everyone, @here, roles or users.
+    private static readonly object NoAllowedMentions = new { parse = Array.Empty<string>() };
+
     public async Task<string> SendAsync(ChatChannelConfig channel, string text, CancellationToken cancellationToken)
     {
         // Webhook sends need no credential: the URL itself carries the secret token.
@@ -39,7 +42,7 @@ internal sealed class DiscordChatProvider(ISecretProvider secrets) : IChatProvid
 
         string token = RequireBotToken(channel);
         string url = $"{ApiBase}/channels/{Uri.EscapeDataString(channel.Target.Trim())}/messages";
-        string json = JsonSerializer.Serialize(new { content = text });
+        string json = JsonSerializer.Serialize(new { content = text, allowed_mentions = NoAllowedMentions });
 
         string body = await ChatHttp.PostJsonAsync(url, json,
             request => request.Headers.Authorization = new AuthenticationHeaderValue("Bot", token),
@@ -56,7 +59,7 @@ internal sealed class DiscordChatProvider(ISecretProvider secrets) : IChatProvid
             throw new InvalidOperationException(
                 $"Channel '{channel.Name}' has an invalid Discord webhook URL (must be an absolute https URL).");
 
-        string json = JsonSerializer.Serialize(new { content = text });
+        string json = JsonSerializer.Serialize(new { content = text, allowed_mentions = NoAllowedMentions });
         string body = await ChatHttp.PostJsonAsync(BuildWebhookExecuteUrl(webhookUrl), json,
             configure: null, cancellationToken).ConfigureAwait(false);
 

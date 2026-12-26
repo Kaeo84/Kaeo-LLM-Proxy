@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Kaeo.LlmProxy.Module.ChatInterface;
 
@@ -78,7 +79,7 @@ internal static class ChatHttp
             {
                 string url = request.RequestUri?.ToString() ?? string.Empty;
                 throw new HttpRequestException(
-                    $"HTTP {(int)response.StatusCode} from {RedactUrl(url)}: {Truncate(body, 300)}");
+                    $"HTTP {(int)response.StatusCode} from {RedactUrl(url)}: {RedactText(Truncate(body, 300))}");
             }
 
             return body;
@@ -106,37 +107,125 @@ internal static class ChatHttp
         return Encoding.UTF8.GetString(buffer.ToArray());
     }
 
+    // Known webhook URL shapes: the path marker and how many following segments are non-secret
+    // resource ids worth keeping for diagnosis. The final segment is always treated as the
+    // credential, so a shape with nothing after its kept ids is left untouched.
+    private static readonly (string Marker, int KeepSegments)[] CredentialPathShapes =
+    [
+        ("/api/webhooks/", 1), // Discord: /api/webhooks/{webhookId}/{token}
+        ("/services/", 2),     // Slack:   /services/{teamId}/{channelId}/{token}
+        ("/webhookb2/", 0),    // Teams connector: everything after is credential material
+        ("/webhook/", 0),      // Teams legacy connector
+        ("/workflows/", 0),    // Teams Workflows / Power Automate HTTP trigger
+    ];
+
+    // Runs of token-shaped characters long enough to be a secret rather than a word.
+    private static readonly Regex OpaqueTokenRegex = new(@"[A-Za-z0-9_-]{16,}", RegexOptions.Compiled);
+
     /// <summary>
-    /// Strips the query string, fragment, and any userinfo from a URL so secret webhook tokens
-    /// (which live in the query) never appear in logs or error messages. Discord webhook tokens
-    /// live in the path (/api/webhooks/{id}/{token}), so that segment is masked too.
+    /// Strips the query string, fragment and any userinfo from a URL, then masks the path
+    /// segments that carry credentials. Webhook secrets live in the query for Google Chat, in
+    /// the path for Discord, Slack and legacy Teams connectors, and in a mix for Teams
+    /// Workflows, so every known shape is masked from its marker onward and any remaining
+    /// opaque-looking segment is masked as a fallback for unrecognised hosts.
     /// </summary>
     public static string RedactUrl(string url)
     {
         if (string.IsNullOrEmpty(url))
             return string.Empty;
 
+        string path = url;
         if (Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
-            return RedactWebhookToken(uri.GetLeftPart(UriPartial.Path));
+        {
+            path = uri.GetLeftPart(UriPartial.Path);
+        }
+        else
+        {
+            // Not a parseable absolute URL: cut at the first query/fragment marker defensively.
+            int cut = path.IndexOfAny(['?', '#']);
+            if (cut >= 0)
+                path = path[..cut];
+        }
 
-        // Not a parseable absolute URL: cut at the first query/fragment marker defensively.
-        int cut = url.IndexOfAny(['?', '#']);
-        return RedactWebhookToken(cut >= 0 ? url[..cut] : url);
+        return RedactPath(path);
     }
 
-    /// <summary>Masks the token segment of a Discord webhook path, keeping the webhook id.</summary>
-    private static string RedactWebhookToken(string path)
+    private static string RedactPath(string path)
     {
-        const string marker = "/api/webhooks/";
-        int markerIndex = path.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
-        if (markerIndex < 0)
+        foreach ((string marker, int keep) in CredentialPathShapes)
+        {
+            int index = path.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+            if (index < 0)
+                continue;
+
+            string head = path[..(index + marker.Length)];
+            string[] segments = path[(index + marker.Length)..].Split('/', StringSplitOptions.RemoveEmptyEntries);
+
+            // Nothing beyond the non-secret ids means there is no credential in this URL.
+            if (segments.Length <= keep)
+                return path;
+
+            // The remaining segments are the credential; keep only the shape's non-secret ids.
+            return keep > 0
+                ? head + string.Join('/', segments[..keep]) + "/***"
+                : head + "***";
+        }
+
+        if (path.Length == 0)
             return path;
 
-        int idStart = markerIndex + marker.Length;
-        int tokenStart = path.IndexOf('/', idStart);
-        return tokenStart >= 0 && tokenStart + 1 < path.Length
-            ? path[..(tokenStart + 1)] + "***"
-            : path;
+        string[] parts = path.Split('/');
+        for (int i = 0; i < parts.Length; i++)
+        {
+            if (IsOpaqueToken(parts[i]))
+                parts[i] = "***";
+        }
+
+        return string.Join('/', parts);
+    }
+
+    /// <summary>
+    /// True for segments that look like an opaque identifier: long, restricted to the charset
+    /// tokens use, and containing a digit. Resource words ("messages", "incomingwebhook")
+    /// have no digits and stay visible so errors remain diagnosable.
+    /// </summary>
+    private static bool IsOpaqueToken(string segment)
+    {
+        if (segment.Length < 16)
+            return false;
+
+        bool hasDigit = false;
+        foreach (char c in segment)
+        {
+            if (c is >= '0' and <= '9')
+                hasDigit = true;
+            else if (!char.IsAsciiLetter(c) && c != '-' && c != '_')
+                return false;
+        }
+
+        return hasDigit;
+    }
+
+    /// <summary>
+    /// Masks token-shaped runs in free text. Provider error bodies occasionally echo the
+    /// request URL (and therefore the webhook secret) back to us, and that body is included
+    /// in the message returned to the model.
+    /// </summary>
+    public static string RedactText(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return text;
+
+        return OpaqueTokenRegex.Replace(text, match =>
+        {
+            foreach (char c in match.Value)
+            {
+                if (c is >= '0' and <= '9')
+                    return "***";
+            }
+
+            return match.Value;
+        });
     }
 
     /// <summary>Sets a per-request Bearer authorization header.</summary>

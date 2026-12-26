@@ -20,6 +20,21 @@ internal static class ChatProviderSupport
                 $"Credential '{channel.CredentialName}' for channel '{channel.Name}' could not be resolved.");
     }
 
+    /// <summary>
+    /// Escapes Slack mrkdwn special sequences. Slack interprets <c>&lt;!channel&gt;</c>,
+    /// <c>&lt;!everyone&gt;</c> and <c>&lt;@U…&gt;</c> inside message text as pings, and the
+    /// text we send is model-authored, so it must not be able to alert a whole workspace.
+    /// </summary>
+    public static string EscapeSlackText(string text) =>
+        text.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
+
+    /// <summary>
+    /// Neutralises Google Chat's <c>@all</c>/<c>@here</c> broadcasts. Google Chat treats those
+    /// literals in message text as mentions; a preceding backslash renders them literally.
+    /// </summary>
+    public static string EscapeGoogleChatText(string text) =>
+        text.Replace("@all", "\\@all").Replace("@here", "\\@here");
+
     /// <summary>Reads a string field from the channel's provider-specific ConfigJson, or null.</summary>
     public static string? GetConfigValue(ChatChannelConfig channel, string key)
     {

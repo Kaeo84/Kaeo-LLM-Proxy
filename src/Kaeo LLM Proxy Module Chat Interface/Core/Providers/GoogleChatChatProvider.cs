@@ -32,7 +32,7 @@ internal sealed class GoogleChatChatProvider(ISecretProvider secrets) : IChatPro
             throw new InvalidOperationException(
                 $"Channel '{channel.Name}' has no Google Chat webhook URL configured.");
 
-        string json = JsonSerializer.Serialize(new { text });
+        string json = JsonSerializer.Serialize(new { text = ChatProviderSupport.EscapeGoogleChatText(text) });
         string body = await ChatHttp.PostJsonAsync(channel.WebhookUrl.Trim(), json, configure: null, cancellationToken)
             .ConfigureAwait(false);
 

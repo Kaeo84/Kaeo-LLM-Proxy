@@ -29,7 +29,7 @@ internal sealed class McpActivityLogAdapter(StatisticsService statistics) : IMcp
                         : RequestStatus.Success,
                 StatusCode = entry.StatusCode,
                 DurationMs = entry.DurationMs,
-                ErrorMessage = entry.ErrorMessage,
+                ErrorMessage = SecretRedactor.Redact(entry.ErrorMessage),
                 RequestBody = SecretRedactor.Redact(entry.RequestDetail),
                 ResponseBody = SecretRedactor.Redact(entry.ResponseDetail),
                 RequestBytes = entry.RequestDetail is null ? 0 : Encoding.UTF8.GetByteCount(entry.RequestDetail),

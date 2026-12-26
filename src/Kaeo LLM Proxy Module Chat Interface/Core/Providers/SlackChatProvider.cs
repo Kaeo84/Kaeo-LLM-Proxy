@@ -26,7 +26,7 @@ internal sealed class SlackChatProvider(ISecretProvider secrets) : IChatProvider
     public async Task<string> SendAsync(ChatChannelConfig channel, string text, CancellationToken cancellationToken)
     {
         string token = RequireBotToken(channel);
-        string json = JsonSerializer.Serialize(new { channel = channel.Target.Trim(), text });
+        string json = JsonSerializer.Serialize(new { channel = channel.Target.Trim(), text = ChatProviderSupport.EscapeSlackText(text) });
 
         string body = await ChatHttp.PostJsonAsync("https://slack.com/api/chat.postMessage", json,
             request => ChatHttp.SetBearer(request, token), cancellationToken).ConfigureAwait(false);

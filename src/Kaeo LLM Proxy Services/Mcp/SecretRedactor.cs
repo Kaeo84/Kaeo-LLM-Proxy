@@ -20,6 +20,13 @@ internal static class SecretRedactor
         @"(""(?:password|passwd|pwd|secret|clientsecret|client_secret|token|accesstoken|access_token|refreshtoken|refresh_token|apikey|api_key|privatekey|private_key|authorization|credential|credentials|passphrase|connectionstring|connection_string|bearer)""\s*:\s*)""(?:[^""\\]|\\.)*""",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+    // Incoming chat webhooks (Discord, Slack, Teams, Google Chat) carry their credential in
+    // the path or query, so the URL itself is the secret. Providers echo request URLs back in
+    // error bodies and exception messages, which reach this redactor as free-form text.
+    private static readonly Regex WebhookUrlRegex = new(
+        @"https?://[^\s""'<>]*?(?:webhook|hooks\.slack\.com|chat\.googleapis\.com)[^\s""'<>]*",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
     /// <summary>
     /// Returns <paramref name="text"/> with the values of known-sensitive JSON fields replaced
     /// by a fixed mask. Null/empty input is returned unchanged.
@@ -29,6 +36,7 @@ internal static class SecretRedactor
         if (string.IsNullOrEmpty(text))
             return text;
 
-        return SensitiveStringRegex.Replace(text, $"$1\"{Mask}\"");
+        string redacted = SensitiveStringRegex.Replace(text, $"$1\"{Mask}\"");
+        return WebhookUrlRegex.Replace(redacted, Mask);
     }
 }
