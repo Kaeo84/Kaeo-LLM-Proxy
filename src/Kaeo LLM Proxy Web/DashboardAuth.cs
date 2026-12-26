@@ -252,10 +252,15 @@ internal static class DashboardAuth
             || request.Path.Equals("/api/auth/logout", StringComparison.OrdinalIgnoreCase)
             || request.Path.Equals("/api/auth/me", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Assets the login page itself needs; everything else stays behind sign-in.</summary>
+    /// <summary>
+    /// Assets the login page itself needs; everything else stays behind sign-in. A script the login
+    /// page loads but that is not listed here is answered with a redirect to the login page, so the
+    /// browser parses HTML as JavaScript and the page dies with a syntax error.
+    /// </summary>
     public static bool IsPublicAsset(PathString path)
         => path.Equals("/login.html", StringComparison.OrdinalIgnoreCase)
             || path.Equals("/js/login.js", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/js/secrets.js", StringComparison.OrdinalIgnoreCase)
             || path.Equals("/favicon.ico", StringComparison.OrdinalIgnoreCase)
             || path.StartsWithSegments("/css", StringComparison.OrdinalIgnoreCase)
             || path.StartsWithSegments("/lib", StringComparison.OrdinalIgnoreCase);

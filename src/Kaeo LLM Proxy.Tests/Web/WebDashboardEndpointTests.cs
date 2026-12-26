@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Kaeo.LlmProxy.Core.Models;
 using Kaeo.LlmProxy.Infrastructure;
 using Kaeo.LlmProxy.Infrastructure.Modules;
@@ -704,15 +705,58 @@ public sealed class WebDashboardEndpointTests
 
         HttpResponseMessage loginPage = await b.Anonymous.GetAsync("/login.html");
         Assert.Equal(HttpStatusCode.OK, loginPage.StatusCode);
-        Assert.Contains("js/login.js", await loginPage.Content.ReadAsStringAsync());
+        string html = await loginPage.Content.ReadAsStringAsync();
+        Assert.Contains("js/login.js", html);
 
         Assert.Equal(HttpStatusCode.OK, (await b.Anonymous.GetAsync("/js/login.js")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await b.Anonymous.GetAsync("/css/app.css")).StatusCode);
+
+        // Every script and stylesheet the login page names has to be on the anonymous allowlist.
+        // A denied GET is answered with a redirect to login.html, so the browser fetches HTML in
+        // place of the script and dies on "Unexpected token '<'" — which is exactly how a newly
+        // added shared script silently breaks the sign-in page if the allowlist is not updated.
+        foreach (string src in LocalAssetReferences(html))
+        {
+            using HttpClient noRedirect = DashboardTestSession.CreateClient(b.Host.Url!, useCookies: false, allowAutoRedirect: false);
+            HttpResponseMessage asset = await noRedirect.GetAsync(src);
+
+            Assert.True(
+                asset.StatusCode == HttpStatusCode.OK,
+                $"'{src}' is referenced by login.html but is not served anonymously (got {asset.StatusCode}). "
+                + "Add it to DashboardAuth.IsPublicAsset.");
+
+            string mediaType = asset.Content.Headers.ContentType?.MediaType ?? string.Empty;
+            Assert.False(
+                mediaType.StartsWith("text/html", StringComparison.OrdinalIgnoreCase),
+                $"'{src}' is served as HTML, so the browser would parse markup as JavaScript.");
+        }
 
         using JsonDocument status = JsonDocument.Parse(await b.Anonymous.GetStringAsync("/api/auth/status"));
         Assert.True(status.RootElement.GetProperty("loginEnabled").GetBoolean());
         Assert.False(status.RootElement.GetProperty("setupRequired").GetBoolean());
         Assert.True(status.RootElement.GetProperty("requireLogin").GetBoolean());
+    }
+
+    /// <summary>
+    /// Pulls the page's own local <c>&lt;script src&gt;</c> and <c>&lt;link href&gt;</c> targets out
+    /// of the HTML, skipping absolute URLs so a CDN reference is not requested from the test host.
+    /// </summary>
+    private static IReadOnlyList<string> LocalAssetReferences(string html)
+    {
+        List<string> assets = [];
+
+        foreach (Match match in Regex.Matches(html, "(?:src|href)\\s*=\\s*[\"']([^\"']+)[\"']", RegexOptions.IgnoreCase))
+        {
+            string value = match.Groups[1].Value.Trim();
+            if (value.Length == 0) continue;
+            if (value.StartsWith("http", StringComparison.OrdinalIgnoreCase) || value.StartsWith("//", StringComparison.Ordinal)) continue;
+            if (value.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) continue;
+
+            // The page sits at the site root, so a relative "js/secrets.js" is "/js/secrets.js".
+            assets.Add(value.StartsWith('/') ? value : "/" + value);
+        }
+
+        return assets;
     }
 
     [Fact]
