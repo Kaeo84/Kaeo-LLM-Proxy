@@ -710,9 +710,9 @@ belonging to anybody else.
   but never changeable**; it is what the user signs in with and what the request log attributes
   traffic to.
 - **Change password** — *New password*, *Confirm new password*, then *Current password*. The current
-  password is verified before anything is written. Each field has a **Show** toggle so a mistyped
-  value can be inspected, and a rejected change leaves all three inputs exactly as typed — only a
-  successful change clears them. Changing your password keeps you signed in.
+  password is verified before anything is written. Each field has an **eye** button inside its right
+  edge so a mistyped value can be inspected, and a rejected change leaves all three inputs exactly as
+  typed — only a successful change clears them. Changing your password keeps you signed in.
 - **Your access** — read-only tables of your roles, your allowed models, and your MCP module access,
   rendered as disabled checkboxes so nothing can be toggled. A section you have no access of is
   omitted entirely, header included.

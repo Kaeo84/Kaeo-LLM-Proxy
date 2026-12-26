@@ -3134,20 +3134,50 @@
     // this one, and while they do the profile content sits detached in the modal layer stack.
     var profileBody = null;
 
-    // A password input with its own Show/Hide button. Each field gets an independent toggle so a
-    // user can reveal exactly the one entry they need to correct after a failed update.
+    // An open or crossed-out eye, drawn with currentColor so it follows the theme. Crossed out means
+    // the field is masked and clicking will reveal it.
+    function eyeIcon(revealed) {
+        var svg = svgEl('svg', {
+            viewBox: '0 0 24 24', width: 15, height: 15, fill: 'none',
+            stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+            'aria-hidden': 'true'
+        });
+        if (revealed) {
+            svg.appendChild(svgEl('path', { d: 'M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z' }));
+            svg.appendChild(svgEl('circle', { cx: 12, cy: 12, r: 3 }));
+        } else {
+            svg.appendChild(svgEl('path', {
+                d: 'M17.94 17.94A10.07 10.07 0 0 1 12 20C5 20 1 12 1 12a18.5 18.5 0 0 1 5.06-5.94' +
+                  'M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19' +
+                  'm-6.72-1.07a3 3 0 1 1-4.24-4.24'
+            }));
+            svg.appendChild(svgEl('line', { x1: 1, y1: 1, x2: 23, y2: 23 }));
+        }
+        return svg;
+    }
+
+    // A password input with its own reveal toggle. Each field gets an independent eye inside the
+    // input's right edge so a user can reveal exactly the one entry they need to correct after a
+    // failed update, without the button widening or reflowing the field.
     function secretField(label, hint, autocomplete) {
         var $input = $('<input type="password">').attr('autocomplete', autocomplete || 'new-password');
-        var $toggle = $('<button type="button" class="ghost">').text('Show').attr('aria-pressed', 'false');
+        var $toggle = $('<button type="button" class="secret-toggle">')
+            .attr('aria-pressed', 'false')
+            .attr('aria-label', 'Show ' + label)
+            .attr('title', 'Show')
+            .append(eyeIcon(false));
         $toggle.on('click', function () {
             var wasShowing = $input.attr('type') === 'text';
             $input.attr('type', wasShowing ? 'password' : 'text');
-            $toggle.text(wasShowing ? 'Show' : 'Hide').attr('aria-pressed', wasShowing ? 'false' : 'true');
+            $toggle.empty()
+                .append(eyeIcon(!wasShowing))
+                .attr('aria-pressed', wasShowing ? 'false' : 'true')
+                .attr('aria-label', (wasShowing ? 'Show ' : 'Hide ') + label)
+                .attr('title', wasShowing ? 'Show' : 'Hide');
         });
         var $field = $('<div class="field">')
             .append($('<label>').text(label))
-            .append($input)
-            .append($('<div class="actions">').append($toggle))
+            .append($('<div class="secret-wrap">').append($input).append($toggle))
             .append($('<span class="hint">').text(hint));
         return { $field: $field, $input: $input };
     }
