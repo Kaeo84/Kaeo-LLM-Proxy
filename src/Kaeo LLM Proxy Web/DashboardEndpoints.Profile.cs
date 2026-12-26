@@ -322,7 +322,7 @@ internal static partial class DashboardEndpoints
     }
 
     /// <summary>
-    /// Key metadata for the Profile page. Same non-secret fields as the admin view plus the expiry,
+    /// Key metadata for the Profile dialog. Same non-secret fields as the admin view plus the expiry,
     /// and never the plaintext or the hash.
     /// </summary>
     private static object OwnKeyView(ProxyApiKey key, DateTime nowUtc) => new

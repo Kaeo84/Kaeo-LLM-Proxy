@@ -62,7 +62,7 @@ public sealed class WebProfileEndpointTests
         await using Bundle b = await CreateBundleAsync();
         await CreateUserAsync(b, "Plain Person", "plain.person", "plain@example.com", roles: ["readOnly"]);
 
-        // A read-only account holds no dashboard capability at all, yet the Profile page is its own.
+        // A read-only account holds no dashboard capability at all, yet the Profile dialog is its own.
         using HttpClient self = await SignInAsync(b, "plain.person");
         using JsonDocument profile = await GetJsonAsync(self, "/api/profile");
         Assert.False(profile.RootElement.GetProperty("canManageOwnKeys").GetBoolean());

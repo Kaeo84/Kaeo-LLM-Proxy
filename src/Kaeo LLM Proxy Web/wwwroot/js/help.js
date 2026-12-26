@@ -19,7 +19,7 @@ window.KaeoHelp = {
                 { label: 'Navigation', text: 'Only the tabs your roles allow are listed. A missing tab is not merely hidden: its API calls are refused with a message naming the role you would need.' },
                 { label: 'Help', text: 'Always available, and filtered the same way — a topic appears only when you hold the role that unlocks it.' },
                 { label: 'Theme', text: 'The Auto / Light / Dark button in the top-right cycles the theme and remembers your choice for this browser.' },
-                { label: 'Profile', text: 'The Profile button beside the theme button opens your own details, password, roles, and (with the right role) your own API keys. It appears whenever you are signed in as a named account.' },
+                { label: 'Profile', text: 'The Profile button beside the theme button opens a dialog with your own details, password, roles, and (with the right role) your own API keys. It appears whenever you are signed in as a named account, and it opens over whatever tab you are on.' },
                 { label: 'Connection', text: 'The pill beside the theme button shows API state. Red means the last dashboard call failed; it retries on the next poll.' },
                 { label: 'Sign out', text: 'Ends your dashboard session. Proxy API keys are unaffected, so clients using them keep working.' }
             ],
@@ -29,13 +29,13 @@ window.KaeoHelp = {
             id: 'profile',
             title: 'Your profile',
             capability: null,
-            summary: 'The Profile button in the top-right opens your own record. It is the one page every signed-in user gets, and it can only ever show and change you — the server resolves the account from your session, never from what the page sends.',
+            summary: 'The Profile button in the top-right opens a dialog over the current tab with your own record. It is the one surface every signed-in user gets, and it can only ever show and change you — the server resolves the account from your session, never from what the dialog sends.',
             items: [
                 { label: 'Details', text: 'Your name and email are yours to edit. The dashboard username is shown but locked: an administrator issued it and it cannot be changed, by you or by them after creation.' },
                 { label: 'Password', text: 'Change it by giving your current password, the new one, and the new one again. Each field has its own Show button so you can check exactly what you typed, and a rejected attempt reports the reason without clearing anything you entered.' },
                 { label: 'Roles and access', text: 'Your roles, granted models, and granted MCP modules are listed with the control ticked and disabled, so it is obvious you hold them but cannot widen them. A section whose list is empty is not shown at all.' },
                 { label: 'Your own API keys', text: 'With the Self-Service Tokens role you also get a keys section: create a key for a chosen number of days, renew one, or delete one. Keys you mint here are always time-limited.' },
-                { label: 'Keys cannot be re-shown', text: 'A key you created is displayed once, at the moment it is created. There is no reveal on this page — showing a stored key stays an administrator action on the Users tab. If it is lost, Renew issues a brand-new key instead.' },
+                { label: 'Keys cannot be re-shown', text: 'A key you created is displayed once, at the moment it is created. There is no reveal in this dialog — showing a stored key stays an administrator action on the Users tab. If it is lost, Renew issues a brand-new key instead.' },
                 { label: 'Renewing', text: 'Renew does not extend the existing secret, it replaces it with a fresh one for the full configured lifetime, so a leaked key cannot be kept alive by clicking Renew. The old key stops working immediately.' },
                 { label: 'Expiry and clean-up', text: 'An expired key stops authenticating but stays listed so you can renew it. A key that is never presented to the proxy for longer than the configured retention period is deleted automatically and the removal is noted in the Sys Log.' }
             ],
@@ -228,7 +228,7 @@ window.KaeoHelp = {
                     ['Registration Read Only', 'The model registration API in read-only form. No dashboard tabs; intended for a service account API key.'],
                     ['Registration Read-Write', 'Registration Read Only plus registering, updating, and removing models and running a model scan. No dashboard tabs; intended for a service account API key.'],
                     ['Requests Read-Only', 'The full Requests log and Live Streams list, but the detail view opens only for rows and streams attributed to that user.'],
-                    ['Self-Service Tokens', 'Mint, renew, and delete their own time-limited API keys from the Profile page. They can never reveal a stored key or touch anyone else\u2019s keys.']
+                    ['Self-Service Tokens', 'Mint, renew, and delete their own time-limited API keys from the Profile dialog. They can never reveal a stored key or touch anyone else\u2019s keys.']
                 ]
             },
             note: 'Sys Log, Settings, Credentials, and Modules stay Admin-only whatever else is granted, because they expose payload text and stored secrets. The Live Streams list is reachable by Requests Read-Only, but its detail still opens only for the caller\u2019s own streams, and clearing the captured history stays Admin-only.'
@@ -267,7 +267,7 @@ window.KaeoHelp = {
                 { label: 'Web dashboard', text: 'Enabled, scheme, port, listen address, require login, and the HTTPS certificate credential.' },
                 { label: 'Model auto-management', text: 'The master switch, the scan interval, and the offline grace period for taking registered models out of service when their upstream goes down. Changes apply to the running scan loop without a restart. The watcher never adds models.' },
                 { label: 'API documents', text: 'Proxy API explorer serves /scalar and the proxy OpenAPI document; Registration API document serves /api/mappings/openapi.json. Each has its own switch, and the MCP explorer follows the MCP server settings instead \u2014 it has nothing to describe while that server is off.' },
-                { label: 'Proxy access security', text: 'Whether proxy requests must carry an API key, the longest lifetime a user may give a key they mint themselves on the Profile page, and how long a key may go unused before it is deleted automatically. The lifetime ceiling and the retention period take effect on save without a restart; 0 turns the retention sweep off.' },
+                { label: 'Proxy access security', text: 'Whether proxy requests must carry an API key, the longest lifetime a user may give a key they mint themselves in the Profile dialog, and how long a key may go unused before it is deleted automatically. The lifetime ceiling and the retention period take effect on save without a restart; 0 turns the retention sweep off.' },
                 { label: 'Applied when', text: 'Save applies what it can immediately; listen-address and web-port changes take effect on the next restart.' }
             ],
             note: 'Turning Require login off gives everyone who can reach the dashboard full Admin access. Only use it on an isolated, trusted network.'

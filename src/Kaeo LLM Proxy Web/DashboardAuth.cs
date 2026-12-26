@@ -289,7 +289,7 @@ internal static class DashboardAuth
         if (path.StartsWith("/api/testchat", StringComparison.OrdinalIgnoreCase))
             return DashboardCapability.TestConsole;
 
-        // The Profile page edits only the caller's own record — the handler takes the user id from
+        // The Profile dialog edits only the caller's own record — the handler takes the user id from
         // the cookie and never from the request — so a signed-in session is the whole requirement.
         // Minting keys under it is the separate Self-Service Tokens grant.
         if (path.StartsWith("/api/profile/keys", StringComparison.OrdinalIgnoreCase))

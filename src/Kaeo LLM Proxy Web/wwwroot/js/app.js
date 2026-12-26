@@ -132,8 +132,22 @@
     // ------------------------------------------------------------------ modal
     var modalOpen = false;
     var modalOnClose = null;
+    // Dialogs opened from inside another dialog (the Profile dialog's API-key flows do this) push
+    // the dialog underneath onto this stack instead of destroying it. Detaching rather than emptying
+    // keeps typed inputs and bound handlers alive, so closing the top dialog reveals the one below
+    // exactly as the user left it.
+    var modalLayers = [];
 
     function openModal(title, $body, buttons, wide, onClose) {
+        if (modalOpen) {
+            modalLayers.push({
+                title: $('#modal-title').text(),
+                $body: $('#modal-body').contents().detach(),
+                $buttons: $('#modal-buttons').children().detach(),
+                wide: $('#modal').hasClass('wide'),
+                onClose: modalOnClose
+            });
+        }
         $('#modal-title').text(title);
         $('#modal-body').empty().append($body);
         $('#modal-error').addClass('hidden').text('');
@@ -154,14 +168,29 @@
     }
 
     function closeModal() {
+        var closing = modalOnClose;
+        modalOnClose = null;
+        var layer = modalLayers.pop();
+        if (layer) {
+            // Reveal the dialog underneath rather than dismissing the whole stack. Its onClose is
+            // deliberately not run yet - that dialog is still open.
+            $('#modal-title').text(layer.title);
+            $('#modal-body').empty().append(layer.$body);
+            $('#modal-buttons').empty().append(layer.$buttons);
+            $('#modal-error').addClass('hidden').text('');
+            $('#modal').toggleClass('wide', layer.wide);
+            modalOpen = true;
+            modalOnClose = layer.onClose;
+            if (closing) closing();
+            $('#modal-body').find('input,select,textarea').first().trigger('focus');
+            return;
+        }
         $('#modal-backdrop').addClass('hidden');
         $('#modal-body').empty();
         modalOpen = false;
         // Runs for every close path (button, ×, backdrop, Escape) so callers can undo side effects
         // such as the selected-row highlight.
-        var onClose = modalOnClose;
-        modalOnClose = null;
-        if (onClose) onClose();
+        if (closing) closing();
     }
 
     function modalError(message) {
@@ -347,10 +376,7 @@
         mcp: 'ViewDashboard',
         testconsole: 'TestConsole',
         // Help is always reachable; its own topics are filtered by capability instead.
-        help: null,
-        // So is Profile: it only ever shows the caller's own record, so no capability is needed to
-        // look at it. The button is hidden instead when there is no signed-in user to profile.
-        profile: null
+        help: null
     };
 
     function can(capability) { return !!capabilities[capability]; }
@@ -392,7 +418,7 @@
                 { key: 'registrationReadOnly', label: 'Registration Read Only', description: 'The model registration API in read-only form, for a service account API key. No dashboard tabs.' },
                 { key: 'registrationReadWrite', label: 'Registration Read-Write', description: 'Registration Read Only plus registering, updating and removing models by API key. No dashboard tabs.' },
                 { key: 'requestsReadOnly', label: 'Requests Read-Only', description: 'See the full Requests and Live Streams lists, but open detail only for your own rows.' },
-                { key: 'selfServiceTokens', label: 'Self-Service Tokens', description: 'Mint, renew, and revoke their own time-limited API keys from the Profile page.' }
+                { key: 'selfServiceTokens', label: 'Self-Service Tokens', description: 'Mint, renew, and revoke their own time-limited API keys from the Profile dialog.' }
             ];
 
     function setIdentity(identity) {
@@ -433,11 +459,11 @@
         });
 
         // Profile needs no capability, but it does need a "me": with dashboard login off there is no
-        // signed-in user, so the page would have nothing to show. It counts as an allowed tab so a
-        // self-service-only account is not bounced off it by the fallback below.
+        // signed-in user, so the dialog would have nothing to show. It is a dialog rather than a tab,
+        // so it stays out of the allowed-tab list; a self-service-only account lands on Help and
+        // opens the dialog from the top bar.
         var profileVisible = !!currentIdentity && currentIdentity.loginRequired !== false && currentIdentity.userId != null;
         $('#btn-profile').toggleClass('hidden', !profileVisible);
-        if (profileVisible) allowed.push('profile');
 
         $('#topbar').toggleClass('read-only', !can('DashboardControl'));
 
@@ -464,8 +490,6 @@
         if (!loaders[name]) name = 'dashboard';
         activeTab = name;
         $('#tabs a').removeClass('active').filter('[data-tab="' + name + '"]').addClass('active');
-        // Profile lives in the top bar rather than the nav strip, so it carries its own active mark.
-        $('#btn-profile').toggleClass('active', name === 'profile');
         $('.tab').removeClass('active');
         $('#tab-' + name).addClass('active');
         loaders[name]();
@@ -3097,14 +3121,18 @@
 
     loaders.users = loadUsers;
 
-    // ------------------------------------------------------------------ profile tab
-    // The caller's own record. Name, email, and password are editable; everything else is shown so
+    // ------------------------------------------------------------------ profile dialog
+    // The caller's own record, opened from the top bar rather than a tab so it is reachable from
+    // wherever you happen to be. Name, email, and password are editable; everything else is shown so
     // people know what they have and is deliberately disabled, because widening someone's own roles
     // or grants would be a privilege escalation. With the Self-Service Tokens role they may also
     // mint, renew, and delete their own time-limited keys — and there is no reveal path here at all,
     // since showing a stored key stays a Users-tab action.
     var profileData = null;
     var profileKeys = [];
+    // The dialog body is held here instead of looked up by id: the API-key dialogs stack on top of
+    // this one, and while they do the profile content sits detached in the modal layer stack.
+    var profileBody = null;
 
     // A password input with its own Show/Hide button. Each field gets an independent toggle so a
     // user can reveal exactly the one entry they need to correct after a failed update.
@@ -3170,6 +3198,15 @@
         return $table.append($('<thead>').append($headRow)).append($body);
     }
 
+    function openProfileModal() {
+        profileBody = $('<div>').append($('<p class="muted">').text('Loading…'));
+        openModal('Your profile', profileBody, [
+            { label: 'Reload', onClick: loadProfile },
+            { label: 'Close' }
+        ], true, function () { profileBody = null; });
+        loadProfile();
+    }
+
     function loadProfile() {
         api('GET', '/api/profile').then(function (p) {
             profileData = p;
@@ -3180,15 +3217,22 @@
                     .catch(function () { profileKeys = []; renderProfileKeys(); });
             }
         }).catch(function (err) {
-            $('#profile-error').removeClass('hidden').text(err.message);
-            $('#profile-view').empty();
+            profileKeys = [];
+            if (profileBody) profileBody.empty();
+            // A reload can fail while one of the key dialogs is sitting on top of the profile, and
+            // the error strip is shared by the whole stack — so it is only used when the profile is
+            // what the user is actually looking at.
+            if (profileBody && $.contains($('#modal-body')[0], profileBody[0])) modalError(err.message);
+            else toast(err.message, true);
         });
     }
 
     function renderProfile() {
         var p = profileData;
-        var $view = $('#profile-view').empty();
-        $('#profile-error').addClass('hidden');
+        if (!profileBody) return;
+        var $view = profileBody.empty();
+        $view.append($('<p class="muted">').text(
+            'This covers only your own details. Roles and access grants are set by an administrator.'));
 
         // ── Details ──
         var $details = $('<section class="profile-section">').append($('<h2>').text('My details'));
@@ -3343,7 +3387,7 @@
     }
 
     function renderProfileKeys() {
-        var $host = $('#profile-keys');
+        var $host = profileBody ? profileBody.find('#profile-keys') : $();
         if (!$host.length) return;
         $host.empty();
         if (!profileKeys.length) {
@@ -3403,8 +3447,6 @@
                 });
             });
     }
-
-    loaders.profile = loadProfile;
 
     // ------------------------------------------------------------------ usage tab
     var USAGE_COLORS = ['#2563eb', '#16a34a', '#d97706', '#dc2626', '#7c3aed', '#0891b2', '#db2777', '#65a30d', '#ea580c', '#475569', '#0d9488', '#9333ea'];
@@ -3843,7 +3885,7 @@
             title: 'Proxy access security', fields: [
                 { path: 'proxySecurity.requireApiKey', label: 'Require API key on proxy requests', type: 'bool', hint: 'Every model request must present a valid user API key (Users tab). Health and version probes stay public.', confirmOff: 'Turning this off lets any client call the proxy without an API key — every model becomes reachable by anyone who can reach the listen address.\n\nOnly do this on a trusted, loopback-only network.\n\nDisable the API key requirement?' },
                 { path: 'mcpAccess', label: 'MCP server access', type: 'note', hint: 'Always required: every MCP client must present a proxy API key whose user has "Allow MCP server access" (Users tab). Admin users always pass; each user\'s module list scopes the tools their session sees. There is no shared credential — MCP is permissioned per user, like the rest of the proxy.' },
-                { path: 'proxySecurity.maxSelfIssuedKeyDays', label: 'Max self-service key lifetime (days)', type: 'number', hint: '1–3650. Ceiling on the lifetime a user may ask for when minting their own key from the Profile page. Keys an administrator creates are not bound by it.' },
+                { path: 'proxySecurity.maxSelfIssuedKeyDays', label: 'Max self-service key lifetime (days)', type: 'number', hint: '1–3650. Ceiling on the lifetime a user may ask for when minting their own key from the Profile dialog. Keys an administrator creates are not bound by it.' },
                 { path: 'proxySecurity.unusedKeyRetentionDays', label: 'Delete keys unused for (days)', type: 'number', hint: '0–3650. A key never presented to the proxy for this many days is removed automatically and the deletion is noted in the Sys Log. 0 disables the sweep.' }
             ]
         },
@@ -5010,11 +5052,7 @@
         $(window).on('hashchange', function () { activateTab(location.hash.replace('#', '')); });
 
         $('#btn-theme').on('click', cycleTheme);
-        $('#btn-profile').on('click', function () {
-            if (location.hash !== '#profile') location.hash = 'profile';
-            else activateTab('profile');
-        });
-        $('#btn-reload-profile').on('click', loadProfile);
+        $('#btn-profile').on('click', openProfileModal);
         $('#btn-signin').on('click', function () {
             api('POST', '/api/auth/logout', {}).then(function () {
                 window.location.replace('/login.html');

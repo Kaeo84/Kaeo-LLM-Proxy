@@ -1276,7 +1276,7 @@ internal sealed class ProxySecuritySettings
 
     /// <summary>
     /// Longest lifetime, in days, that a user holding the Self-Service Tokens role may ask for when
-    /// minting or renewing a key from their own Profile page. A request for more is clamped to this
+    /// minting or renewing a key from their own Profile dialog. A request for more is clamped to this
     /// value rather than rejected, so the GUI never has to guess the ceiling. Administrators are
     /// not bound by it. Default: 120 days.
     /// </summary>

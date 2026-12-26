@@ -582,10 +582,9 @@ button.small { padding: 3px 10px; font-size: 12px; }
 .banner.warn { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); border: 1px solid color-mix(in srgb, var(--warn) 55%, transparent); }
 .banner.info { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--fg); border: 1px solid var(--border); }
 
-/* ---- profile tab ---- */
-/* One stacked section per subject (details, password, each access list, keys). The page is a
-   single column so the read-only tables never compete with the forms for width. */
-#profile-view { display: flex; flex-direction: column; gap: 4px; max-width: 900px; }
+/* ---- profile dialog ---- */
+/* One stacked section per subject (details, password, each access list, keys) rendered inside the
+   shared modal. It stays a single column so the read-only tables never compete with the forms. */
 .profile-section { margin-top: 18px; }
 .profile-section h2 { margin: 0 0 8px; }
 .profile-section .field { margin-bottom: 10px; max-width: 420px; }
@@ -599,8 +598,8 @@ button.small { padding: 3px 10px; font-size: 12px; }
 /* A held permission is shown as a ticked, disabled box: it reads as "you have this" while making
    it obvious the control is not the user's to change. */
 .profile-table td.cell-center input[type="checkbox"] { accent-color: var(--accent); }
-/* Profile sits in the top bar, not the nav strip, so it needs its own selected state. */
-#btn-profile.active { background: var(--accent); color: var(--accent-fg); }
+/* The stacked sections already space themselves, so the first one needs no extra gap under the note. */
+#modal-body > section.profile-section:first-of-type { margin-top: 0; }
 
 #toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 60; max-width: 420px; }
 .toast {

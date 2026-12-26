@@ -184,7 +184,7 @@ internal sealed class ProxySecurityUpdate
 }
 
 /// <summary>
-/// Self-service profile update from the Profile page. Deliberately carries nothing but name and
+/// Self-service profile update from the Profile dialog. Deliberately carries nothing but name and
 /// email: the dashboard username is immutable, and roles and access grants belong to an
 /// administrator, so a crafted body cannot even attempt to widen the caller's own access.
 /// </summary>
@@ -206,7 +206,7 @@ internal sealed class PasswordChangeWrite
 }
 
 /// <summary>
-/// Key minted from the Profile page. The owner is always the signed-in user, so unlike the
+/// Key minted from the Profile dialog. The owner is always the signed-in user, so unlike the
 /// administrator payload there is no user id; <see cref="Days"/> is clamped to the configured
 /// maximum rather than being honoured verbatim.
 /// </summary>

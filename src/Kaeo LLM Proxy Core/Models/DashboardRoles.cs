@@ -73,7 +73,7 @@ internal enum DashboardCapability
     ViewAllUsage = 1 << 15,
 
     /// <summary>
-    /// Mint, renew, and revoke <em>one's own</em> time-limited API keys from the Profile page.
+    /// Mint, renew, and revoke <em>one's own</em> time-limited API keys from the Profile dialog.
     /// Deliberately does not imply <see cref="ManageUsers"/>: a holder can never reach another
     /// person's keys and can never reveal a stored key, which stays a User Admin action.
     /// </summary>
@@ -198,7 +198,7 @@ internal static class DashboardRoles
             DashboardCapability.ViewLogs | DashboardCapability.BrowseLogs | DashboardCapability.BrowseStreams),
 
         new(SelfServiceTokens, "Self-Service Tokens",
-            "Mint, renew, and revoke their own time-limited API keys from the Profile page. " +
+            "Mint, renew, and revoke their own time-limited API keys from the Profile dialog. " +
             "They can never reveal a stored key or touch anyone else's keys.",
             DashboardCapability.ManageOwnKeys),
     ];

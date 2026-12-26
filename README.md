@@ -62,7 +62,7 @@ what sits behind that port is now configurable, multi-protocol, and auditable.
 - User administration with name, email, notes, and multiple roles per user
 - Per-user API keys — create, delete, regenerate, and (Admin only) reveal; masked by default
 - Per-user model grants and per-user MCP tool grants; Admin always gets everything
-- **Profile page** — every signed-in user edits their own name, email, and password, and sees their
+- **Profile dialog** — every signed-in user edits their own name, email, and password, and sees their
   own roles and grants read-only
 - **Self-service API keys** — an optional role lets users mint, renew, and delete their own
   time-limited keys; keys nobody uses are collected automatically
@@ -545,9 +545,9 @@ a user can be, say, *User Admin* plus *Dashboard Read Only*:
   account's API key. Grants no dashboard tabs.
 - **Registration Read-Write** — Registration Read Only plus registering, updating, and removing
   models and running a discovery scan. Grants no dashboard tabs.
-- **Self-Service Tokens** — the **Profile** page's *My API keys* section, so a user can mint, renew,
+- **Self-Service Tokens** — the **Profile** dialog's *My API keys* section, so a user can mint, renew,
   and delete their own time-limited keys. Grants no dashboard tabs on its own, and never lets anyone
-  reveal a key. See [Profile Page and Self-Service API Keys](#profile-page-and-self-service-api-keys).
+  reveal a key. See [Profile Dialog and Self-Service API Keys](#profile-dialog-and-self-service-api-keys).
 
 Admin always holds every permission, and a user with no valid role has no dashboard access at all
 rather than falling back to Read Only. The **Sys Log** tab, the live stream panes, and the
@@ -699,11 +699,12 @@ dashboard group; web: Settings → Web dashboard) turns the sign-in requirement 
 immediately, and while it is off **anyone who can reach the dashboard has full Admin access** —
 only use it on a trusted, isolated network.
 
-## Profile Page and Self-Service API Keys
+## Profile Dialog and Self-Service API Keys
 
 Every signed-in user gets a **Profile** button (web dashboard: top-right, next to the theme toggle)
-that opens a page showing and editing **only their own record**. It is reachable by any account that
-can sign in — it needs no dashboard role, because there is nothing on it belonging to anybody else.
+that opens a dialog over the current tab, showing and editing **only their own record**. It is
+reachable by any account that can sign in — it needs no dashboard role, because there is nothing on it
+belonging to anybody else.
 
 - **Your details** — display name and email address are editable. The **dashboard username is shown
   but never changeable**; it is what the user signs in with and what the request log attributes
@@ -718,7 +719,7 @@ can sign in — it needs no dashboard role, because there is nothing on it belon
 
 ### Self-service keys
 
-The **Self-Service Tokens** role adds a *My API keys* section to the same page:
+The **Self-Service Tokens** role adds a *My API keys* section to the same dialog:
 
 - **New API key** — a label plus a lifetime in days. The plaintext is shown **once**, at the moment
   of creation, exactly as in the Users tab.
@@ -734,7 +735,8 @@ The guardrails that make this safe to hand to non-administrators:
   keys are not bound by it and default to never expiring.
 - **No unmasking** — there is no reveal route on the profile surface at all. Reveal lives solely at
   the Users tab, behind the **User Admin** role. A self-service user can create and destroy keys but
-  can never read back one that already exists.
+  can never read back one that already exists. The key dialogs open on top of the Profile dialog and
+  close back onto it.
 - **Expiry is enforced at authentication, not by deletion** — an expired key stops authenticating
   but stays in the list so it can be renewed. Both the fresh lookup and the authentication cache
   reject it, and the rejection is cached so it does not flip back on the next request.
@@ -749,7 +751,7 @@ Model and MCP reach always comes from the **user**, never from the key, so a key
 themselves can never out-earn their own grants. Revoking a user or narrowing their grants has the
 same immediate effect on self-issued keys as on administrator-issued ones.
 
-The Profile page is a **web dashboard** surface; the Windows app continues to manage users and keys
+The Profile dialog is a **web dashboard** surface; the Windows app continues to manage users and keys
 from its Users tab.
 
 ## HTTPS Certificate and Web Server Control

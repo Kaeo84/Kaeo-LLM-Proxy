@@ -289,7 +289,7 @@ internal sealed class ProxyAccessService(AppDatabase database, ApiKeyProtector? 
             InvalidateCache();
             Log.Information(
                 "Pruned {Count} API key(s) unused for more than {Days} days (cutoff {Cutoff:u}). "
-                + "Owners can mint a replacement from their Profile page or ask an administrator.",
+                + "Owners can mint a replacement from their Profile dialog or ask an administrator.",
                 deleted, days, cutoff);
         }
         catch (Exception ex) when (ex is IOException or SqliteException or ObjectDisposedException)

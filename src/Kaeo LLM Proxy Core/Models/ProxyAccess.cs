@@ -96,7 +96,7 @@ internal sealed class ProxyApiKey
 
     /// <summary>
     /// When the key stops authenticating (UTC). Null means the key never expires, which is the
-    /// case for every key an administrator creates. Keys minted from the Profile page are always
+    /// case for every key an administrator creates. Keys minted from the Profile dialog are always
     /// time-limited (see <c>ProxySecuritySettings.MaxSelfIssuedKeyDays</c>). An expired key is
     /// kept in the database rather than deleted so its owner can renew it; it simply stops being
     /// accepted by <c>ProxyAccessService.Authenticate</c>.

@@ -378,7 +378,7 @@ public sealed class ProxyAccessServiceTests : IDisposable
 
         Assert.Null(_access.Authenticate(plainText));
 
-        // Expired keys are inert, not deleted: the Profile page needs them to offer a renewal.
+        // Expired keys are inert, not deleted: the Profile dialog needs them to offer a renewal.
         Assert.NotNull(FindKey(key.Id));
     }
 
