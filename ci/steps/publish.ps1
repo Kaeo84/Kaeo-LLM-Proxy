@@ -33,6 +33,22 @@ if (Test-Path $publishRoot) {
 	Remove-Item $publishRoot -Recurse -Force
 }
 
+# The same trap applies one level further down. A RID publish keeps its own
+# restore graph under src\<project>\obj\publish\<rid>, separate from the plain
+# build graph, and the FolderProfile publish reuses it. That graph records the
+# target framework and package versions from whichever framework first ran it,
+# so after a framework upgrade it still resolves the old one (net10.0 with
+# 10.0.x packages after the move to net11.0) and the compile falls back to the
+# netstandard2.0 asset of packages that no longer match. obj/ is git-ignored,
+# so the agent's checkout carries it across builds forever. Delete it and let
+# restore rebuild it from the current pins.
+$staleObj = Get-ChildItem (Join-Path $RepoRoot 'src') -Directory -Filter 'publish' -Recurse -ErrorAction SilentlyContinue |
+	Where-Object { $_.Parent.Name -eq 'obj' }
+foreach ($dir in $staleObj) {
+	Write-Host "Cleaning stale publish intermediates: $($dir.FullName)"
+	Remove-Item $dir.FullName -Recurse -Force
+}
+
 $projects = @(
 	@{ Path = 'src\Kaeo LLM Proxy\Kaeo LLM Proxy.csproj';                  Out = 'tray' },
 	@{ Path = 'src\Kaeo LLM Proxy Headless\Kaeo LLM Proxy Headless.csproj'; Out = 'headless' }
