@@ -236,6 +236,28 @@ public sealed class ModulePackagingTests : IDisposable
         Assert.Equal("test-module", validated.Manifest.Id);
     }
 
+    [Fact]
+    public void Writer_LeavesNoStagingFile_BesideThePackage()
+    {
+        string source = CreateSourceDirectory();
+        string packagePath = Path.Combine(_root, "clean.kaeomod");
+        ModulePackageWriter.CreatePackage(source, packagePath, Identity());
+
+        Assert.Empty(Directory.GetFiles(_root, "*.tmp"));
+    }
+
+    [Fact]
+    public void TruncatedPackage_ReportsTheFileWasCutShort()
+    {
+        string packagePath = CreateUnsignedPackage();
+        byte[] bytes = File.ReadAllBytes(packagePath);
+        File.WriteAllBytes(packagePath, bytes[..(bytes.Length / 2)]);
+
+        ModulePackageException ex = Assert.Throws<ModulePackageException>(
+            () => ModulePackageReader.ReadAndValidate(packagePath, []));
+        Assert.Contains("cut short", ex.Message);
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────
 
     private static ModulePackageWriter.PackageIdentity Identity() =>

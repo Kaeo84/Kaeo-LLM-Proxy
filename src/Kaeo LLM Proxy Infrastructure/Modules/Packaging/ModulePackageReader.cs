@@ -48,7 +48,16 @@ internal static class ModulePackageReader
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException)
         {
-            throw new ModulePackageException($"The module package is not a readable zip archive: {ex.Message}", ex);
+            // "End of Central Directory record could not be found" is the signature of a package
+            // that stopped short of its last byte, which in practice means it was copied or
+            // downloaded before the write finished. Saying so (and quoting the size) turns a
+            // cryptic upload rejection into an obvious "re-copy the file".
+            bool truncated = ex.Message.Contains("End of Central Directory", StringComparison.OrdinalIgnoreCase);
+            string detail = truncated
+                ? $"'{info.Name}' is {info.Length:N0} bytes, so it was cut short. Re-copy or rebuild the package."
+                : string.Empty;
+            throw new ModulePackageException(
+                $"The module package is not a readable zip archive: {ex.Message}{(detail.Length > 0 ? " " + detail : string.Empty)}", ex);
         }
 
         using (archive)

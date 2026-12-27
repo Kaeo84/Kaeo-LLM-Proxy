@@ -62,40 +62,76 @@ internal static class ModulePackageWriter
         byte[] manifestBytes = manifest.Serialize();
         byte[]? signature = privateKeyPem is null ? null : ModuleSigning.SignManifest(manifestBytes, privateKeyPem);
 
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputPath))!);
-        // ZipArchiveMode.Create refuses an existing file; rebuilds must overwrite the old package.
-        if (File.Exists(outputPath))
-            File.Delete(outputPath);
-        using (ZipArchive archive = ZipFile.Open(outputPath, ZipArchiveMode.Create))
+        string outputFull = Path.GetFullPath(outputPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(outputFull)!);
+
+        // The zip is built in a sibling temp file and only moved into place after it has
+        // round-tripped through the reader. Packing runs inside the build and takes seconds for
+        // the bigger modules, so a cancelled build or a killed host used to leave a half-written
+        // .kaeomod at the published path; CI then staged that truncated file to the release share
+        // and uploading it failed with "End of Central Directory record could not be found". A
+        // leftover .tmp file is inert by comparison.
+        string tempPath = outputFull + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
         {
-            WriteBytes(archive, ModulePackageReader.ManifestEntryName, manifestBytes);
-            if (signature is not null)
-                WriteBytes(archive, ModulePackageReader.SignatureEntryName, signature);
-            foreach (string relative in files.Keys)
+            using (ZipArchive archive = ZipFile.Open(tempPath, ZipArchiveMode.Create))
             {
-                string filePath = Path.Combine(sourceFull, relative.Replace('/', Path.DirectorySeparatorChar));
-                archive.CreateEntryFromFile(filePath, relative, CompressionLevel.Optimal);
+                WriteBytes(archive, ModulePackageReader.ManifestEntryName, manifestBytes);
+                if (signature is not null)
+                    WriteBytes(archive, ModulePackageReader.SignatureEntryName, signature);
+                foreach (string relative in files.Keys)
+                {
+                    string filePath = Path.Combine(sourceFull, relative.Replace('/', Path.DirectorySeparatorChar));
+                    archive.CreateEntryFromFile(filePath, relative, CompressionLevel.Optimal);
+                }
             }
+
+            // Round-trip through the reader so a produced package is guaranteed loadable.
+            // A signed package is verified against its own public key here; trust enforcement
+            // happens at load time against the configured trust list.
+            IReadOnlyList<Kaeo.LlmProxy.Core.Models.TrustedModuleKey> roundTripKeys = [];
+            if (privateKeyPem is not null)
+            {
+                using System.Security.Cryptography.ECDsa ecdsa = System.Security.Cryptography.ECDsa.Create();
+                ecdsa.ImportFromPem(privateKeyPem);
+                roundTripKeys =
+                [
+                    new Kaeo.LlmProxy.Core.Models.TrustedModuleKey
+                    {
+                        PublicKey = Convert.ToBase64String(ecdsa.ExportSubjectPublicKeyInfo()),
+                    },
+                ];
+            }
+            ModulePackageReader.ReadAndValidate(tempPath, roundTripKeys);
+
+            // ZipArchiveMode.Create refuses an existing file, so the "rebuilds overwrite the old
+            // package" behaviour moves here instead of pre-emptively deleting: the previous
+            // package stays readable right up until the new one is known good.
+            File.Move(tempPath, outputFull, overwrite: true);
+        }
+        catch
+        {
+            DeleteTemp(tempPath);
+            throw;
         }
 
-        // Round-trip through the reader so a produced package is guaranteed loadable.
-        // A signed package is verified against its own public key here; trust enforcement
-        // happens at load time against the configured trust list.
-        IReadOnlyList<Kaeo.LlmProxy.Core.Models.TrustedModuleKey> roundTripKeys = [];
-        if (privateKeyPem is not null)
-        {
-            using System.Security.Cryptography.ECDsa ecdsa = System.Security.Cryptography.ECDsa.Create();
-            ecdsa.ImportFromPem(privateKeyPem);
-            roundTripKeys =
-            [
-                new Kaeo.LlmProxy.Core.Models.TrustedModuleKey
-                {
-                    PublicKey = Convert.ToBase64String(ecdsa.ExportSubjectPublicKeyInfo()),
-                },
-            ];
-        }
-        ModulePackageReader.ReadAndValidate(outputPath, roundTripKeys);
         return outputPath;
+    }
+
+    /// <summary>Best-effort removal of the staging file; a leftover is never loaded.</summary>
+    private static void DeleteTemp(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
     }
 
     /// <summary>

@@ -82,10 +82,35 @@ try {
 	$moduleRoot = Join-Path $publishRoot 'modules'
 	$modulePackages = @()
 	if (Test-Path $moduleRoot) {
+		Add-Type -AssemblyName System.IO.Compression.FileSystem
 		# One level deeper than the root: publish.ps1 gives every module its own folder.
 		foreach ($pkg in Get-ChildItem $moduleRoot -Recurse -Filter '*.kaeomod' -File | Sort-Object Name) {
+			# A .kaeomod is a zip. A pack step that was interrupted leaves a truncated one, and
+			# staging it silently ships a package the proxy rejects at upload with "End of Central
+			# Directory record could not be found" -- fail here, where it is actionable, instead.
+			# The staged copy is checked too, so a short write over SMB is caught as well.
+			$zip = $null
+			try {
+				$zip = [System.IO.Compression.ZipFile]::OpenRead($pkg.FullName)
+			} catch {
+				throw "$($pkg.Name) is not a readable zip archive ($($_.Exception.Message)). Re-run the module publish step."
+			} finally {
+				if ($zip) { $zip.Dispose() }
+			}
+
 			$name = "{0} {1}.kaeomod" -f $pkg.BaseName, $version
-			Copy-Item $pkg.FullName -Destination (Join-Path $dest $name) -Force
+			$stagedPath = Join-Path $dest $name
+			Copy-Item $pkg.FullName -Destination $stagedPath -Force
+
+			$zip = $null
+			try {
+				$zip = [System.IO.Compression.ZipFile]::OpenRead($stagedPath)
+			} catch {
+				throw "Staged $($name) is not a readable zip archive ($($_.Exception.Message)). The copy to $dest was incomplete."
+			} finally {
+				if ($zip) { $zip.Dispose() }
+			}
+
 			$modulePackages += $name
 		}
 	}
