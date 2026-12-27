@@ -62,8 +62,12 @@ before you back up `/data`.
 
 **No module is required.** The proxy, the dashboard and the MCP endpoint all start and work with
 zero modules loaded — modules are plugins, the host projects reference none of them, and
-`ModuleHost` never scans a directory on its own. The published image ships **none**; six are
-available to bundle: Chat Interface, Code Vector Store, SSH, TeamCity, Web Browsing and Web Search.
+`ModuleHost` never scans a directory on its own. The `Dockerfile` default is to ship **none**; six
+are available to bundle: Chat Interface, Code Vector Store, SSH, TeamCity, Web Browsing and Web
+Search. The TeamCity `Container Image` build passes `BUNDLE_MODULES=all`, so the image published to
+`git.kaeo.us/robnchad/kaeo-llm-proxy` carries all six *available* — but still registers none until
+you enable the MCP endpoint and let the seeder run. Build your own image and you get none unless
+you ask.
 The MCP endpoint is also disabled until you turn it on, so a fresh container exposes no tool surface
 at all.
 
