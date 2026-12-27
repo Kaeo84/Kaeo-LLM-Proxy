@@ -15,6 +15,52 @@ cd "$(dirname "$0")/../.."
 
 CONFIGURATION="${1:-Release}"
 
+# ---------------------------------------------------------------------------
+# Version stamping.
+#
+# Directory.Build.props derives the fourth version field and accepts only a plain integer;
+# anything else is ignored and it falls back to days-since-2024-01-01. That fallback is what
+# these builds were producing, for two separate reasons:
+#
+#   * TeamCity exports BUILD_NUMBER as the *resolved build number* ("1.0.0.82"), which is not
+#     a plain integer, so the env var the props file reads is always rejected here.
+#   * Nothing passed the counter explicitly, the way ci/steps/build.ps1 and image.sh do.
+#
+# The consequence for modules is worse than an odd-looking number. A module compiles
+# Core/Infrastructure through its own ProjectReference, so an unstamped module ends up
+# requesting "Kaeo LLM Proxy Core, Version=1.0.0.1090" while the deployed host carries
+# 1.0.0.62. ModuleAssemblyLoadContext.Load treats the older host copy as a downgrade, refuses
+# to unify with it, and loads the module's own Core -- a second IKaeoModule type identity the
+# host's IsAssignableFrom check then rejects. Every assembly built from one revision has to
+# agree on the version, which is what this block arranges.
+#
+# KAEO_BUILD_NUMBER is set by the TeamCity step from %build.counter% (or, for the module
+# configurations, from the host build they take their version from). BUILD_COUNTER is the
+# fallback for a configuration that exports it. A local run supplies neither and keeps the
+# date-derived number, so nothing about building in Visual Studio changes.
+# ---------------------------------------------------------------------------
+KAEO_BUILD_NUMBER="${KAEO_BUILD_NUMBER:-${BUILD_COUNTER:-}}"
+BUILD_STAMP="${KAEO_BUILD_TIMESTAMP:-}"
+VERSION_ARGS=()
+if printf '%s' "$KAEO_BUILD_NUMBER" | grep -Eq '^[0-9]+$'; then
+	VERSION_ARGS+=("-p:KaeoBuildNumber=$KAEO_BUILD_NUMBER")
+	# KaeoBuildTimestamp is what makes Directory.Build.props emit the BuildNumber assembly
+	# metadata at all, so stamping the number without it would still leave the dashboard's
+	# build card blank. Only set for CI: an always-changing property invalidates the generated
+	# AssemblyInfo, which is exactly why the props file leaves it alone for local builds.
+	if [ -z "$BUILD_STAMP" ]; then
+		BUILD_STAMP="$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+	fi
+fi
+if [ -n "$BUILD_STAMP" ]; then
+	VERSION_ARGS+=("-p:KaeoBuildTimestamp=$BUILD_STAMP")
+fi
+if [ "${#VERSION_ARGS[@]}" -gt 0 ]; then
+	echo "stamping assemblies: ${VERSION_ARGS[*]}"
+else
+	echo "no plain-integer build number (KAEO_BUILD_NUMBER='${KAEO_BUILD_NUMBER:-unset}'); the revision falls back to days-since-2024-01-01."
+fi
+
 # Restore is explicit (and the builds below pass --no-restore) so failures can be repaired.
 # The agent mounts a global packages folder shared by every container on the host, and that is
 # where a new package version lands first. Two distinct things go wrong there:
@@ -172,11 +218,13 @@ restore() {
 # worse, silently builds against stale assets from a previous run).
 build_project() {
 	local project="$1"; shift
-	restore "$project" "$@" || return 1
+	# The version arguments go to restore as well as build so both evaluate the project with
+	# the same properties; a mismatch would make restore write assets for a different version.
+	restore "$project" ${VERSION_ARGS[@]+"${VERSION_ARGS[@]}"} "$@" || return 1
 	if [ -n "$RESTORE_CACHE_ROOT" ]; then
-		NUGET_PACKAGES="$RESTORE_CACHE_ROOT" dotnet build "$project" -c "$CONFIGURATION" --no-restore "$@"
+		NUGET_PACKAGES="$RESTORE_CACHE_ROOT" dotnet build "$project" -c "$CONFIGURATION" --no-restore ${VERSION_ARGS[@]+"${VERSION_ARGS[@]}"} "$@"
 	else
-		dotnet build "$project" -c "$CONFIGURATION" --no-restore "$@"
+		dotnet build "$project" -c "$CONFIGURATION" --no-restore ${VERSION_ARGS[@]+"${VERSION_ARGS[@]}"} "$@"
 	fi
 }
 

@@ -78,6 +78,19 @@ RUN set -eu; \
 ARG BUNDLE_MODULES=none
 RUN set -eu; \
     mkdir -p /publish/modules; \
+    # The modules have to be stamped with the host's version, not their own. KAEO_BUILD_NUMBER
+    # and BUILD_TIMESTAMP are stage-wide ARGs already declared above, but a shell variable set
+    # in an earlier RUN is gone, so rebuild the same argument string here.
+    #
+    # Omitting it was not cosmetic. Each module compiles Core/Infrastructure through its own
+    # ProjectReference, so an unstamped module build resolves the days-since-epoch fallback
+    # (~1.0.0.1090) while the host beside it says 1.0.0.28. The module's reference to
+    # "Kaeo LLM Proxy Core, Version=1.0.0.1090" is then a downgrade the load context refuses to
+    # unify with the host's older copy, so the module gets a second IKaeoModule type identity
+    # and the host's IsAssignableFrom check on it fails. Same number, same type identity.
+    version_args=""; \
+    if [ -n "${KAEO_BUILD_NUMBER}" ]; then version_args="-p:KaeoBuildNumber=${KAEO_BUILD_NUMBER}"; fi; \
+    if [ -n "${BUILD_TIMESTAMP}" ]; then version_args="$version_args -p:KaeoBuildTimestamp=${BUILD_TIMESTAMP}"; fi; \
     if [ -z "${BUNDLE_MODULES}" ] || [ "${BUNDLE_MODULES}" = "none" ]; then \
         echo "BUNDLE_MODULES=${BUNDLE_MODULES:-none}: publishing no modules"; \
     else \
@@ -101,6 +114,7 @@ RUN set -eu; \
             dotnet publish "$project" \
                 -c Release -f net11.0 -p:TargetFrameworks=net11.0 -p:PackModuleOnBuild=false \
                 -r linux-x64 --self-contained false \
+                $version_args \
                 -o "/publish/modules/$name"; \
         done; \
     fi; \

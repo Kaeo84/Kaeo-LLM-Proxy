@@ -51,8 +51,49 @@ them.
 4. **Stage to output share** — `ci/steps/stage-output.ps1`: zips the publish
    outputs, writes `BUILD-INFO.txt`, and prunes old versions.
 
-The version stamp (`-p:KaeoBuildNumber`) is passed as `%build.counter%` because
-`Directory.Build.props` only accepts a plain integer for the revision part.
+### Version numbering
+
+Every configuration in the project uses the build number pattern
+`1.0.0.%build.counter%`, so the number in the build list is the number the binaries
+report. `src/Version.props` holds `1.0.0`; the revision comes from the counter.
+
+The counter has to be handed to the build **explicitly**, because
+`Directory.Build.props` accepts only a plain integer for the revision and silently
+ignores anything else — and TeamCity's own `BUILD_NUMBER` environment variable is
+the *resolved* build number (`1.0.0.82`), which is never a plain integer. Left to
+itself a build therefore falls back to days-since-2024-01-01 and nobody notices:
+
+| Configuration | How the counter gets through |
+|---|---|
+| `Build` | `ci/steps/build.ps1 -BuildNumber %build.counter%` |
+| `Build (Linux)` | `KAEO_BUILD_NUMBER=%build.counter%` in front of the script |
+| `Container Image` | `KAEO_BUILD_NUMBER=%build.counter%` in front of `image.sh`, which forwards it to the Dockerfile as a build `ARG` for the host *and* every module it publishes |
+| `Module: <name>` | configuration parameter `env.KAEO_BUILD_NUMBER = %build.counter%` |
+
+`ci/steps/linux-build.sh` prints which of the two happened — either
+`stamping assemblies: -p:KaeoBuildNumber=82 ...` or an explicit warning that the
+revision is falling back. It also passes `-p:KaeoBuildTimestamp`, because
+`Directory.Build.props` only writes the `BuildNumber` assembly metadata when a
+timestamp is supplied alongside it; without one the dashboard's build card stays
+blank.
+
+For a module this is not cosmetic. A module compiles Core and Infrastructure
+through its own `ProjectReference`, so the compiled module carries a hard
+reference to `Kaeo LLM Proxy Core, Version=<whatever Core was stamped with>`.
+`ModuleAssemblyLoadContext.Load` unifies with the host's copy only when the host's
+version is **at least** the version the module was compiled against; otherwise it
+treats the host as a downgrade, loads the module's own Core, and produces a second
+`IKaeoModule` identity that the host's `IsAssignableFrom` check then rejects. An
+unstamped module (`1.0.0.1091`) against a stamped host (`1.0.0.62`) landed exactly
+in that rejection path.
+
+A module configuration therefore stamps with its *own* counter rather than the
+host build's, which keeps it well below the host's — a module rebuilds only when
+its own files change, so its counter grows far more slowly. That is the safe
+direction: host newer than module unifies, module newer than host does not. A
+snapshot dependency on `Build (Linux)` would pin the two together, but it needs a
+VCS root in common to match revisions and the module configurations deliberately
+use their own filtered roots.
 
 ## Gotchas
 
@@ -181,6 +222,11 @@ Each configuration is one VCS root and one step:
   That is the right call (line endings can change a build), it is rare, and the
   builds are cheap, so the rules deliberately do not try to exclude those files.
 - **one Command Line step**: `bash ci/steps/linux-build.sh Release "SSH"`
+- **build number pattern** `1.0.0.%build.counter%` and a configuration parameter
+  `env.KAEO_BUILD_NUMBER = %build.counter%`, so the DLL reports the same revision
+  the build list shows. See [Version numbering](#version-numbering) — before this
+  the module builds carried the date-derived fallback, which was newer than the
+  deployed host and broke type unification at load time.
 
 Filtering rules are the cheaper mechanism because an unaffected configuration
 never starts. `changed` is the belt-and-braces version: it is what a single

@@ -98,9 +98,32 @@ class ModuleBuild(buildTypeId: String, displayName: String, root: ModulePathsRoo
 
     vcs { root(root) }
 
+    // The same shape as every other configuration here, so the number in the build list is
+    // the number the DLL reports. Without a pattern the build number is the bare counter
+    // ("4") while the assembly silently carries something else entirely.
+    //
+    // That silent something else was the actual defect. Directory.Build.props only accepts a
+    // plain integer for the revision and otherwise falls back to days-since-2024-01-01, so an
+    // unstamped module came out as 1.0.0.1091 -- *newer* than the deployed host. A module
+    // compiles Core through its own ProjectReference, so it carried a reference to a Core
+    // version the host did not have; ModuleAssemblyLoadContext.Load treats an older host copy
+    // as a downgrade, refuses to unify with it, and loads the module's own Core, which gives
+    // a second IKaeoModule identity the host's IsAssignableFrom check then rejects.
+    //
+    // A module's own counter is used rather than the host build's because it stays well below
+    // the host's (a module rebuilds only when its own files change) and unification only
+    // requires the host to be at least as new as the version the module was compiled against.
+    buildNumberPattern = "1.0.0.%build.counter%"
+
     requirements { startsWith("teamcity.agent.jvm.os.name", "Linux") }
 
     triggers { vcs { quietPeriod = 0 } }
+
+    params {
+        // TeamCity's own BUILD_NUMBER is the resolved "1.0.0.4", which the props file rejects
+        // as not-a-plain-integer, so the counter has to be handed over explicitly.
+        param("env.KAEO_BUILD_NUMBER", "%build.counter%")
+    }
 
     steps {
         script {
@@ -167,7 +190,11 @@ object BuildLinux : BuildType({
             // Kaeo LLM Proxy Projects, so this build only has to prove the host compiles on
             // Linux. One restore instead of seven also means far less contention on the
             // NuGet cache the two Linux agents share.
-            scriptContent = "bash ci/steps/linux-build.sh Release host"
+            //
+            // The counter is passed for the same reason Container Image passes it: without it
+            // the host DLLs are stamped with the date-derived revision instead of the build
+            // number shown next to them.
+            scriptContent = "KAEO_BUILD_NUMBER=%build.counter% bash ci/steps/linux-build.sh Release host"
         }
     }
 })
