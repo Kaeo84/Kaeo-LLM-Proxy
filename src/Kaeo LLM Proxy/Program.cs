@@ -106,6 +106,26 @@ internal static class Program
         ModuleHost moduleHost = new(database, settings);
         moduleHost.LoadRegisteredModules();
 
+        // Import anything sitting in the Modules folder set in Settings (or the container's
+        // KAEO_MODULE_SEED_DIRECTORY when no folder was chosen). Runs after the registry reload so
+        // the first scan imports a folder and every later run recognises the rows and does nothing.
+        // Blocking here is deliberate: the modules must be registered before the proxy starts so
+        // their MCP tools are advertised on the first client connection. Task.Run keeps the work
+        // off the UI thread's synchronization context, and a scan that throws is logged rather than
+        // allowed to stop the proxy.
+        string? moduleDirectory = ModuleSeeder.ResolveScanDirectory(settings.ModuleDirectory);
+        if (!string.IsNullOrWhiteSpace(moduleDirectory))
+        {
+            try
+            {
+                Task.Run(() => ModuleSeeder.SeedAsync(moduleHost, moduleDirectory)).GetAwaiter().GetResult();
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Scanning the Modules folder {Directory} failed; continuing", moduleDirectory);
+            }
+        }
+
         Application.Run(new TrayApplicationContext(settings, database, moduleHost));
 
         _applicationIcon?.Dispose();

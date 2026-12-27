@@ -525,6 +525,13 @@ internal sealed class RuntimeSettings
         /// specification at /openapi/v1/openapi.json. Default: false.
         /// </summary>
         public bool EnableApiExplorer { get; set; } = false;
+
+        /// <summary>
+        /// Folder the proxy scans on startup (and on demand) for modules to import: extracted
+        /// module folders and <c>.kaeomod</c> packages alike. Null or empty disables the scan and
+        /// leaves <c>KAEO_MODULE_SEED_DIRECTORY</c> as the only way to seed modules.
+        /// </summary>
+        public string? ModuleDirectory { get; set; }
     }
 
 /// <summary>Maps an externally exposed proxy model name to a specific upstream server and model name.</summary>
@@ -1795,6 +1802,15 @@ internal sealed class AppSettings
     [JsonIgnore]
     public bool EnableRegistrationApiSpec { get; set; } = true;
 
+    /// <summary>
+    /// Folder scanned for modules on startup and by the "Scan now" actions in both GUIs. Each
+    /// entry is imported through the same pipeline as an uploaded package, so signature policy and
+    /// the duplicate-module guard apply exactly as they do over the web API. Blank means no scan.
+    /// Set from the Modules tab of either GUI; persisted in the application database.
+    /// </summary>
+    [JsonIgnore]
+    public string? ModuleDirectory { get; set; }
+
     // NOTE: There is deliberately no global compaction toggle. Compaction is configured
     // per model mapping only, via ModelMapping.AutoCompactPaths, the proactive overflow
     // thresholds, the compaction target (ModelMapping.ContextSummarizeModelId) and
@@ -2239,6 +2255,7 @@ internal sealed class AppSettings
         EnableApiExplorer = EnableApiExplorer,
         EnableRegistrationApiSpec = EnableRegistrationApiSpec,
         EnableIncludeUsage = EnableIncludeUsage,
+        ModuleDirectory = ModuleDirectory,
     };
 
     public void ApplyRuntimeSettings(RuntimeSettings runtimeSettings)
@@ -2273,6 +2290,7 @@ internal sealed class AppSettings
         EnableApiExplorer = runtimeSettings.EnableApiExplorer;
         EnableRegistrationApiSpec = runtimeSettings.EnableRegistrationApiSpec;
         EnableIncludeUsage = runtimeSettings.EnableIncludeUsage;
+        ModuleDirectory = runtimeSettings.ModuleDirectory;
     }
 
     /// <summary>

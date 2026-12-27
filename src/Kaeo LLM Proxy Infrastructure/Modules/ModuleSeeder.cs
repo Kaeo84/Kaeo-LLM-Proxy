@@ -4,15 +4,16 @@ using Serilog;
 namespace Kaeo.LlmProxy.Infrastructure.Modules;
 
 /// <summary>
-/// Registers modules from a directory at startup, for deployments where nobody is going to
-/// browse to an upload dialog: a container image that ships the standard modules read-only, or a
-/// headless host pointed at a share.
+/// Registers modules found in a directory: at startup for deployments where nobody is going to
+/// browse to an upload dialog (a container image that ships the standard modules read-only, a
+/// headless host pointed at a share, or a desktop install pointed at a folder of modules), and on
+/// demand from the "Scan now" action in either GUI.
 /// </summary>
 /// <remarks>
 /// <para>
 /// <see cref="ModuleHost"/> deliberately never scans a directory on its own — modules are an
 /// operator's explicit choice, persisted in <c>module_registry</c>. This class does not change
-/// that: it is opt-in through <c>KAEO_MODULE_SEED_DIRECTORY</c>, it funnels everything through
+/// that: it only runs when a directory has been configured, it funnels everything through
 /// <see cref="ModuleHost.ImportAsync"/> so signature policy and every other import check still
 /// apply, and it stops the moment the rows exist. After the first run the registry is the source
 /// of truth and this class contributes nothing.
@@ -26,27 +27,38 @@ namespace Kaeo.LlmProxy.Infrastructure.Modules;
 internal static class ModuleSeeder
 {
     /// <summary>
-    /// Loose assemblies are the idempotent form of seed: the registry stores exactly the path it
+    /// Loose assemblies are the idempotent form of seeding: the registry stores exactly the path it
     /// was given, so the second run recognises its own work and does nothing.
     /// </summary>
     private static readonly StringComparer PathComparer = OperatingSystem.IsWindows()
         ? StringComparer.OrdinalIgnoreCase
         : StringComparer.Ordinal;
 
-    public static async Task SeedAsync(ModuleHost host, string? seedDirectory)
+    /// <summary>
+    /// The folder to scan: the one set in Settings when there is one, otherwise the container's
+    /// <c>KAEO_MODULE_SEED_DIRECTORY</c>. The environment variable stays authoritative for the
+    /// baked image, where no GUI ever ran to choose a folder.
+    /// </summary>
+    public static string? ResolveScanDirectory(string? configuredDirectory)
+        => string.IsNullOrWhiteSpace(configuredDirectory) ? EnvironmentSettings.ModuleSeedDirectory : configuredDirectory;
+
+    public static Task<ModuleScanResult> SeedAsync(ModuleHost host, string? seedDirectory)
+        => SeedAsync(host, seedDirectory, CancellationToken.None);
+
+    public static async Task<ModuleScanResult> SeedAsync(ModuleHost host, string? seedDirectory, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(seedDirectory))
-            return;
+            return ModuleScanResult.Empty;
 
         if (!Directory.Exists(seedDirectory))
         {
-            Log.Debug("Module seed directory {Directory} does not exist; nothing to seed", seedDirectory);
-            return;
+            Log.Debug("Module directory {Directory} does not exist; nothing to scan", seedDirectory);
+            return ModuleScanResult.Empty;
         }
 
-        List<string> candidates = Discover(seedDirectory);
+        List<string> candidates = ModuleDirectoryScanner.Discover(seedDirectory);
         if (candidates.Count == 0)
-            return;
+            return ModuleScanResult.Empty;
 
         // Reading the registry can fail on a sharing violation from a concurrent instance; seeding
         // is a convenience, so skip it rather than propagate.
@@ -58,15 +70,21 @@ internal static class ModuleSeeder
         catch (Exception ex) when (ex is IOException or Microsoft.Data.Sqlite.SqliteException)
         {
             Log.Warning(ex, "Could not read the module registry; skipping module seeding this start");
-            return;
+            return ModuleScanResult.Empty;
         }
 
         HashSet<string> knownPaths = registered
             .Select(e => Path.GetFullPath(e.AssemblyPath))
             .ToHashSet(PathComparer);
 
+        int imported = 0;
+        int failed = 0;
+        List<string> errors = [];
+
         foreach (string candidate in candidates)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             string full = Path.GetFullPath(candidate);
             if (knownPaths.Contains(full))
                 continue;
@@ -74,44 +92,36 @@ internal static class ModuleSeeder
             try
             {
                 ModuleRegistryEntry entry = await host.ImportAsync(full).ConfigureAwait(false);
+                imported++;
                 Log.Information("Seeded module {Name} ({ModuleId}) from {Path}",
                     entry.Name, entry.ModuleId, full);
             }
             catch (InvalidOperationException ex)
             {
-                // A .kaeomod registers the path it was extracted to, not the package path, so a
-                // restart cannot recognise it by path and reaches here on the duplicate-id guard.
-                // Expected for packaged seeds; a loose assembly never gets this far.
+                // Two ordinary cases: a .kaeomod registers the path it was extracted to rather than
+                // the package path, so a restart cannot recognise it by path and reaches the
+                // duplicate-id guard; and a tree holding two builds of the same module hits it the
+                // first time round. Expected, so it is not counted as a failure.
                 Log.Debug("Skipping seed candidate {Path}: {Reason}", full, ex.Message);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
                 or Microsoft.Data.Sqlite.SqliteException or System.Security.Cryptography.CryptographicException)
             {
+                failed++;
+                errors.Add($"{Path.GetFileName(full)}: {ex.Message}");
                 Log.Warning(ex, "Could not seed the module at {Path}; continuing", full);
             }
         }
+
+        return new ModuleScanResult(candidates.Count, imported, failed, errors);
     }
+}
 
-    /// <summary>
-    /// Each immediate subdirectory contributes at most one module: a package if it carries one,
-    /// otherwise the assembly named after the directory. Descending further would pick up a
-    /// module's own dependency folders and its extracted payload, which are not import candidates.
-    /// </summary>
-    private static List<string> Discover(string seedDirectory)
-    {
-        List<string> found = [];
-
-        foreach (string package in Directory.GetFiles(seedDirectory, "*.kaeomod"))
-            found.Add(package);
-
-        foreach (string subDirectory in Directory.EnumerateDirectories(seedDirectory))
-        {
-            string name = Path.GetFileName(subDirectory);
-            string assembly = Path.Combine(subDirectory, name + ".dll");
-            if (File.Exists(assembly))
-                found.Add(assembly);
-        }
-
-        return found;
-    }
+/// <summary>
+/// What a directory scan did. <see cref="Found"/> counts candidates rather than modules: most
+/// candidates are already registered and are skipped without an import attempt.
+/// </summary>
+internal sealed record ModuleScanResult(int Found, int Imported, int Failed, IReadOnlyList<string> Errors)
+{
+    public static ModuleScanResult Empty { get; } = new(0, 0, 0, []);
 }

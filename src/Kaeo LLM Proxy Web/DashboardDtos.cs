@@ -18,6 +18,16 @@ internal sealed class ModuleToggle
 }
 
 /// <summary>
+/// Optional body for the Modules folder scan. A null or blank directory scans the folder set in
+/// Settings (falling back to <c>KAEO_MODULE_SEED_DIRECTORY</c>); supplying one scans that folder
+/// once without changing the configured value.
+/// </summary>
+internal sealed class ModuleScanRequest
+{
+    public string? Directory { get; set; }
+}
+
+/// <summary>
 /// Instruction set create/update payload for the Instructions tab. Name and Instructions are
 /// required; Description is optional. On update the route's {name} identifies the set and the
 /// payload's Name may rename it.
@@ -92,6 +102,12 @@ internal sealed class SettingsUpdate
     /// untouched; an empty list disables every category.
     /// </summary>
     public List<string>? CollectNonProxiedCategories { get; set; }
+
+    /// <summary>
+    /// Folder scanned for modules on startup and on demand. Empty string clears it; null leaves it
+    /// untouched.
+    /// </summary>
+    public string? ModuleDirectory { get; set; }
 
     public WebDashboardUpdate? WebDashboard { get; set; }
     public ProxySecurityUpdate? ProxySecurity { get; set; }

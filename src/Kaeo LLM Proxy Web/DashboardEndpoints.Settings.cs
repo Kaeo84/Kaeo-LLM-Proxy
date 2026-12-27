@@ -105,6 +105,7 @@ internal static partial class DashboardEndpoints
             enableRegistrationApiSpec = s.EnableRegistrationApiSpec,
             enableIncludeUsage = s.EnableIncludeUsage,
             allowMultipleInstances = s.AllowMultipleInstances,
+            moduleDirectory = s.ModuleDirectory,
             logging = new
             {
                 logRetentionHours = s.Logging.LogRetentionHours,
@@ -225,6 +226,11 @@ internal static partial class DashboardEndpoints
                     return $"WebDashboard.CertificateCredentialName '{name}' does not match a stored credential.";
             }
         }
+        // A relative folder would resolve against whatever the process happens to be started from,
+        // so the Modules folder has to be rooted. Blank is allowed and clears the setting.
+        if (u.ModuleDirectory is { } moduleDir && !string.IsNullOrWhiteSpace(moduleDir)
+            && !Path.IsPathRooted(moduleDir.Trim()))
+            return "ModuleDirectory must be an absolute folder path (or blank to disable folder scanning).";
         return null;
     }
 
@@ -280,6 +286,7 @@ internal static partial class DashboardEndpoints
         if (u.EnableRegistrationApiSpec is { } eras) s.EnableRegistrationApiSpec = eras;
         if (u.EnableIncludeUsage is { } eiu) s.EnableIncludeUsage = eiu;
         if (u.AllowMultipleInstances is { } ami) s.AllowMultipleInstances = ami;
+        if (u.ModuleDirectory is { } md) s.ModuleDirectory = string.IsNullOrWhiteSpace(md) ? null : md.Trim();
 
         if (u.WebDashboard is { } wd)
         {

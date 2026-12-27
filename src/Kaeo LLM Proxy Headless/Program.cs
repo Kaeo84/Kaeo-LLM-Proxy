@@ -77,11 +77,12 @@ internal static class Program
             ModuleHost moduleHost = new(database, settings);
             moduleHost.LoadRegisteredModules();
 
-            // Opt-in only (KAEO_MODULE_SEED_DIRECTORY). Runs after the registry reload so a
-            // first-run image imports its shipped modules and every later run recognises the rows
-            // and does nothing, and before the proxy starts so seeded MCP tools are advertised on
-            // the very first client connection.
-            await ModuleSeeder.SeedAsync(moduleHost, EnvironmentSettings.ModuleSeedDirectory);
+            // Opt-in: the folder set in Settings, or KAEO_MODULE_SEED_DIRECTORY when none was set.
+            // Runs after the registry reload so a first-run image imports its shipped modules and
+            // every later run recognises the rows and does nothing, and before the proxy starts so
+            // seeded MCP tools are advertised on the very first client connection.
+            await ModuleSeeder.SeedAsync(moduleHost,
+                ModuleSeeder.ResolveScanDirectory(settings.ModuleDirectory));
 
             await using ProxyHostController controller = new(settings, database, moduleHost);
             controller.StatusChanged += (_, status) => Console.WriteLine($"[proxy] {status}");

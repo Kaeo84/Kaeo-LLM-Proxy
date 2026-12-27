@@ -127,10 +127,18 @@ internal static class ModulePackageReader
     /// existing copy of the same id/version). Names were validated in ReadAndValidate; the
     /// full-path containment check is a second zip-slip guard.
     /// </summary>
+    /// <remarks>
+    /// A file already on disk that matches its manifest hash is left untouched rather than
+    /// rewritten. Re-importing a module that is currently loaded would otherwise fail on the
+    /// lock the runtime holds on its assembly, turning an idempotent rescan into an error.
+    /// </remarks>
     public static void Extract(ValidatedPackage package, string targetDirectory)
     {
         string targetFull = Path.GetFullPath(targetDirectory);
         Directory.CreateDirectory(targetFull);
+
+        Dictionary<string, string> expectedHashes =
+            new(package.Manifest.Files, StringComparer.OrdinalIgnoreCase);
 
         using ZipArchive archive = ZipFile.OpenRead(package.PackagePath);
         foreach (ZipArchiveEntry entry in archive.Entries)
@@ -141,7 +149,28 @@ internal static class ModulePackageReader
             if (!destination.StartsWith(targetFull + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
                 throw new ModulePackageException($"Package entry '{entry.FullName}' would extract outside the module directory.");
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            if (MatchesManifestHash(destination, expectedHashes, entry.FullName))
+                continue;
             entry.ExtractToFile(destination, overwrite: true);
+        }
+    }
+
+    /// <summary>True when <paramref name="destination"/> already holds the bytes the manifest describes.</summary>
+    private static bool MatchesManifestHash(
+        string destination, Dictionary<string, string> expectedHashes, string zipName)
+    {
+        if (!File.Exists(destination) || !expectedHashes.TryGetValue(zipName, out string? expectedHash))
+            return false;
+
+        try
+        {
+            using FileStream stream = File.OpenRead(destination);
+            return string.Equals(Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant(),
+                expectedHash, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 

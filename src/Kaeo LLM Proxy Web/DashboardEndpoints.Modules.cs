@@ -11,7 +11,7 @@ namespace Kaeo.LlmProxy.Web;
 
 internal static partial class DashboardEndpoints
 {
-    private static void MapModules(WebApplication app, ProxyHostController controller)
+    private static void MapModules(WebApplication app, AppSettings settings, ProxyHostController controller)
     {
         // The registry is the list of *installed* modules, which is what the operator asked to be
         // shown. Everything settings-related is answered from the loaded set instead: a module that
@@ -119,6 +119,43 @@ internal static partial class DashboardEndpoints
                     // Temp cleanup is best-effort; the module loads from the extracted copy.
                 }
             }
+        });
+
+        // Scan the Modules folder set in Settings and import whatever it holds. Same seam as an
+        // upload, so signature policy and the duplicate-module guard apply unchanged; candidates
+        // that are already registered are skipped rather than re-imported.
+        app.MapPost("/api/modules/scan", async (ModuleScanRequest? body) =>
+        {
+            string? directory = string.IsNullOrWhiteSpace(body?.Directory)
+                ? ModuleSeeder.ResolveScanDirectory(settings.ModuleDirectory)
+                : body!.Directory!.Trim();
+
+            if (string.IsNullOrWhiteSpace(directory))
+                return Results.BadRequest(new { error = "No Modules folder is configured. Set one in Settings first." });
+
+            if (!Directory.Exists(directory))
+                return Results.BadRequest(new { error = $"The Modules folder '{directory}' does not exist." });
+
+            ModuleScanResult result;
+            try
+            {
+                result = await ModuleSeeder.SeedAsync(controller.ModuleHost, directory);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                or System.Data.Common.DbException or InvalidOperationException)
+            {
+                return Results.Json(new { error = $"The Modules folder could not be scanned: {ex.Message}" },
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+
+            return Results.Json(new
+            {
+                directory,
+                found = result.Found,
+                imported = result.Imported,
+                failed = result.Failed,
+                errors = result.Errors,
+            });
         });
 
         app.MapGet("/api/modules/{id:int}/config", (int id) =>

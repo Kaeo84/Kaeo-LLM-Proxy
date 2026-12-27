@@ -291,6 +291,7 @@ internal partial class MainForm : Form
         RefreshHeartbeats();
         RefreshCredentials();
         RefreshModules();
+        RefreshModuleFolderBox();
         LoadMcpSettingsToForm();
         UpdateMcpStatusDisplays();
         RefreshWebDashboardStatus();
@@ -4320,6 +4321,94 @@ internal partial class MainForm : Form
     {
         UpdateModuleStatusLabel();
         UpdateModuleButtons();
+    }
+
+    /// <summary>
+    /// Shows the configured Modules folder. Only called on load and after a scan so it never
+    /// overwrites a path the operator is still typing.
+    /// </summary>
+    private void RefreshModuleFolderBox()
+    {
+        _txtModuleDirectory.Text = ModuleSeeder.ResolveScanDirectory(_settings.ModuleDirectory) ?? string.Empty;
+    }
+
+    private void BtnBrowseModuleDirectory_Click(object? sender, EventArgs e)
+    {
+        string? current = _txtModuleDirectory.Text.Trim();
+        using FolderBrowserDialog dialog = new()
+        {
+            Description = "Folder holding module folders and .kaeomod packages",
+            SelectedPath = !string.IsNullOrWhiteSpace(current) && Directory.Exists(current) ? current : string.Empty,
+            ShowNewFolderButton = false,
+        };
+
+        if (dialog.ShowDialog(this) == DialogResult.OK && !string.IsNullOrWhiteSpace(dialog.SelectedPath))
+            _txtModuleDirectory.Text = dialog.SelectedPath;
+    }
+
+    private async void BtnScanModuleDirectory_Click(object? sender, EventArgs e)
+    {
+        string directory = _txtModuleDirectory.Text.Trim();
+
+        if (directory.Length > 0 && !Path.IsPathRooted(directory))
+        {
+            MessageBox.Show(this,
+                "The Modules folder must be an absolute path. Leave it blank to disable folder scanning.",
+                "Modules Folder", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        if (directory.Length > 0 && !Directory.Exists(directory))
+        {
+            MessageBox.Show(this,
+                $"The folder '{directory}' does not exist.",
+                "Modules Folder", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        // Persist before scanning so the same folder is picked up on the next start. The setting
+        // lives in the runtime_settings row, so both stores have to be written or the next load
+        // would restore the old value.
+        _settings.ModuleDirectory = directory.Length == 0 ? null : directory;
+        try
+        {
+            _settings.Save();
+            _database.SaveRuntimeSettings(_settings.CreateRuntimeSettings());
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Data.Common.DbException)
+        {
+            Log.Warning(ex, "Could not persist the Modules folder; the scan applies for this session only");
+        }
+
+        if (directory.Length == 0)
+        {
+            _lblModuleStatus.Text = "Folder scanning disabled.";
+            _lblModuleStatus.ForeColor = SystemColors.GrayText;
+            return;
+        }
+
+        _btnScanModuleDirectory.Enabled = false;
+        try
+        {
+            ModuleScanResult result = await ModuleSeeder.SeedAsync(_moduleHost, directory);
+            RefreshModules();
+
+            _lblModuleStatus.ForeColor = result.Failed > 0 ? Color.DarkOrange : SystemColors.GrayText;
+            _lblModuleStatus.Text = result.Failed > 0
+                ? $"Scanned {directory}: {result.Imported} imported, {result.Failed} failed. {string.Join(" ", result.Errors.Take(3))}"
+                : $"Scanned {directory}: {result.Imported} imported, {result.Found - result.Imported} already registered.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            or System.Data.Common.DbException or InvalidOperationException)
+        {
+            Log.Warning(ex, "Module folder scan of {Directory} failed", directory);
+            _lblModuleStatus.ForeColor = Color.Red;
+            _lblModuleStatus.Text = $"Scan failed: {ex.Message}";
+        }
+        finally
+        {
+            _btnScanModuleDirectory.Enabled = true;
+        }
     }
 
     private async void BtnImportModule_Click(object? sender, EventArgs e)

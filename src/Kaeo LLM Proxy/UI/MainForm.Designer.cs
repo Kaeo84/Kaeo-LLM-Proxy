@@ -368,6 +368,11 @@ partial class MainForm
         _btnImportModule = new Button();
         _btnToggleModule = new Button();
         _btnRemoveModule = new Button();
+        _tlpModuleFolder = new TableLayoutPanel();
+        _lblModuleFolder = new Label();
+        _txtModuleDirectory = new TextBox();
+        _btnBrowseModuleDirectory = new Button();
+        _btnScanModuleDirectory = new Button();
 
         // Test Console controls
         _tlpTestOuter = new TableLayoutPanel();
@@ -463,6 +468,7 @@ partial class MainForm
         _tabModules.SuspendLayout();
         _tlpModules.SuspendLayout();
         _flpModuleButtons.SuspendLayout();
+        _tlpModuleFolder.SuspendLayout();
         _mcpSubTabs.SuspendLayout();
         _mcpServerPage.SuspendLayout();
         _tabMcp.SuspendLayout();
@@ -2438,16 +2444,18 @@ partial class MainForm
         _tabModules.Padding = new Padding(8);
         _tabModules.Text = "Modules";
 
-        // _tlpModules — 1 column, 4 rows: note | list | status | buttons
+        // _tlpModules — 1 column, 5 rows: note | folder | list | status | buttons
         _tlpModules.ColumnCount = 1;
         _tlpModules.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
         _tlpModules.Controls.Add(_lblModulesNote, 0, 0);
-        _tlpModules.Controls.Add(_lstModules, 0, 1);
-        _tlpModules.Controls.Add(_lblModuleStatus, 0, 2);
-        _tlpModules.Controls.Add(_flpModuleButtons, 0, 3);
+        _tlpModules.Controls.Add(_tlpModuleFolder, 0, 1);
+        _tlpModules.Controls.Add(_lstModules, 0, 2);
+        _tlpModules.Controls.Add(_lblModuleStatus, 0, 3);
+        _tlpModules.Controls.Add(_flpModuleButtons, 0, 4);
         _tlpModules.Dock = DockStyle.Fill;
         _tlpModules.Name = "_tlpModules";
-        _tlpModules.RowCount = 4;
+        _tlpModules.RowCount = 5;
+        _tlpModules.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         _tlpModules.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         _tlpModules.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
         _tlpModules.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -2457,6 +2465,44 @@ partial class MainForm
         _lblModulesNote.Margin = new Padding(0, 0, 0, 8);
         _lblModulesNote.Name = "_lblModulesNote";
         _lblModulesNote.Text = "Extend the proxy with optional modules. Import a module assembly (.dll) built against the Kaeo LLM Proxy Modules contracts library.";
+
+        // _tlpModuleFolder — 4 columns: label | path | browse | scan
+        _tlpModuleFolder.ColumnCount = 4;
+        _tlpModuleFolder.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _tlpModuleFolder.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        _tlpModuleFolder.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _tlpModuleFolder.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _tlpModuleFolder.Controls.Add(_lblModuleFolder, 0, 0);
+        _tlpModuleFolder.Controls.Add(_txtModuleDirectory, 1, 0);
+        _tlpModuleFolder.Controls.Add(_btnBrowseModuleDirectory, 2, 0);
+        _tlpModuleFolder.Controls.Add(_btnScanModuleDirectory, 3, 0);
+        _tlpModuleFolder.Dock = DockStyle.Fill;
+        _tlpModuleFolder.Margin = new Padding(0, 0, 0, 8);
+        _tlpModuleFolder.Name = "_tlpModuleFolder";
+        _tlpModuleFolder.RowCount = 1;
+        _tlpModuleFolder.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        _lblModuleFolder.AutoSize = true;
+        _lblModuleFolder.Margin = new Padding(0, 6, 8, 0);
+        _lblModuleFolder.Name = "_lblModuleFolder";
+        _lblModuleFolder.Text = "Modules folder:";
+
+        _txtModuleDirectory.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        _txtModuleDirectory.Margin = new Padding(0, 3, 8, 3);
+        _txtModuleDirectory.Name = "_txtModuleDirectory";
+        _txtModuleDirectory.PlaceholderText = "Optional - scanned for module folders and .kaeomod packages";
+
+        _btnBrowseModuleDirectory.AutoSize = true;
+        _btnBrowseModuleDirectory.Margin = new Padding(0, 0, 8, 0);
+        _btnBrowseModuleDirectory.Name = "_btnBrowseModuleDirectory";
+        _btnBrowseModuleDirectory.Text = "Browse...";
+        _btnBrowseModuleDirectory.Click += BtnBrowseModuleDirectory_Click;
+
+        _btnScanModuleDirectory.AutoSize = true;
+        _btnScanModuleDirectory.Margin = new Padding(0, 0, 8, 0);
+        _btnScanModuleDirectory.Name = "_btnScanModuleDirectory";
+        _btnScanModuleDirectory.Text = "Save && Scan";
+        _btnScanModuleDirectory.Click += BtnScanModuleDirectory_Click;
 
         // _lstModules
         _lstModules.Columns.Add(_colModuleName);
@@ -3212,6 +3258,8 @@ partial class MainForm
         _tlpModules.ResumeLayout(false);
         _tlpModules.PerformLayout();
         _flpModuleButtons.ResumeLayout(false);
+        _tlpModuleFolder.ResumeLayout(false);
+        _tlpModuleFolder.PerformLayout();
         _mcpServerPage.ResumeLayout(false);
         _mcpSubTabs.ResumeLayout(false);
         ((System.ComponentModel.ISupportInitialize)_nudMcpPort).EndInit();
@@ -3595,6 +3643,11 @@ partial class MainForm
     private Button _btnImportModule;
     private Button _btnToggleModule;
     private Button _btnRemoveModule;
+    private TableLayoutPanel _tlpModuleFolder;
+    private Label _lblModuleFolder;
+    private TextBox _txtModuleDirectory;
+    private Button _btnBrowseModuleDirectory;
+    private Button _btnScanModuleDirectory;
 
     // MCP tab
     private TabPage _tabMcp;

@@ -97,6 +97,36 @@ public class AppDatabaseSchemaTests
         Assert.Contains("model_auto_discovery_interval_seconds", columns);
         Assert.Contains("model_auto_discovery_offline_minutes", columns);
         Assert.Contains("enable_include_usage", columns);
+        Assert.Contains("module_directory", columns);
+    }
+
+    [Fact]
+    public void ModuleDirectorySurvivesASaveAndReload()
+    {
+        string path = NewDatabasePath();
+
+        using (AppDatabase setup = OpenDatabase(path))
+        {
+            setup.SaveRuntimeSettings(new RuntimeSettings
+            {
+                DebugMode = true,
+                ModuleDirectory = @"D:\modules",
+            });
+        }
+
+        using AppDatabase database = OpenDatabase(path);
+        RuntimeSettings reloaded = database.LoadRuntimeSettings();
+
+        Assert.Equal(@"D:\modules", reloaded.ModuleDirectory);
+
+        AppSettings app = new();
+        app.ApplyRuntimeSettings(reloaded);
+        Assert.Equal(@"D:\modules", app.ModuleDirectory);
+
+        // Null is a real value here: it means folder scanning is off and must not read back as an
+        // empty string, which the GUI would render as a configured but blank path.
+        database.SaveRuntimeSettings(new RuntimeSettings { DebugMode = true });
+        Assert.Null(database.LoadRuntimeSettings().ModuleDirectory);
     }
 
     [Fact]

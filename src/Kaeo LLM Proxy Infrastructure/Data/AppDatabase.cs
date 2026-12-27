@@ -798,7 +798,8 @@ internal sealed class AppDatabase : IDisposable
                     enable_model_auto_discovery,
                     model_auto_discovery_interval_seconds,
                     model_auto_discovery_offline_minutes,
-                    enable_include_usage
+                    enable_include_usage,
+                    module_directory
                 FROM runtime_settings
                 WHERE id = $id;
                 """;
@@ -844,6 +845,8 @@ internal sealed class AppDatabase : IDisposable
                 ModelAutoDiscoveryIntervalSeconds = reader.GetInt32(25),
                 ModelAutoDiscoveryOfflineMinutes = reader.GetInt32(26),
                 EnableIncludeUsage = ReadBoolean(reader, 27),
+                // Appended last so every existing ordinal above stays stable.
+                ModuleDirectory = reader.IsDBNull(28) ? null : reader.GetString(28),
             };
         }
     }
@@ -887,7 +890,8 @@ internal sealed class AppDatabase : IDisposable
                     enable_model_auto_discovery,
                     model_auto_discovery_interval_seconds,
                     model_auto_discovery_offline_minutes,
-                    enable_include_usage
+                    enable_include_usage,
+                    module_directory
                 )
                 VALUES (
                     $id,
@@ -918,7 +922,8 @@ internal sealed class AppDatabase : IDisposable
                     $enableModelAutoDiscovery,
                     $modelAutoDiscoveryIntervalSeconds,
                     $modelAutoDiscoveryOfflineMinutes,
-                    $enableIncludeUsage
+                    $enableIncludeUsage,
+                    $moduleDirectory
                 )
                 ON CONFLICT(id) DO UPDATE SET
                     auto_start_proxy = excluded.auto_start_proxy,
@@ -948,7 +953,8 @@ internal sealed class AppDatabase : IDisposable
                     enable_model_auto_discovery = excluded.enable_model_auto_discovery,
                     model_auto_discovery_interval_seconds = excluded.model_auto_discovery_interval_seconds,
                     model_auto_discovery_offline_minutes = excluded.model_auto_discovery_offline_minutes,
-                    enable_include_usage = excluded.enable_include_usage;
+                    enable_include_usage = excluded.enable_include_usage,
+                    module_directory = excluded.module_directory;
                 """;
 
             command.Parameters.AddWithValue("$id", RuntimeSettingsId);
@@ -986,6 +992,7 @@ internal sealed class AppDatabase : IDisposable
             command.Parameters.AddWithValue("$modelAutoDiscoveryIntervalSeconds", settings.ModelAutoDiscoveryIntervalSeconds);
             command.Parameters.AddWithValue("$modelAutoDiscoveryOfflineMinutes", settings.ModelAutoDiscoveryOfflineMinutes);
             command.Parameters.AddWithValue("$enableIncludeUsage", ToSqliteBoolean(settings.EnableIncludeUsage));
+            command.Parameters.AddWithValue("$moduleDirectory", DbValue(settings.ModuleDirectory));
             command.ExecuteNonQuery();
         }
     }
@@ -1940,7 +1947,8 @@ internal sealed class AppDatabase : IDisposable
                     enable_model_auto_discovery INTEGER NOT NULL DEFAULT 1,
                     model_auto_discovery_interval_seconds INTEGER NOT NULL DEFAULT 60,
                     model_auto_discovery_offline_minutes INTEGER NOT NULL DEFAULT 10,
-                    enable_include_usage INTEGER NOT NULL DEFAULT 0
+                    enable_include_usage INTEGER NOT NULL DEFAULT 0,
+                    module_directory TEXT NULL
                 );
 
                 CREATE TABLE IF NOT EXISTS module_registry (
@@ -2322,6 +2330,7 @@ internal sealed class AppDatabase : IDisposable
                                 ("runtime_settings", "model_auto_discovery_interval_seconds", "INTEGER NOT NULL DEFAULT 60"),
                                 ("runtime_settings", "model_auto_discovery_offline_minutes", "INTEGER NOT NULL DEFAULT 10"),
                                 ("runtime_settings", "enable_include_usage", "INTEGER NOT NULL DEFAULT 0"),
+                                ("runtime_settings", "module_directory", "TEXT NULL"),
 
                                 // ── credentials ───────────────────────────────────────────────
                                 ("credentials", "secret", "TEXT NOT NULL DEFAULT ''"),

@@ -2583,6 +2583,32 @@
         });
     }
 
+    // The folder the proxy scans, as currently configured. Shown next to the Scan button so the
+    // operator knows what a scan will cover without opening the Settings tab.
+    function loadModuleDirectory() {
+        api('GET', '/api/settings', undefined, { silent: true }).then(function (s) {
+            var dir = s && s.moduleDirectory;
+            $('#module-scan-status').text(dir ? 'Folder: ' + dir : 'No Modules folder configured.');
+        });
+    }
+
+    function scanModuleFolder() {
+        var $status = $('#module-scan-status').text('Scanning…');
+        var $button = $('#btn-scan-modules').prop('disabled', true);
+        function done() { $button.prop('disabled', false); }
+        api('POST', '/api/modules/scan', {}).then(function (r) {
+            done();
+            $status.text('Scanned ' + r.directory + ': ' + r.imported + ' imported, ' +
+                (r.found - r.imported) + ' already registered' +
+                (r.failed ? ', ' + r.failed + ' failed (' + (r.errors || []).join(' ') + ')' : '') + '.');
+            loadModules();
+        }, function (xhr) {
+            done();
+            $status.text('');
+            toast(xhr && xhr.message, true);
+        });
+    }
+
     // 'running' only for a module that reports a live engine; a loaded module that is not runnable
     // is simply loaded. Anything else means the assembly is not in memory at all.
     function stateBadge(m) {
@@ -3907,6 +3933,11 @@
             ]
         },
         {
+            title: 'Modules', fields: [
+                { path: 'moduleDirectory', label: 'Modules folder', type: 'text', hint: 'Absolute path scanned on startup and by \u201cScan folder\u201d on the MCP tab. Each level is searched up to three deep for a folder holding a module (manifest.json or a DLL implementing the module contract) or a .kaeomod package. Blank disables folder scanning and falls back to KAEO_MODULE_SEED_DIRECTORY.' }
+            ]
+        },
+        {
             title: 'Logging & capture', fields: [
                 { path: 'maxLogEntries', label: 'Max in-memory log entries', type: 'number' },
                 { path: 'collectRequestDetails', label: 'Collect request details', type: 'bool', hint: 'Stores the client\u2019s request body and the upstream-bound body in full. A model\u2019s mapping can still replace them with a redaction marker \u2014 "Redact captured request bodies", off by default.' },
@@ -4751,7 +4782,7 @@
         ]);
     }
 
-    loaders.mcp = function () { loadMcp(); loadModules(); };
+    loaders.mcp = function () { loadMcp(); loadModules(); loadModuleDirectory(); };
 
         // ------------------------------------------------------------------ test console tab
         // Talks to /api/testchat, which streams SSE frames: delta / thinking / usage / done / error.
@@ -5295,6 +5326,7 @@
         $('#btn-add-credential').on('click', function () { credentialDialog(); });
         $('#btn-refresh-credentials').on('click', loadCredentials);
         $('#btn-refresh-modules').on('click', loadModules);
+        $('#btn-scan-modules').on('click', scanModuleFolder);
         $('#btn-upload-module').on('click', function () { $('#module-package-input').trigger('click'); });
         $('#module-package-input').on('change', function () {
             var file = this.files && this.files[0];

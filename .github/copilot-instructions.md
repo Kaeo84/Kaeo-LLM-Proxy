@@ -61,6 +61,33 @@ A module is a plugin the operator installs. Until it is uploaded as a `.kaeomod`
   reason; keep that guard intact.
 - Packages are framework-dependent: they carry module code and third-party dependencies, not the
   .NET runtime.
+- `CopyModulesToHost` defaults to **false**, so a host build and `dotnet publish` produce no
+  `Modules/` folder. Never re-enable it by default, and never add a module `ProjectReference` to the
+  host. `KAEO_DEV_COPY_MODULES=1` is the only opt-in, for a local debug loop.
+
+### Installing modules: the Modules folder
+Modules reach a running proxy three ways, and all of them go through `ModuleSeeder`:
+
+1. Upload a `.kaeomod` through the GUI or `POST /api/modules/upload`.
+2. Set a **Modules folder** in Settings (WinForms Modules tab, or the Web Settings *Modules* group).
+   `RuntimeSettings.ModuleDirectory` persists it; `KAEO_MODULE_SEED_DIRECTORY` is the fallback for
+   headless/container deployments.
+3. Startup — both hosts scan the resolved folder before serving traffic.
+
+`ModuleDirectoryScanner` recurses the folder **up to 3 levels below the root** and accepts either a
+`.kaeomod` package or a directory that already contains the module (recognised by its
+`manifest.json`, by a metadata-only `PEReader` probe for a concrete `IKaeoModule` implementation, or
+by the legacy `<folderName>.dll` convention). A recognised directory is not descended into.
+
+- Only `.kaeomod` is read as a package. A plain `.zip` is **not** recognised — do not loosen this
+  without adding signature/hash handling.
+- Scanning never loads or executes an assembly to decide whether a folder is a module; keep the
+  `PEReader` probe metadata-only.
+- Scanning must be **idempotent and non-fatal**. Already-loaded packages are skipped, a locked or
+  unreadable file is a warning, and `POST /api/modules/scan` reports `found`/`imported`/`skipped`/
+  `failed` rather than throwing. `ModulePackageReader.Extract` skips files whose SHA-256 already
+  matches the manifest because a loaded module DLL cannot be overwritten on Windows.
+- Nothing in the host may assume a particular module is present in the scanned folder.
 
 ### A broken module must never take the proxy down
 - Every load path catches `Exception`, records a human-readable `LastError` on the registry entry,
