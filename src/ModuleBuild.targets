@@ -150,6 +150,15 @@
 		Condition="Exists('%(ModuleProject.Identity)\bin\$(Configuration)\$(TargetFramework)\$(RuntimeIdentifier)')" />
 		<_ModuleOutputFiles Include="%(ModuleProject.Identity)\bin\$(Configuration)\$(TargetFramework)\**\*.*"
 		Condition="'$(RuntimeIdentifier)' == '' and Exists('%(ModuleProject.Identity)\bin\$(Configuration)\$(TargetFramework)')" />
+		<!-- Never promote the host's own assemblies into Modules/. They ship with the host and the
+			 module's types unify with the host's copies at load time, so a module must not carry them.
+			 A stray copy can linger in a module's output folder from an older build (before the
+			 ProjectReference exclusions landed) and survive incremental cleans; without this filter
+			 it gets mirrored into the very folder the Import dialog opens in, where picking it would
+			 try to load the host's own assembly as a module. -->
+		<_ModuleOutputFiles Remove="@(_ModuleOutputFiles)"
+		Condition="'%(_ModuleOutputFiles.Filename)' == 'Kaeo LLM Proxy Core'
+					 OR '%(_ModuleOutputFiles.Filename)' == 'Kaeo LLM Proxy Infrastructure'" />
 	</ItemGroup>
 
 	<!-- Create subdirectories needed to preserve any sub-structure below the RID folder
@@ -180,6 +189,11 @@
 
 	<ItemGroup>
 		<_ModulePublishFiles Include="$(OutputPath)Modules\**\*.*" />
+		<!-- Belt and braces: the publish output must not gain the host's own assemblies even if a
+			 stale copy is already sitting in the bin Modules folder. -->
+		<_ModulePublishFiles Remove="@(_ModulePublishFiles)"
+		Condition="'%(_ModulePublishFiles.Filename)' == 'Kaeo LLM Proxy Core'
+					 OR '%(_ModulePublishFiles.Filename)' == 'Kaeo LLM Proxy Infrastructure'" />
 	</ItemGroup>
 
 	<MakeDir Directories="@(_ModulePublishFiles->'$(PublishDir)Modules\%(RecursiveDir)')" />
@@ -217,6 +231,12 @@
 	<!-- This module's own build output (module DLL + deps.json + shipped dependencies). -->
 	<ItemGroup>
 		<_ModuleOwnOutput Include="$(OutputPath)**\*.*" />
+		<!-- Same guard as CopyModulesToHostOutput: this target runs on every module build, so a
+			 leftover Core/Infrastructure DLL in the module's own output folder would otherwise be
+			 re-promoted into the host's Modules\ folder on each build. -->
+		<_ModuleOwnOutput Remove="@(_ModuleOwnOutput)"
+		Condition="'%(_ModuleOwnOutput.Filename)' == 'Kaeo LLM Proxy Core'
+					 OR '%(_ModuleOwnOutput.Filename)' == 'Kaeo LLM Proxy Infrastructure'" />
 	</ItemGroup>
 
 	<Copy SourceFiles="@(_ModuleOwnOutput)"
