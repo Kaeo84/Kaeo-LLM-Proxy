@@ -1,0 +1,6 @@
+This folder is the GitHub Pages source and is served as-is.
+
+The dashboard landing page (index.html), sitemap.xml and robots.txt are
+hand-written static files. Without this marker GitHub runs a Jekyll build over
+docs/ on every push, which chokes on the Markdown under docs/Plans/ and buys
+nothing here.

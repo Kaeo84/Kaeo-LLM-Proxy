@@ -8,11 +8,15 @@ obj/
 # Root-anchored: an unanchored "Data/" also ignored source folders like
 # src/Kaeo LLM Proxy Infrastructure/Data/ (AppDatabase.cs was silently untracked).
 /Data/
-docs/docs/copilot-sdk/
+
+# Vendored third-party reference clones kept on disk for offline lookup only.
+# They were previously committed as gitlinks with no .gitmodules, which made
+# actions/checkout fail in the GitHub Pages build. Keep them untracked.
+docs/copilot-sdk/
+docs/API Specs/*/
 ollama-docs/
 openai-docs/
 vercel-ai-sdk*/
-docs/docs/API Specs/
 
 # Visual Studio
 .vs/
