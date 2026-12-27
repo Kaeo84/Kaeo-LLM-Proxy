@@ -25,7 +25,12 @@ Use these rules when interacting with Visual Studio MCP:
 - Never produce a function call with a null, empty, or invalid command.
 
 ## Project Guidelines
-- After every code change, always perform a git commit to the GitHub repo as the last step. U
+- After every code change, always perform a git commit as the last step. This commit is **local only**.
+- **NEVER `git push` without the user's explicit go-ahead in the current conversation.** This is a standing instruction and stays in force until the user lifts it.
+  - Commit locally, then report how far ahead of `origin/<branch>` the local branch is, and stop.
+  - Approval to push is not standing: a go-ahead given earlier does not carry over to later commits. Get a fresh go-ahead each time.
+  - Do not push as part of "finishing" a task, to make CI run, or to unblock a build. Ask first.
+  - Do not use `--force`, `--force-with-lease`, or any push to a shared/protected branch as a workaround for a rejected push. Report the rejection instead.
 
 ## File/Database Access
 - In Kaeo-LLM-Proxy, when multiple app instances may run concurrently (AllowMultipleInstances setting), ensure that file/database access code tolerates sharing violations gracefully. Catch `IOException`, log a warning, and degrade gracefully rather than allowing unhandled crashes.
@@ -38,7 +43,7 @@ Use these rules when interacting with Visual Studio MCP:
 For MCP Modules See `WebSearchTools.cs`, `SshTools.cs`, and `CodeVectorTools.cs` for the reference standard.
 
 ## General Guidelines
-- Once the work is done and committed, stop — no trailing summary.
+- Once the work is done and committed, stop — no trailing summary. Committing is the end of the job; pushing is a separate step that needs its own go-ahead.
 
 ## GUI Elements
 - In the Kaeo VS Extension Settings window, all GUI elements must use Visual Studio theme brushes (DynamicResource via VsBrushes/VsColors) for foreground/background/borders/text and must repaint automatically when the VS color scheme changes. Never hardcode colors (Brushes.Black, #RRGGBB) for content that must stay legible across light/dark themes; use themed brushes in style triggers instead of converters that return fixed colors.
