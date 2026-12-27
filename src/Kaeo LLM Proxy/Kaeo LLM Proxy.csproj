@@ -44,9 +44,16 @@
     <PackageReference Include="MessagePack" />
   </ItemGroup>
 
-  <!-- Module system: copy all module outputs (DLL + large deps) to $(OutputPath)Modules/ -->
+  <!-- A module is a plugin the operator installs, never something the host ships. The
+       proxy must not know a module exists until it is uploaded (.kaeomod) or seeded via
+       KAEO_MODULE_SEED_DIRECTORY, so the host build and publish output carry no Modules/
+       folder. Building a module project still refreshes $(OutputPath)Modules\ for a local
+       debug loop; set CopyModulesToHost=true (or KAEO_DEV_COPY_MODULES=1) to have the host
+       collect every module into that folder itself. -->
   <PropertyGroup>
-    <CopyModulesToHost>true</CopyModulesToHost>
+    <IsModuleHostProject>true</IsModuleHostProject>
+    <CopyModulesToHost Condition="'$(KAEO_DEV_COPY_MODULES)' != ''">true</CopyModulesToHost>
+    <CopyModulesToHost Condition="'$(CopyModulesToHost)' == ''">false</CopyModulesToHost>
   </PropertyGroup>
   <ItemGroup>
     <ModuleProject Include="..\Kaeo LLM Proxy Module Chat Interface" />

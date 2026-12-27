@@ -7,8 +7,10 @@
 	  - Embed small runtime dependencies into the module DLL (reduces file count)
 	  - Assemblies in ModuleLargeDependencyNames stay as separate files
 
-	The host project imports this and sets <CopyModulesToHost>true</CopyModulesToHost>
-	  to automatically copy all module outputs into $(OutputPath)Modules/.
+	The host project imports this and sets <IsModuleHostProject>true</IsModuleHostProject>
+		so Clean can drop its Modules/ folder. Setting <CopyModulesToHost>true</CopyModulesToHost>
+		in addition makes the host copy every module output into $(OutputPath)Modules/; that is
+		a development convenience only, since a shipped host must carry no modules.
 
 	To exclude a large dependency from embedding, add its assembly name (without .dll)
 	to ModuleLargeDependencyNames (semicolon-separated) in the module's .csproj.
@@ -177,8 +179,9 @@
 		 WinForms tray host's Modules/ folder. Runs only for the Windows-TFM inner build:
 		 the tray host consumes the Windows module output, while the portable net11.0 inner
 		 build and the outer multi-target build skip this so no stray net11.0/outer output is
-		 copied. The host's CopyModulesToHostOutput target still refreshes all modules on host
-		 builds. (The headless cross-platform host wires its own module copy in a later phase.)
+		 copied. The host's CopyModulesToHostOutput target refreshes all modules on host builds
+		 only when CopyModulesToHost is on. (The headless cross-platform host never bundles;
+		 it loads what KAEO_MODULE_SEED_DIRECTORY points at.)
 		 ═══════════════════════════════════════════════════════════════════ -->
 	<Target Name="CopyModuleToHostOutput"
 			AfterTargets="Build"
@@ -209,12 +212,14 @@
 	<!-- ═══════════════════════════════════════════════════════════════════════
 		 Target for HOST project: remove the Modules folder on Clean so stale module
 		 files (from a removed/renamed module, or a previous layout) do not linger.
-		 The Modules folder is created by CopyModulesToHostOutput and is not part of
-		 the normal build output, so the default Clean target never removes it.
+		 The Modules folder is filled by CopyModulesToHostOutput or by a module's own build and
+		 is not part of the normal build output, so the default Clean target never removes it.
+		 This runs whether or not bundling is on, so a host that stopped bundling does not keep
+		 publishing stale module files out of a leftover folder.
 		 ═══════════════════════════════════════════════════════════════════════ -->
 	<Target Name="CleanModulesFromHostOutput"
 			AfterTargets="Clean"
-			Condition="'$(CopyModulesToHost)' == 'true'">
+			Condition="'$(IsModuleHostProject)' == 'true' AND Exists('$(OutputPath)Modules')">
 	<RemoveDir Directories="$(OutputPath)Modules" />
 	</Target>
 
