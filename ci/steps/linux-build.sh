@@ -29,8 +29,9 @@ CONFIGURATION="${1:-Release}"
 #
 # A failed restore therefore escalates instead of repeating itself: drop the entry the error
 # named, then re-download past the http cache, then abandon the shared volume for a private
-# cache. Restores are also serialised with flock, so the race that produces the broken entry in
-# the first place cannot happen between containers on the same host.
+# cache. Restores are also serialised with flock where it can be taken quickly, which narrows
+# the race that produces the broken entry -- but the wait is deliberately short, so it is a
+# narrowing and not a guarantee, and the escalation ladder is what actually recovers.
 CACHE_ROOT="${NUGET_PACKAGES:-$HOME/.nuget/packages}"
 # The last-resort cache has to sit on a *different* filesystem from the shared one. $HOME is the
 # wrong fallback: on these agents it resolves onto the work volume, which runs at 92% full and
@@ -38,11 +39,13 @@ CACHE_ROOT="${NUGET_PACKAGES:-$HOME/.nuget/packages}"
 # both the shared cache and the work volume.
 ISOLATED_ROOT="${KAEO_NUGET_ISOLATED_CACHE:-${TMPDIR:-/tmp}/kaeo-nuget-cache}"
 RESTORE_CACHE_ROOT=""	# set by restore() when it had to abandon the shared cache
-# How long a restore waits for the shared cache before giving up on it. Fifteen minutes covers a
-# cold download of the heaviest package; past that the holder is wedged (a build stopped from the
-# TeamCity UI leaves its dotnet process behind holding the lock) and waiting longer only turns a
-# stall into an outage.
-LOCK_WAIT="${KAEO_RESTORE_LOCK_WAIT:-900}"
+# How long a restore waits for the shared cache before giving up on it. Three minutes is longer
+# than a warm restore takes and shorter than it takes a human to notice the build is stuck.
+# It cannot be generous: stopping a build from the TeamCity UI kills the wrapper but leaves the
+# dotnet grandchild alive holding the lock, so every later build waits for a process nobody can
+# see. Past the wait the restore runs unlocked and the escalation ladder below absorbs any
+# half-written entry that results.
+LOCK_WAIT="${KAEO_RESTORE_LOCK_WAIT:-180}"
 # Where the current restore's output is mirrored so it can be re-read for cache repair after it
 # has already been shown. See restore_attempt.
 RESTORE_LOG="$(mktemp 2>/dev/null || echo "${TMPDIR:-/tmp}/kaeo-restore-$$.log")"
@@ -60,8 +63,13 @@ lock_restore() {
 	command -v flock >/dev/null 2>&1 || return 0
 	touch "$lock" 2>/dev/null || return 0
 	exec 9>"$lock" || return 0
-	# Announce the wait. Without this a build queued behind another one produced no output at
-	# all for minutes on end and was indistinguishable from a hang.
+	# Try without blocking first so the common case stays silent. Announcing the wait matters:
+	# a build queued behind another one used to produce no output at all for minutes on end,
+	# which was indistinguishable from a hang.
+	if flock -n 9; then
+		return 0
+	fi
+	echo "waiting up to ${LOCK_WAIT}s for the shared NuGet cache (another build holds it)..." >&2
 	if ! flock -w "$LOCK_WAIT" 9; then
 		echo "warning: shared NuGet cache still busy after ${LOCK_WAIT}s; restoring unlocked." >&2
 	fi

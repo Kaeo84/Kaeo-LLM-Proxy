@@ -12,8 +12,9 @@ is a manual copy step you control.
 | Server | `https://teamcity.kaeo.us` (TeamCity 2026.3) |
 | Project | `Kaeo LLM Proxy` (id `KaeoLlmProxy`) |
 | Build configuration | `Build` (id `KaeoLlmProxy_Build`) |
-| Linux build | `Build (Linux)` (id `KaeoLlmProxy_BuildLinux`) — cross-platform compile check on the Linux agents |
+| Linux build | `Build (Linux)` (id `KaeoLlmProxy_BuildLinux`) — cross-platform compile check of the headless host on the Linux agents |
 | Container image | `Container Image` (id `KaeoLlmProxy_ContainerImage`) — queued on every push, but waits for `Build (Linux)` to succeed (snapshot dependency) |
+| Module builds | `Kaeo LLM Proxy Projects` (id `KaeoLlmProxy_Modules`), one configuration per MCP module — `Module: Chat Interface`, `Module: Code Vector Store`, `Module: SSH`, `Module: TeamCity`, `Module: Web Browsing`, `Module: Web Search` (`KaeoLlmProxy_Modules_Module<Name>`). Each queues only on changes that can affect it. |
 | Trigger | VCS trigger on `refs/heads/main` — fires on every push (quiet period 0) |
 | Build number | `1.0.0.<counter>` (matches `src/Version.props`) |
 | Agent requirement | Windows only (see [Windows agent](#windows-agent-required)) |
@@ -87,9 +88,10 @@ TeamCity configuration:
 ## Linux build
 
 A second build configuration, `Build (Linux)`, runs on every push on the Linux
-agents. It compiles the cross-platform surface — the headless host (which
-pulls in Core, Infrastructure, Services, and Web) plus the portable `net11.0`
-flavor of each module — via `ci/steps/linux-build.sh`.
+agents. It compiles the headless host (which pulls in Core, Infrastructure,
+Services, and Web) via `ci/steps/linux-build.sh Release host`. The modules are
+not built here — each has its own configuration, so building them again would
+only duplicate work that is already reported elsewhere.
 
 It is a validation build: the tray app, the test project (WinForms, Windows
 TFM), and the VS extension are Windows-only and are not built there, and
@@ -144,10 +146,10 @@ build that was needed, which costs more than one slow build. Set
 
 ### Per-module build configurations
 
-The modules live in the same repository as the app, so each one can have its own
-build configuration under the `Kaeo LLM Proxy Projects` project group without
-being split into a separate repository. For each module, create a configuration
-with:
+The modules live in the same repository as the app, and each one has its own
+build configuration under the `Kaeo LLM Proxy Projects` project group
+(`KaeoLlmProxy_Modules`) rather than being split into a separate repository.
+Each configuration is one VCS root and one step:
 
 - **VCS root filtering rules** so it only ever queues on changes that can affect
   it — its own folder plus everything it compiles against:
@@ -161,6 +163,12 @@ with:
   +:ci/**
   ```
 
+  The rules live on the *VCS root*, not on the build configuration's checkout
+  rules: restricting the checkout would starve the script of `ci/` and of the
+  Core and Infrastructure projects it compiles against.
+  `+:ci/**` and `+:src/Kaeo LLM Proxy Services/**` are included because the
+  build script and the shared service layer both feed every module.
+
   A push that touches only, say, the Web Browsing folder never queues the SSH
   configuration at all — TeamCity does not create a build for it.
 - **one Command Line step**: `bash ci/steps/linux-build.sh Release "SSH"`
@@ -170,8 +178,11 @@ never starts. `changed` is the belt-and-braces version: it is what a single
 combined configuration should use, and it also protects a configuration whose
 filtering rules have drifted out of date.
 
-`Build (Linux)` itself should keep `all` — it is the cross-platform gate for a
-release, and it is the one build that should always compile everything.
+`Build (Linux)` uses `host` rather than `all` or `changed`. Seven restores
+against the one shared cache lock made it the slowest configuration in the
+project, and six of those restores duplicated work the module configurations
+already report. A module that fails now turns its own light red instead of
+failing the app's Linux gate.
 
 ### Restore cache repair
 
@@ -193,6 +204,18 @@ Concurrent agents share the cache, so restores are serialised per root with
 `flock` is missing or the lock cannot be taken, the restore proceeds unlocked.
 (A lock that fails to open must not fail the build; an earlier revision did
 exactly that, reporting `flock: 9: Bad file descriptor` for every attempt.)
+
+The wait is `KAEO_RESTORE_LOCK_WAIT`, default 180 seconds, and the script says
+so in the log when it has to wait. Stopping a build from the TeamCity UI kills
+the wrapper but leaves the `dotnet` grandchild alive holding the lock, so a
+long wait turns one stopped build into every later build stalling behind a
+process nobody can see. Past the wait the restore runs unlocked and the
+escalation ladder absorbs the fallout.
+
+Restore output is streamed to the log with `tee` rather than buffered for
+replay on failure. Buffering made a build queued behind the lock print nothing
+for minutes at a time, which was indistinguishable from a hang; the full output
+is still mirrored to a temp file so the repair ladder can read it.
 
 When the error names no cache entry, cache repair cannot help; the script says
 so instead of burning the remaining attempts.
