@@ -236,10 +236,17 @@
 		 the headless host first — produces the package. ContinueOnError keeps a
 		 packaging hiccup from breaking the module build itself.
 		 Set $(PackModuleOnBuild)=false to opt out entirely.
-		 ═══════════════════════════════════════════════════════════════════ -->
+
+		 It also stays out of the way of a solution build. The packer is the headless
+		 host's own assembly, so running it while a solution build is still copying the
+		 host's output makes the host project fail with MSB3027/MSB3021 file-lock errors.
+		 Building a module project on its own still packs; so does publishing. (MSBuild
+		 leaves SolutionName as the literal *Undefined* rather than empty when a project
+		 is built without a solution, so both spellings mean "no solution".)
+	═══════════════════════════════════════════════════════════════════ -->
 	<Target Name="PackModulePackage"
 			AfterTargets="Build"
-			Condition="'$(IsModuleProject)' == 'true' AND '$(TargetFramework)' == 'net11.0' AND '$(PackModuleOnBuild)' != 'false'">
+			Condition="'$(IsModuleProject)' == 'true' AND '$(TargetFramework)' == 'net11.0' AND '$(PackModuleOnBuild)' != 'false' AND ('$(SolutionName)' == '' OR '$(SolutionName)' == '*Undefined*')">
 
 	<PropertyGroup>
 		<_HeadlessDll>$(MSBuildThisFileDirectory)Kaeo LLM Proxy Headless\bin\$(Configuration)\net11.0\Kaeo LLM Proxy Headless.dll</_HeadlessDll>
