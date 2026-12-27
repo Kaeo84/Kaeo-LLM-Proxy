@@ -172,6 +172,14 @@ Each configuration is one VCS root and one step:
 
   A push that touches only, say, the Web Browsing folder never queues the SSH
   configuration at all — TeamCity does not create a build for it.
+
+  One exception, and it is TeamCity's rather than ours: a commit touching
+  `.gitattributes`, `.gitignore` or `.gitmodules` queues *every* module
+  configuration regardless of these rules, because those files change the checkout
+  itself rather than the sources inside it. Observed directly — a docs-only commit
+  that also added a `*.kts text eol=lf` line to `.gitattributes` rebuilt all six.
+  That is the right call (line endings can change a build), it is rare, and the
+  builds are cheap, so the rules deliberately do not try to exclude those files.
 - **one Command Line step**: `bash ci/steps/linux-build.sh Release "SSH"`
 
 Filtering rules are the cheaper mechanism because an unaffected configuration
