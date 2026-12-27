@@ -77,6 +77,15 @@ revision is falling back. It also passes `-p:KaeoBuildTimestamp`, because
 timestamp is supplied alongside it; without one the dashboard's build card stays
 blank.
 
+The timestamp format is not uniform across those surfaces and does not need to be:
+`build.ps1` and `linux-build.sh` pass `yyyy-MM-dd HH:mm:ss UTC`, `image.sh` passes
+`yyyy-MM-ddTHH:mm:ssZ`. What matters is that each one hands MSBuild the value as a
+*single* argument. `build.ps1` splats an array and `linux-build.sh` expands an
+array, and the Dockerfile accumulates its arguments into the positional parameters
+(`set -- "$@" "-p:..."`, then `"$@"`) rather than one unquoted string — a spaced
+timestamp in an unquoted string word-splits into three arguments and MSBuild reads
+the leftovers as extra projects and stops with `MSB1008`.
+
 For a module this is not cosmetic. A module compiles Core and Infrastructure
 through its own `ProjectReference`, so the compiled module carries a hard
 reference to `Kaeo LLM Proxy Core, Version=<whatever Core was stamped with>`.
