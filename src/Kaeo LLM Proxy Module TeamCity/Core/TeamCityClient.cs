@@ -309,6 +309,58 @@ public sealed class TeamCityClient : IDisposable
         throw new TeamCityException("TeamCity accepted the trigger request but did not return a queued build id.");
     }
 
+    // ── Writes ───────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Creates a resource. TeamCity answers with the entity it created, which is where a generated
+    /// id comes from; the caller reads the returned text.
+    /// </summary>
+    public Task<string> PostAsync(string path, string body, string what, CancellationToken cancellationToken) =>
+        WriteAsync(HttpMethod.Post, path, body, what, cancellationToken);
+
+    /// <summary>Replaces an existing resource.</summary>
+    public Task<string> PutAsync(string path, string body, string what, CancellationToken cancellationToken) =>
+        WriteAsync(HttpMethod.Put, path, body, what, cancellationToken);
+
+    /// <summary>
+    /// Deletes a resource. TeamCity answers 204 with no body, so there is nothing to parse here.
+    /// </summary>
+    public async Task DeleteAsync(string path, string what, CancellationToken cancellationToken)
+    {
+        using HttpResponseMessage response = await SendAsync(
+            HttpMethod.Delete, path, null, null, HttpCompletionOption.ResponseContentRead, cancellationToken)
+            .ConfigureAwait(false);
+
+        await EnsureSuccessAsync(response, $"deleting {what}", cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Fetches a document as text. Unlike the read paths, the caller parses it, which suits the
+    /// configuration endpoints whose shapes are only ever reported back as text.
+    /// </summary>
+    public async Task<string> ReadAsync(
+        string path, string? query, int maxBytes, CancellationToken cancellationToken)
+    {
+        using HttpResponseMessage response = await SendAsync(
+            HttpMethod.Get, path, query, null, HttpCompletionOption.ResponseContentRead, cancellationToken)
+            .ConfigureAwait(false);
+
+        await EnsureSuccessAsync(response, path, cancellationToken).ConfigureAwait(false);
+        return await ReadCappedAsync(response, maxBytes, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<string> WriteAsync(
+        HttpMethod method, string path, string body, string what, CancellationToken cancellationToken)
+    {
+        using HttpResponseMessage response = await SendAsync(
+            method, path, null,
+            new StringContent(body, Encoding.UTF8, "application/json"),
+            HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
+
+        await EnsureSuccessAsync(response, what, cancellationToken).ConfigureAwait(false);
+        return await ReadCappedAsync(response, 400_000, cancellationToken).ConfigureAwait(false);
+    }
+
     // ── Plumbing ─────────────────────────────────────────────────────────────
 
     private async Task<JsonDocument> GetJsonAsync(

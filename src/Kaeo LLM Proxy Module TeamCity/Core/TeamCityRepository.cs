@@ -20,6 +20,7 @@ public sealed class TeamCityRepository
     private const string ProjectKey = "project";
     private const string StatusToolKey = "statusToolEnabled";
     private const string TriggerToolKey = "triggerToolEnabled";
+    private const string ProvisioningToolKey = "provisioningToolEnabled";
     private const string TimeoutKey = "timeoutSeconds";
     private const string MaxWaitKey = "maxWaitSeconds";
     private const string MaxLogBytesKey = "maxLogBytes";
@@ -44,6 +45,7 @@ public sealed class TeamCityRepository
             Project = ReadString(values, ProjectKey, string.Empty),
             StatusToolEnabled = ReadBool(values, StatusToolKey, true),
             TriggerToolEnabled = ReadBool(values, TriggerToolKey, false),
+            ProvisioningToolEnabled = ReadBool(values, ProvisioningToolKey, false),
             TimeoutSeconds = Math.Clamp(ReadInt(values, TimeoutKey, 30), 5, 300),
             MaxWaitSeconds = Math.Clamp(ReadInt(values, MaxWaitKey, 900), 30, 3600),
             MaxLogBytes = Math.Clamp(ReadInt(values, MaxLogBytesKey, 200_000), 10_000, 2_000_000),
@@ -62,6 +64,7 @@ public sealed class TeamCityRepository
             (ProjectKey, settings.Project.Trim()),
             (StatusToolKey, settings.StatusToolEnabled ? "1" : "0"),
             (TriggerToolKey, settings.TriggerToolEnabled ? "1" : "0"),
+            (ProvisioningToolKey, settings.ProvisioningToolEnabled ? "1" : "0"),
             (TimeoutKey, settings.TimeoutSeconds.ToString()),
             (MaxWaitKey, settings.MaxWaitSeconds.ToString()),
             (MaxLogBytesKey, settings.MaxLogBytes.ToString()),

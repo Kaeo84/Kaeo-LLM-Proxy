@@ -14,10 +14,28 @@ namespace Kaeo.LlmProxy.Module.TeamCity.Mcp;
 /// server. A disabled tool reports that rather than vanishing mid-session.
 /// </summary>
 [McpServerToolType]
-internal sealed class TeamCityTools(TeamCityService service, TeamCityRepository repository)
+internal sealed partial class TeamCityTools(TeamCityService service, TeamCityRepository repository)
 {
     private const string DisabledMessage =
         "The TeamCity status tools are disabled in the TeamCity module settings.";
+
+    private const string ProvisioningDisabledMessage =
+        "The TeamCity configuration tools are disabled. Switch on \"Allow changing configuration\" in "
+        + "the TeamCity module settings to create or edit projects and build configurations.";
+
+    /// <summary>
+    /// Turns a branch the caller typed into the full ref TeamCity wants, so "main" and
+    /// "refs/heads/main" both mean the same thing.
+    /// </summary>
+    internal static string NormalizeBranch(string? branch)
+    {
+        string value = (branch ?? string.Empty).Trim();
+        if (value.Length == 0) return "refs/heads/main";
+        if (value.StartsWith("refs/", StringComparison.Ordinal)) return value;
+        return value.StartsWith("+", StringComparison.Ordinal) || value.Contains('*', StringComparison.Ordinal)
+            ? value
+            : "refs/heads/" + value;
+    }
 
     private readonly TeamCityService _service = service;
     private readonly TeamCityRepository _repository = repository;

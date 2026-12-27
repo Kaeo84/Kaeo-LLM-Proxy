@@ -33,7 +33,13 @@ public sealed partial class TeamCityModule : IModuleSettingsSchema
                     "Expose ci_status, ci_builds, ci_build, ci_wait, ci_queue and ci_log."),
                 Bool("triggerToolEnabled", "Allow triggering builds",
                     "Expose ci_trigger. Off by default: starting a build changes shared "
-                    + "infrastructure, so it is opt-in.")),
+                    + "infrastructure, so it is opt-in."),
+                Bool("provisioningToolEnabled", "Allow changing configuration",
+                    "Expose ci_provision, ci_project_create, ci_vcs_root_create, ci_step_add, "
+                    + "ci_parameter_set, ci_trigger_add, ci_artifacts_set and ci_delete. Off by "
+                    + "default: these create and edit projects and build settings on the server, "
+                    + "which is a wider footprint than running a build. ci_projects and ci_config "
+                    + "stay read-only and follow the status tools.")),
 
             Group("Limits",
                 Int("timeoutSeconds", "Request timeout (seconds)", 5, 300,

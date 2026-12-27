@@ -29,7 +29,9 @@ public sealed partial class TeamCityModule : IKaeoModule, IMcpToolModule
 
     public string Description =>
         "TeamCity CI tools (ci_status/ci_builds/ci_build/ci_wait/ci_queue/ci_log/ci_trigger) for the "
-        + "built-in MCP server, so a model can watch a build and report the result.";
+        + "built-in MCP server, so a model can watch a build and report the result. ci_provision and "
+        + "the other write tools create and edit build configurations when \"Allow changing "
+        + "configuration\" is switched on.";
 
     internal TeamCityRepository Repository =>
         _repository ?? throw new InvalidOperationException("Module not initialized.");

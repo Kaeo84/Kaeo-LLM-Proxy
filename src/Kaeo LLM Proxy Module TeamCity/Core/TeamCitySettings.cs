@@ -31,6 +31,13 @@ public sealed class TeamCitySettings
     /// </summary>
     public bool TriggerToolEnabled { get; set; }
 
+    /// <summary>
+    /// Expose the configuration tools (<c>ci_provision</c>, <c>ci_project_create</c> and the rest).
+    /// Off by default: these create and change build configuration on shared infrastructure, which
+    /// is a larger footprint than starting a build.
+    /// </summary>
+    public bool ProvisioningToolEnabled { get; set; }
+
     /// <summary>Timeout for a single REST request.</summary>
     public int TimeoutSeconds { get; set; } = 30;
 

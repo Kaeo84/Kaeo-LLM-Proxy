@@ -20,6 +20,8 @@ when two could do the job, and what to chain next.
 | A notification nobody needs to answer | `chat_send` | `chat_ask` | `chat_ask` blocks the calling task until you reply or it times out |
 | You genuinely need an answer to continue | `chat_ask` | `chat_send` | Send-and-hope loses the answer entirely |
 | You want a build's outcome | `ci_wait` | polling `ci_build` | `ci_wait` polls for you and returns the final result |
+| You want to run a build once | `ci_trigger` | `ci_trigger_add` | `ci_trigger_add` creates a VCS trigger so future pushes build; it runs nothing now |
+| You want to change TeamCity itself | `ci_provision` / `ci_*_create` | editing the UI | The write tools are off by default; switch on "Allow changing configuration" first |
 
 ## The ship-and-notify loop
 
@@ -36,6 +38,25 @@ failures mean the cause is in the change or the agent configuration, not in a fl
 
 `ci_queue` answers "why hasn't my build started" — it shows what the queue is holding and why.
 `ci_status` is the broad "is everything green" check; `ci_builds` is history for one build type.
+
+## Provisioning a build configuration
+
+Every write tool is refused until **Allow changing configuration** is ticked in the TeamCity
+module settings, and `ci_projects` / `ci_config` work without it — read the current shape with
+`ci_config` before changing it.
+
+`ci_provision` is the one-call path: it creates the VCS root, the build configuration, the
+checkout binding, parameters, steps, artifact publishing, a VCS trigger, an agent OS requirement
+and a build number pattern in order. Arguments that are malformed are rejected *before* anything
+is created, so a typo cannot leave half a configuration behind. If a later stage fails, the
+response lists what already exists — finish it with `ci_step_add` / `ci_parameter_set` /
+`ci_trigger_add`, or `ci_delete` the pieces and start again. Do not re-run `ci_provision` on a
+partial success; it will create duplicates.
+
+TeamCity derives ids from names, so the id you get back is not always the name you typed. Use
+the returned id in follow-up calls, and pass `buildId` to `ci_provision` when the exact id
+matters. `ci_config` is the way to see the ids of existing steps, triggers and features that
+`ci_delete` needs.
 
 ## Chat: what actually reaches you
 

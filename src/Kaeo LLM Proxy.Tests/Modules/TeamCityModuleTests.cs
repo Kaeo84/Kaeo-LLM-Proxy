@@ -1294,6 +1294,354 @@ public sealed class TeamCityModuleTests : IDisposable
         Assert.Equal(HttpMethod.Post, Assert.Single(server.Requests).Method);
     }
 
+    // ──────────── configuration and provisioning tools ────────────
+
+    [Fact]
+    public void ProvisioningToolEnabled_DefaultsToOffAndRoundTrips()
+    {
+        Assert.False(TeamCitySettings.Default().ProvisioningToolEnabled);
+        Assert.False(Repository.LoadSettings().ProvisioningToolEnabled);
+
+        Save(provision: true);
+
+        Assert.True(Repository.LoadSettings().ProvisioningToolEnabled);
+    }
+
+    [Theory]
+    [InlineData(null, "refs/heads/main")]
+    [InlineData("", "refs/heads/main")]
+    [InlineData("main", "refs/heads/main")]
+    [InlineData("refs/heads/release", "refs/heads/release")]
+    [InlineData("refs/heads/**", "refs/heads/**")]
+    [InlineData("+:refs/heads/**", "+:refs/heads/**")]
+    public void BranchNames_AreNormalisedToTheRefTeamCityWants(string? input, string expected) =>
+        Assert.Equal(expected, TeamCityTools.NormalizeBranch(input));
+
+    [Fact]
+    public async Task ProvisioningTools_AreRefusedUntilTheSettingIsSwitchedOn()
+    {
+        StubServer server = new();
+
+        string output = await Tools(server)
+            .ProvisionAsync("Demo build", "https://example.com/repo.git", cancellationToken: default);
+
+        Assert.Contains("Allow changing configuration", output);
+        Assert.Empty(server.Requests);
+    }
+
+    [Fact]
+    public async Task Provision_CreatesAndConfiguresEverythingInOnePass()
+    {
+        StubServer server = new();
+        server.Reply("""{"id":"Demo_Sources"}""");                                              // vcs-roots
+        server.Reply("""{"id":"Demo_Build2"}""");                                               // buildTypes
+        server.Reply("{}");                                                                     // vcs-root-entries
+        server.Reply(HttpStatusCode.NotFound, "{}");                                           // parameter lookup
+        server.Reply("{}");                                                                     // parameters
+        server.Reply("""{"id":"RUNNER_7"}""");                                                 // steps
+        server.Reply("""{"count":0}""");                                                       // feature lookup
+        server.Reply("{}");                                                                     // features
+        server.Reply("""{"id":"TRIGGER_4"}""");                                                // triggers
+        server.Reply("""{"id":"RQ_2"}""");                                                     // agent-requirements
+        server.Reply("{}");                                                                     // settings
+
+        string output = await Tools(server, provision: true).ProvisionAsync(
+            "Demo build",
+            "https://example.com/repo.git",
+            branch: "main",
+            checkoutRules: "+:src/**",
+            parameter: ["env.KAEO_BUILD_NUMBER=%build.counter%"],
+            steps: """[{"name":"Build","command":"bash ci/build.sh Release"}]""",
+            artifactPaths: "src/out=>Demo",
+            runsOn: "linux",
+            buildNumberPattern: "1.0.0.%build.counter%",
+            cancellationToken: default);
+
+        Assert.Equal(
+            new[]
+            {
+                "POST /app/rest/vcs-roots",
+                "POST /app/rest/buildTypes",
+                "POST /app/rest/buildTypes/id:Demo_Build2/vcs-root-entries",
+                "GET /app/rest/buildTypes/id:Demo_Build2/parameters/name:env.KAEO_BUILD_NUMBER",
+                "POST /app/rest/buildTypes/id:Demo_Build2/parameters",
+                "POST /app/rest/buildTypes/id:Demo_Build2/steps",
+                "GET /app/rest/buildTypes/id:Demo_Build2/features",
+                "POST /app/rest/buildTypes/id:Demo_Build2/features",
+                "POST /app/rest/buildTypes/id:Demo_Build2/triggers",
+                "POST /app/rest/buildTypes/id:Demo_Build2/agent-requirements",
+                "PUT /app/rest/buildTypes/id:Demo_Build2/settings/buildNumberPattern",
+            },
+            server.Requests.Select(r => $"{r.Method} {r.Path}").ToArray());
+
+        Assert.Contains("\"vcsName\":\"jetbrains.git\"", server.Requests[0].Body);
+        Assert.Contains("\"project\":{\"id\":\"Demo\"}", server.Requests[0].Body);
+        Assert.Contains("""{"name":"url","value":"https://example.com/repo.git"}""", server.Requests[0].Body);
+        Assert.Contains("""{"name":"branchSpec","value":"refs/heads/main"}""", server.Requests[0].Body);
+        Assert.Contains("\"vcs-root\":{\"id\":\"Demo_Sources\"}", server.Requests[2].Body);
+        Assert.Contains("\"checkout-rules\":\"+:src/**\"", server.Requests[2].Body);
+        Assert.Contains("""{"name":"script.content","value":"bash ci/build.sh Release"}""", server.Requests[5].Body);
+        Assert.Contains("""{"name":"property-name","value":"teamcity.agent.jvm.os.name"}""", server.Requests[9].Body);
+        Assert.Contains("""{"name":"property-value","value":"Linux"}""", server.Requests[9].Body);
+        Assert.Contains("\"value\":\"1.0.0.%build.counter%\"", server.Requests[10].Body);
+
+        Assert.Contains("Demo_Build2", output);
+        Assert.Contains("step RUNNER_7 (Build)", output);
+        Assert.Contains("ci_trigger", output);
+    }
+
+    [Fact]
+    public async Task Provision_CreatesTheSubProjectFirstWhenAsked()
+    {
+        StubServer server = new();
+        server.Reply("""{"id":"Demo_Modules"}""");
+        server.Reply("""{"id":"Demo_Sources"}""");
+        server.Reply("""{"id":"Demo_Modules_Web"}""");
+        server.Reply("{}");
+        server.Reply("""{"id":"TRIGGER_1"}""");
+
+        string output = await Tools(server, provision: true).ProvisionAsync(
+            "Web", "https://example.com/repo.git", projectName: "Modules", cancellationToken: default);
+
+        Assert.Equal(
+            new[]
+            {
+                "POST /app/rest/projects",
+                "POST /app/rest/vcs-roots",
+                "POST /app/rest/buildTypes",
+                "POST /app/rest/buildTypes/id:Demo_Modules_Web/vcs-root-entries",
+                "POST /app/rest/buildTypes/id:Demo_Modules_Web/triggers",
+            },
+            server.Requests.Select(r => $"{r.Method} {r.Path}").ToArray());
+
+        // The build and its root hang off the new project, not the one it was created under.
+        Assert.Contains("\"parentProject\":{\"id\":\"Demo\"}", server.Requests[0].Body);
+        Assert.Contains("\"project\":{\"id\":\"Demo_Modules\"}", server.Requests[1].Body);
+        Assert.Contains("\"project\":{\"id\":\"Demo_Modules\"}", server.Requests[2].Body);
+        Assert.Contains("trigger TRIGGER_1", output);
+    }
+
+    [Fact]
+    public async Task Provision_ReportsWhatAlreadyExistsWhenALaterStageFails()
+    {
+        StubServer server = new();
+        server.Reply("""{"id":"Demo_Sources"}""");
+        server.Reply("""{"id":"Demo_Build2"}""");
+        server.Reply("{}");
+        server.Reply(HttpStatusCode.BadRequest, """{"error":"the runner type is unknown"}""");
+
+        string output = await Tools(server, provision: true).ProvisionAsync(
+            "Demo build", "https://example.com/repo.git",
+            steps: """[{"name":"Build","type":"NoSuchRunner"}]""", trigger: "none",
+            cancellationToken: default);
+
+        Assert.Contains("the runner type is unknown", output);
+        Assert.Contains("Created before the failure", output);
+        Assert.Contains("VCS root Demo_Sources", output);
+        Assert.Contains("build configuration Demo_Build2", output);
+    }
+
+    [Fact]
+    public async Task Provision_RejectsMalformedArgumentsBeforeTouchingTheServer()
+    {
+        StubServer server = new();
+
+        string output = await Tools(server, provision: true).ProvisionAsync(
+            "Demo build", "https://example.com/repo.git", steps: "{not json}", cancellationToken: default);
+
+        Assert.Contains("not valid JSON", output);
+        Assert.Empty(server.Requests);
+
+        string parameterless = await Tools(server, provision: true).ProvisionAsync(
+            "Demo build", "https://example.com/repo.git", parameter: ["forgot-the-equals"],
+            cancellationToken: default);
+
+        Assert.Contains("name=value form", parameterless);
+        Assert.Empty(server.Requests);
+    }
+
+    [Fact]
+    public async Task ProjectCreate_ReportsTheIdTeamCityGenerated()
+    {
+        StubServer server = new();
+        server.Reply("""{"id":"Demo_Child","name":"Child"}""");
+
+        string output = await Tools(server, provision: true)
+            .ProjectCreateAsync("Child", cancellationToken: default);
+
+        Assert.Equal("Created the project 'Child' with id Demo_Child under Demo.", output);
+        CapturedRequest request = Assert.Single(server.Requests);
+        Assert.Equal(HttpMethod.Post, request.Method);
+        Assert.Equal("/app/rest/projects", request.Path);
+        Assert.Contains("\"parentProject\":{\"id\":\"Demo\"}", request.Body);
+    }
+
+    [Fact]
+    public async Task VcsRootCreate_AttachesToABuildWhenOneIsNamed()
+    {
+        StubServer server = new();
+        server.Reply("""{"id":"Root_1"}""");
+        server.Reply("{}");
+
+        string output = await Tools(server, provision: true).VcsRootCreateAsync(
+            "Sources", "https://example.com/repo.git", build: "Demo_Build",
+            checkoutRules: "+:src/**", cancellationToken: default);
+
+        Assert.Equal(
+            new[] { "POST /app/rest/vcs-roots", "POST /app/rest/buildTypes/id:Demo_Build/vcs-root-entries" },
+            server.Requests.Select(r => $"{r.Method} {r.Path}").ToArray());
+        Assert.Contains("attached it to Demo_Build", output);
+    }
+
+    [Fact]
+    public async Task StepAdd_SendsACommandLineRunnerAndReturnsItsId()
+    {
+        StubServer server = new();
+        server.Reply("""{"id":"RUNNER_9"}""");
+
+        string output = await Tools(server, provision: true).StepAddAsync(
+            "Demo_Build", "Build module", command: "bash ci/build.sh", cancellationToken: default);
+
+        Assert.Equal("Added the step 'Build module' with id RUNNER_9 to Demo_Build.", output);
+        CapturedRequest request = Assert.Single(server.Requests);
+        Assert.Equal("/app/rest/buildTypes/id:Demo_Build/steps", request.Path);
+        Assert.Contains("\"type\":\"simpleRunner\"", request.Body);
+        Assert.Contains("""{"name":"use.custom.script","value":"true"}""", request.Body);
+        Assert.Contains("""{"name":"script.content","value":"bash ci/build.sh"}""", request.Body);
+    }
+
+    [Fact]
+    public async Task ParameterSet_AddsAParameterThatIsNotThereYet()
+    {
+        StubServer server = new();
+        server.Reply(HttpStatusCode.NotFound, "{}");
+        server.Reply("{}");
+
+        string output = await Tools(server, provision: true).ParameterSetAsync(
+            "Demo_Build", "env.STAGE", "release", cancellationToken: default);
+
+        Assert.Equal("Set env.STAGE=release on Demo_Build.", output);
+        Assert.Equal(
+            new[]
+            {
+                "GET /app/rest/buildTypes/id:Demo_Build/parameters/name:env.STAGE",
+                "POST /app/rest/buildTypes/id:Demo_Build/parameters",
+            },
+            server.Requests.Select(r => $"{r.Method} {r.Path}").ToArray());
+    }
+
+    [Fact]
+    public async Task ParameterSet_UpdatesAnExistingParameterInsteadOfDuplicatingIt()
+    {
+        StubServer server = new();
+        server.Reply("""{"name":"env.STAGE","value":"draft"}""");
+        server.Reply("{}");
+
+        await Tools(server, provision: true).ParameterSetAsync(
+            "Demo_Build", "env.STAGE", "release", cancellationToken: default);
+
+        Assert.Equal("PUT", server.Requests[1].Method.Method);
+        Assert.Equal("/app/rest/buildTypes/id:Demo_Build/parameters/env.STAGE", server.Requests[1].Path);
+        Assert.Contains("\"value\":\"release\"", server.Requests[1].Body);
+    }
+
+    [Fact]
+    public async Task ParameterSet_RemovesTheParameterWhenAsked()
+    {
+        StubServer server = new();
+        server.Reply(HttpStatusCode.NoContent);
+
+        string output = await Tools(server, provision: true).ParameterSetAsync(
+            "Demo_Build", "env.STAGE", remove: true, cancellationToken: default);
+
+        Assert.Equal("Removed the parameter 'env.STAGE' from Demo_Build.", output);
+        CapturedRequest request = Assert.Single(server.Requests);
+        Assert.Equal(HttpMethod.Delete, request.Method);
+        Assert.Equal("/app/rest/buildTypes/id:Demo_Build/parameters/env.STAGE", request.Path);
+    }
+
+    [Fact]
+    public async Task TriggerAdd_SendsTheBranchFilterAndQuietPeriod()
+    {
+        StubServer server = new();
+        server.Reply("""{"id":"TRIGGER_3"}""");
+
+        string output = await Tools(server, provision: true).TriggerAddAsync(
+            "Demo_Build", branch: "main", quietPeriod: "10", cancellationToken: default);
+
+        Assert.Contains("trigger with id TRIGGER_3", output);
+        CapturedRequest request = Assert.Single(server.Requests);
+        Assert.Equal("/app/rest/buildTypes/id:Demo_Build/triggers", request.Path);
+        Assert.Contains("\"type\":\"vcsTrigger\"", request.Body);
+        Assert.Contains("""{"name":"branchFilter","value":"refs/heads/main"}""", request.Body);
+        Assert.Contains("""{"name":"quietPeriod","value":"10"}""", request.Body);
+    }
+
+    [Fact]
+    public async Task ArtifactsSet_UpdatesTheExistingArtifactFeature()
+    {
+        StubServer server = new();
+        server.Reply("""{"feature":[{"id":"BUILD_EXT_5","type":"BuildArtifacts"}]}""");
+        server.Reply("{}");
+
+        string output = await Tools(server, provision: true).ArtifactsSetAsync(
+            "Demo_Build", "src/out=>Demo", cancellationToken: default);
+
+        Assert.Contains("now publishes", output);
+        Assert.Equal(
+            new[] { "GET /app/rest/buildTypes/id:Demo_Build/features", "PUT /app/rest/buildTypes/id:Demo_Build/features/BUILD_EXT_5" },
+            server.Requests.Select(r => $"{r.Method} {r.Path}").ToArray());
+        Assert.Contains("""{"name":"build.artifact.paths","value":"src/out=>Demo"}""", server.Requests[1].Body);
+    }
+
+    [Fact]
+    public async Task Delete_RemovesEachKindAndRefusesUnknownOnes()
+    {
+        StubServer projectServer = new();
+        projectServer.Reply(HttpStatusCode.NoContent);
+        string projectOutput = await Tools(projectServer, provision: true)
+            .DeleteAsync("project", "Demo_Child", cancellationToken: default);
+        Assert.Contains("Deleted the project Demo_Child", projectOutput);
+        Assert.Equal("/app/rest/projects/id:Demo_Child", Assert.Single(projectServer.Requests).Path);
+
+        StubServer stepServer = new();
+        stepServer.Reply(HttpStatusCode.NoContent);
+        string stepOutput = await Tools(stepServer, provision: true)
+            .DeleteAsync("step", "RUNNER_7", "Demo_Build", default);
+        Assert.Contains("Deleted the step RUNNER_7 from Demo_Build", stepOutput);
+        Assert.Equal("/app/rest/buildTypes/id:Demo_Build/steps/RUNNER_7",
+            Assert.Single(stepServer.Requests).Path);
+
+        StubServer unknownServer = new();
+        string unknownOutput = await Tools(unknownServer, provision: true)
+            .DeleteAsync("widget", "anything", cancellationToken: default);
+        Assert.Contains("not something this tool can delete", unknownOutput);
+        Assert.Empty(unknownServer.Requests);
+
+        StubServer orphanServer = new();
+        string orphanOutput = await Tools(orphanServer, provision: true)
+            .DeleteAsync("trigger", "TRIGGER_1", cancellationToken: default);
+        Assert.Contains("needs the build", orphanOutput);
+        Assert.Empty(orphanServer.Requests);
+    }
+
+    [Fact]
+    public async Task ConfigAndProjects_ReadWithoutTheProvisioningSwitch()
+    {
+        StubServer configServer = new();
+        configServer.Reply("""{"id":"Demo_Build","name":"Demo"}""");
+        string config = await Tools(configServer).ConfigAsync("Demo_Build", default);
+        Assert.StartsWith("Definition of Demo_Build:", config);
+        Assert.Contains("vcs-root-entries", configServer.Requests[0].Query);
+        Assert.Contains("agent-requirements", configServer.Requests[0].Query);
+
+        StubServer projectServer = new();
+        projectServer.Reply("""{"project":[{"id":"Demo"}]}""");
+        string projects = await Tools(projectServer).ProjectsAsync(cancellationToken: default);
+        Assert.Contains("\"id\":\"Demo\"", projects);
+        Assert.Equal("/app/rest/projects", Assert.Single(projectServer.Requests).Path);
+    }
+
     // ───────────────────────── helpers ─────────────────────────────
 
     private IModuleSettingsJson SettingsJson => _fixture.Module;
@@ -1316,7 +1664,8 @@ public sealed class TeamCityModuleTests : IDisposable
         bool status = true,
         bool trigger = false,
         int logTailLines = 500,
-        int maxLogBytes = 200_000)
+        int maxLogBytes = 200_000,
+        bool provision = false)
     {
         Repository.SaveSettings(new TeamCitySettings
         {
@@ -1325,6 +1674,7 @@ public sealed class TeamCityModuleTests : IDisposable
             Project = project,
             StatusToolEnabled = status,
             TriggerToolEnabled = trigger,
+            ProvisioningToolEnabled = provision,
             LogTailLines = logTailLines,
             MaxLogBytes = maxLogBytes,
         });
@@ -1343,9 +1693,10 @@ public sealed class TeamCityModuleTests : IDisposable
         int maxLogBytes = 200_000,
         string? credential = Credential,
         string serverUrl = BaseUrl,
-        string project = "Demo")
+        string project = "Demo",
+        bool provision = false)
     {
-        Save(serverUrl, credential, project, status, trigger, logTailLines, maxLogBytes);
+        Save(serverUrl, credential, project, status, trigger, logTailLines, maxLogBytes, provision);
         if (credential is not null) _fixture.Secrets.Store[credential] = Token;
         return new TeamCityTools(
             new TeamCityService(Repository, _fixture.Secrets, () => server.Handler()), Repository);
