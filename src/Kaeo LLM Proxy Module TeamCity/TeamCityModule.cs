@@ -24,7 +24,8 @@ public sealed partial class TeamCityModule : IKaeoModule, IMcpToolModule
 
     public string Name => "TeamCity";
 
-    string IKaeoModule.Version => Version;
+    // The assembly version carries the CI build number; Version is only the floor for an unstamped DLL.
+    string IKaeoModule.Version => ModuleVersion.Of<TeamCityModule>(Version);
 
     public string Description =>
         "TeamCity CI tools (ci_status/ci_builds/ci_build/ci_wait/ci_queue/ci_log/ci_trigger) for the "

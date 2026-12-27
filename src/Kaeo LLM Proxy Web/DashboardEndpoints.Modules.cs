@@ -13,19 +13,29 @@ internal static partial class DashboardEndpoints
 {
     private static void MapModules(WebApplication app, ProxyHostController controller)
     {
-        app.MapGet("/api/modules", () => Results.Json(controller.ModuleHost.GetRegistryEntries().Select(e => new
+        // The registry is the list of *installed* modules, which is what the operator asked to be
+        // shown. Everything settings-related is answered from the loaded set instead: a module that
+        // is disabled or failed to load has no live object to describe or configure, and offering a
+        // form for it would mean inventing a settings surface the module never shipped.
+        app.MapGet("/api/modules", () => Results.Json(controller.ModuleHost.GetRegistryEntries().Select(e =>
         {
-            id = e.Id,
-            name = e.Name,
-            moduleId = e.ModuleId,
-            version = e.Version,
-            assemblyPath = e.AssemblyPath,
-            isEnabled = e.IsEnabled,
-            registeredUtc = e.RegisteredUtc,
-            lastError = e.LastError,
-            signatureState = e.SignatureState,
-            signerKeyId = e.SignerKeyId,
-            isRunning = RunningState(controller, e.Id),
+            LoadedModule? loaded = controller.ModuleHost.LoadedModules.FirstOrDefault(l => l.Entry.Id == e.Id);
+            return new
+            {
+                id = e.Id,
+                name = e.Name,
+                moduleId = e.ModuleId,
+                version = e.Version,
+                assemblyPath = e.AssemblyPath,
+                isEnabled = e.IsEnabled,
+                registeredUtc = e.RegisteredUtc,
+                lastError = e.LastError,
+                signatureState = e.SignatureState,
+                signerKeyId = e.SignerKeyId,
+                isRunning = RunningState(controller, e.Id),
+                isLoaded = loaded is not null,
+                hasSettings = loaded?.Module is IModuleSettingsJson or IModuleSettingsSchema,
+            };
         }).ToList()));
 
         app.MapPost("/api/modules/{id:int}/toggle", async (int id, ModuleToggle body) =>

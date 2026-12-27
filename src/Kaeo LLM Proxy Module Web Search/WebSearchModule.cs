@@ -20,7 +20,8 @@ public sealed partial class WebSearchModule : IKaeoModule, IMcpToolModule
 
     public string Name => "Web Search";
 
-    string IKaeoModule.Version => Version;
+    // The assembly version carries the CI build number; Version is only the floor for an unstamped DLL.
+    string IKaeoModule.Version => ModuleVersion.Of<WebSearchModule>(Version);
 
     public string Description =>
         "Safe, configurable Web Search tools (web_search/web_fetch) for the built-in MCP server.";

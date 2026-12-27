@@ -24,7 +24,8 @@ public sealed partial class ChatInterfaceModule : IKaeoModule, IMcpToolModule, I
 
     public string Name => "Chat Interface";
 
-    string IKaeoModule.Version => Version;
+    // The assembly version carries the CI build number; Version is only the floor for an unstamped DLL.
+    string IKaeoModule.Version => ModuleVersion.Of<ChatInterfaceModule>(Version);
 
     public string Description =>
         "Chat tools (chat_send/chat_ask/chat_read/chat_channels) for the built-in MCP server: " +

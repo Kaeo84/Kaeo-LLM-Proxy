@@ -24,7 +24,8 @@ public sealed partial class SshModule : IKaeoModule, IMcpToolModule, IRunnableMo
 
     public string Name => "SSH Command";
 
-    string IKaeoModule.Version => Version;
+    // The assembly version carries the CI build number; Version is only the floor for an unstamped DLL.
+    string IKaeoModule.Version => ModuleVersion.Of<SshModule>(Version);
 
     public string Description =>
         "SSH tools (ssh_connect/ssh_exec/ssh_disconnect/ssh_list) for the built-in MCP server " +

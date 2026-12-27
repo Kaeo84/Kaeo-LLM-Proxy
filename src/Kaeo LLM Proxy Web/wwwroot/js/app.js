@@ -2476,7 +2476,7 @@
             list.forEach(function (m) {
                 var $card = $('<div class="card">')
                     .append($('<h3>').text(m.name + ' ')
-                        .append($('<span class="pill">').addClass(m.isRunning ? 'ok' : '').text(m.isRunning ? 'running' : 'stopped'))
+                        .append(stateBadge(m))
                         .append(' ')
                         .append(signatureBadge(m)));
                 $card.append(kv('Module ID', m.moduleId))
@@ -2491,11 +2491,22 @@
                     api('POST', '/api/modules/' + m.id + '/toggle', { enabled: !m.isEnabled })
                         .then(function () { toast('Module ' + (m.isEnabled ? 'disabled' : 'enabled') + '.'); loadModules(); });
                 }).appendTo($actions);
-                $('<button type="button">').text('Configure').on('click', function () { moduleConfigDialog(m); }).appendTo($actions);
+                // A module's settings page is part of the module. Nothing is loaded, so there is
+                // nothing to configure and no surface to invent for it.
+                if (m.isLoaded && m.hasSettings) {
+                    $('<button type="button">').text('Configure').on('click', function () { moduleConfigDialog(m); }).appendTo($actions);
+                }
                 $card.append($actions);
                 $cards.append($card);
             });
         });
+    }
+
+    // 'running' only for a module that reports a live engine; a loaded module that is not runnable
+    // is simply loaded. Anything else means the assembly is not in memory at all.
+    function stateBadge(m) {
+        if (!m.isLoaded) return $('<span class="pill">').text(m.isEnabled ? 'not loaded' : 'disabled');
+        return $('<span class="pill">').addClass(m.isRunning ? 'ok' : '').text(m.isRunning ? 'running' : 'loaded');
     }
 
     function signatureBadge(m) {
@@ -2530,13 +2541,15 @@
 
     // A module's Configure page. When the module describes a schema it is rendered through the same
     // FORM machinery as the app's own Settings tab, so controls, wording and save behaviour match
-    // everywhere. A module that has not described one yet falls back to the JSON editor rather than
-    // showing nothing, which keeps older and third-party modules configurable.
+    // everywhere. A loaded module that has not described a schema yet falls back to the JSON editor
+    // rather than showing nothing, which keeps older and third-party modules configurable. A module
+    // that is not loaded has no settings document at all, so it gets no page — the host must not
+    // present configuration for a module that was never installed into it.
     function moduleConfigDialog(m) {
         api('GET', '/api/modules/' + m.id + '/config/schema', undefined, { silent: true })
             .then(function (schema) { moduleSchemaDialog(m, schema); })
             .catch(function (err) {
-                if (err.status === 501 || err.status === 404) { moduleJsonDialog(m); return; }
+                if (err.status === 501) { moduleJsonDialog(m); return; }
                 toast(err.message, true);
             });
     }

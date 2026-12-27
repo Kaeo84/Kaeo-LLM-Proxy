@@ -34,7 +34,8 @@ public sealed class WebBrowsingModuleTests : IDisposable
     {
         Assert.Equal("kaeo.web-browsing", _fixture.Module.Id);
         Assert.Equal("Web Browsing", _fixture.Module.Name);
-        Assert.Equal("1.0.0", ((IKaeoModule)_fixture.Module).Version);
+        // The build number, not the declared constant — see ModuleVersionTests.
+        Assert.Matches(@"^\d+\.\d+\.\d+\.\d+$", ((IKaeoModule)_fixture.Module).Version);
     }
 
     [Fact]

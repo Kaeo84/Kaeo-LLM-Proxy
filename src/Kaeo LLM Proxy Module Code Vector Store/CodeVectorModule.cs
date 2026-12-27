@@ -27,7 +27,8 @@ public sealed partial class CodeVectorModule : IKaeoModule, IMcpToolModule, IRun
 
 	public string Id => "kaeo.codevector";
 	public string Name => "Code Vector Store";
-	string IKaeoModule.Version => Version;
+	// The assembly version carries the CI build number; Version is only the floor for an unstamped DLL.
+	string IKaeoModule.Version => ModuleVersion.Of<CodeVectorModule>(Version);
 	public string Description => "Embeddings + vector store for code search via MCP tools. "
 		+ "Supports remote HTTP and local ONNX CPU embedding backends, "
 		+ "agent-push indexing, and server-side git mirrors with LibGit2Sharp.";

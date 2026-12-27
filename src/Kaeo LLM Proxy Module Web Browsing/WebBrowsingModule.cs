@@ -32,7 +32,8 @@ public sealed partial class WebBrowsingModule : IKaeoModule, IMcpToolModule
 
     public string Name => "Web Browsing";
 
-    string IKaeoModule.Version => Version;
+    // The assembly version carries the CI build number; Version is only the floor for an unstamped DLL.
+    string IKaeoModule.Version => ModuleVersion.Of<WebBrowsingModule>(Version);
 
     public string Description =>
         "Playwright web browsing tools (browse/browse_read/browse_links/browse_click/browse_fill/"
