@@ -44,6 +44,75 @@ public sealed class WebDashboardEndpointTests
     }
 
     /// <summary>
+    /// The page-wide alert bar is driven entirely by the status payload, so a module that failed to
+    /// load has to be reported there — including the version, since "reinstall the module" is useless
+    /// advice when the operator cannot tell which build is installed.
+    /// </summary>
+    [Fact]
+    public async Task Status_ReportsFailedModulesInTheAlertsList()
+    {
+        await using Bundle b = await CreateBundleAsync();
+        string headline = "Chat Interface was built for .NET 12 but this proxy is running .NET 11.";
+        b.Database.InsertModuleRegistry(new ModuleRegistryEntry
+        {
+            AssemblyPath = Path.Combine(Path.GetTempPath(), $"missing-module-{Guid.NewGuid():N}.dll"),
+            ModuleId = "kaeo.chat",
+            Name = "Chat Interface",
+            Version = "1.0.0.71",
+            IsEnabled = true,
+            RegisteredUtc = DateTime.UtcNow,
+            LastError = headline + Environment.NewLine + Environment.NewLine + "Details: Could not load file or assembly 'System.Runtime, Version=12.0.0.0'.",
+        });
+
+        using JsonDocument doc = JsonDocument.Parse(await b.Client.GetStringAsync("/api/status"));
+        JsonElement module = doc.RootElement.GetProperty("modules").EnumerateArray().Single();
+        Assert.False(module.GetProperty("isLoaded").GetBoolean());
+        Assert.Equal("1.0.0.71", module.GetProperty("version").GetString());
+        Assert.Contains("built for .NET 12", module.GetProperty("lastError").GetString());
+
+        JsonElement alert = doc.RootElement.GetProperty("alerts").EnumerateArray().Single();
+        Assert.Equal("module", alert.GetProperty("kind").GetString());
+        Assert.Equal("error", alert.GetProperty("severity").GetString());
+        Assert.Contains("Chat Interface", alert.GetProperty("title").GetString());
+        Assert.Contains("1.0.0.71", alert.GetProperty("title").GetString());
+        // The bar shows the headline inline and reveals the rest on demand, so the detail carries
+        // the whole stored message rather than only the first line.
+        Assert.Contains("Details:", alert.GetProperty("detail").GetString());
+    }
+
+    /// <summary>
+    /// A module the operator switched off is not a failure, and a healthy install must not open the
+    /// bar at all — an alert bar that shows on a working proxy trains people to ignore it.
+    /// </summary>
+    [Fact]
+    public async Task Status_ReportsNoAlertsWhenNothingIsFailing()
+    {
+        await using Bundle b = await CreateBundleAsync();
+        b.Database.InsertModuleRegistry(new ModuleRegistryEntry
+        {
+            AssemblyPath = Path.Combine(Path.GetTempPath(), $"healthy-module-{Guid.NewGuid():N}.dll"),
+            ModuleId = "kaeo.healthy",
+            Name = "Healthy",
+            Version = "1.0.0.1",
+            IsEnabled = true,
+            RegisteredUtc = DateTime.UtcNow,
+        });
+        b.Database.InsertModuleRegistry(new ModuleRegistryEntry
+        {
+            AssemblyPath = Path.Combine(Path.GetTempPath(), $"disabled-module-{Guid.NewGuid():N}.dll"),
+            ModuleId = "kaeo.disabled",
+            Name = "Disabled",
+            Version = "1.0.0.1",
+            IsEnabled = false,
+            RegisteredUtc = DateTime.UtcNow,
+            LastError = "disabled by the operator",
+        });
+
+        using JsonDocument doc = JsonDocument.Parse(await b.Client.GetStringAsync("/api/status"));
+        Assert.Equal(0, doc.RootElement.GetProperty("alerts").GetArrayLength());
+    }
+
+    /// <summary>
     /// The Performance card reports the database footprint, so the payload has to carry all three
     /// SQLite files. The browser reads camelCase names, and a sidecar that was never probed would
     /// silently read as a permanent zero on the card.

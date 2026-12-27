@@ -31,6 +31,10 @@ internal sealed class ModuleHost
     private readonly Dictionary<int, SemaphoreSlim> _moduleGates = [];
     private readonly object _moduleGatesLock = new();
 
+    // Assembly paths retired by this start's stale-artifact sweep, so the load loop does not also
+    // report them as load failures. Populated and read only from LoadRegisteredModules.
+    private readonly HashSet<string> _prunedPaths = new(StringComparer.OrdinalIgnoreCase);
+
     private SemaphoreSlim GetModuleGate(int id)
     {
         lock (_moduleGatesLock)
@@ -223,9 +227,19 @@ internal sealed class ModuleHost
             return;
         }
 
+        // Retire leftovers from earlier installs before anything loads, so a superseded build
+        // cannot be mistaken for the live one. Never fatal: a concurrent instance may still hold
+        // an old assembly open, in which case the artifacts simply survive to the next start.
+        PruneStaleModuleArtifacts(entries);
+
         foreach (ModuleRegistryEntry entry in entries)
         {
             if (!entry.IsEnabled)
+                continue;
+
+            // A row pruned above has no file left to load; reporting it as a load failure would
+            // put a second, less useful message on the same problem.
+            if (_prunedPaths.Contains(entry.AssemblyPath))
                 continue;
 
             try
@@ -246,13 +260,191 @@ internal sealed class ModuleHost
             }
             catch (Exception ex)
             {
-                entry.LastError = ex.Message;
+                // The raw exception names an assembly the operator has never seen. Record what it
+                // means (which side is out of date, what to reinstall) as the entry's error, since
+                // that string is what the dashboard and the tray surface.
+                string label = ModuleLabel(entry);
+                string headline = ModuleLoadDiagnostics.ExplainHeadline(label, ex) ?? $"{label} failed to load.";
+                entry.LastError = $"{headline}{Environment.NewLine}{Environment.NewLine}Details: {ex.Message}";
                 TryUpdateEntry(entry);
+
                 Log.Warning(ex, "Failed to load module from {Path}", entry.AssemblyPath);
+
+                // The registry error alone is invisible unless someone opens the Modules tab, and
+                // this runs before the MCP log store is bound — LateBoundActivityLog buffers it and
+                // replays it once the host wires the real sink, so a module that broke startup still
+                // shows up in the MCP logs.
+                _activityLog.Write(new McpActivityEntry("Module", "load")
+                {
+                    Target = label,
+                    IsError = true,
+                    ErrorMessage = entry.LastError,
+                    RequestDetail = $"Load registered module: {entry.AssemblyPath}",
+                    ResponseDetail = headline,
+                });
             }
         }
 
         ModulesChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// A short human name for a registry entry, usable before the module has been loaded and
+    /// reported its own name and version.
+    /// </summary>
+    private static string ModuleLabel(ModuleRegistryEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        string name = !string.IsNullOrWhiteSpace(entry.Name)
+            ? entry.Name
+            : (!string.IsNullOrWhiteSpace(entry.ModuleId)
+                ? entry.ModuleId
+                : Path.GetFileNameWithoutExtension(entry.AssemblyPath));
+        return string.IsNullOrWhiteSpace(entry.Version) ? name : $"{name} v{entry.Version}";
+    }
+
+    /// <summary>
+    /// Deletes registry rows whose assembly file is gone and extracted package directories that no
+    /// registry row points into. Both are leftovers of earlier installs: removing a module unloads
+    /// it and drops its row, but upgrading in place or deleting files by hand leaves the other half
+    /// behind, and a stale extracted build sitting in the store is exactly what gets loaded by
+    /// accident later.
+    /// </summary>
+    private void PruneStaleModuleArtifacts(IReadOnlyList<ModuleRegistryEntry> entries)
+    {
+        _prunedPaths.Clear();
+
+        foreach (ModuleRegistryEntry entry in entries.Where(e => !File.Exists(e.AssemblyPath)).ToList())
+        {
+            string label = ModuleLabel(entry);
+            try
+            {
+                _database.DeleteModuleRegistry(entry.Id);
+                _prunedPaths.Add(entry.AssemblyPath);
+                Log.Information(
+                    "Removed module {Module} from the registry: its file no longer exists at {Path}",
+                    label, entry.AssemblyPath);
+                _activityLog.Write(new McpActivityEntry("Module", "prune")
+                {
+                    Target = label,
+                    RequestDetail = entry.AssemblyPath,
+                    ResponseDetail = "Removed from the registry: the module file is no longer present.",
+                });
+            }
+            catch (Exception ex) when (ex is IOException or SqliteException)
+            {
+                Log.Warning(ex, "Could not remove the orphaned module registry row for {Module}", label);
+            }
+        }
+
+        string dataDirectory = Path.GetDirectoryName(_database.DatabasePath) ?? AppContext.BaseDirectory;
+        string storeRoot = Path.Combine(dataDirectory, "Modules");
+        if (!Directory.Exists(storeRoot))
+            return;
+
+        string[] livePaths = [.. entries.Select(e => e.AssemblyPath)];
+        int pruned = 0;
+
+        try
+        {
+            foreach (string moduleDirectory in Directory.GetDirectories(storeRoot))
+            {
+                foreach (string versionDirectory in Directory.GetDirectories(moduleDirectory))
+                {
+                    string prefix = versionDirectory + Path.DirectorySeparatorChar;
+                    if (livePaths.Any(p => p.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+                        continue;
+
+                    // A concurrent instance with AllowMultipleInstances can still have the old
+                    // assembly mapped, which makes the directory undeletable. Skip it quietly;
+                    // it is harmless while a live instance is using it and goes next start.
+                    try
+                    {
+                        Directory.Delete(versionDirectory, recursive: true);
+                        pruned++;
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        Log.Debug(ex, "Could not delete the superseded module directory {Path}; it is still in use", versionDirectory);
+                    }
+                }
+
+                if (!Directory.EnumerateFileSystemEntries(moduleDirectory).Any())
+                {
+                    try
+                    {
+                        Directory.Delete(moduleDirectory);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        // An empty directory that will not delete is cosmetic.
+                        Log.Debug(ex, "Could not delete the emptied module directory {Path}", moduleDirectory);
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Warning(ex, "Could not inspect the module store at {Path} for superseded builds", storeRoot);
+            return;
+        }
+
+        if (pruned > 0)
+        {
+            Log.Information("Removed {Count} superseded module package director{CountOr} from the module store",
+                pruned, pruned == 1 ? "y" : "ies");
+        }
+    }
+
+    /// <summary>
+    /// Deletes the <c>{data}/Modules/{id}/{version}/</c> directory an entry was extracted into.
+    /// Assemblies imported from outside the store are the operator's own files and are left alone.
+    /// </summary>
+    private void DeleteExtractedPackageDirectory(ModuleRegistryEntry entry)
+    {
+        string fullPath;
+        try
+        {
+            fullPath = Path.GetFullPath(entry.AssemblyPath);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return;
+        }
+
+        string dataDirectory = Path.GetDirectoryName(_database.DatabasePath) ?? AppContext.BaseDirectory;
+        string storeRoot = Path.Combine(dataDirectory, "Modules") + Path.DirectorySeparatorChar;
+        if (!fullPath.StartsWith(storeRoot, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        string? versionDirectory = Path.GetDirectoryName(fullPath);
+        string? moduleDirectory = Path.GetDirectoryName(versionDirectory);
+        if (versionDirectory is null || moduleDirectory is null
+            || !moduleDirectory.StartsWith(storeRoot, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        try
+        {
+            Directory.Delete(versionDirectory, recursive: true);
+            Log.Information("Deleted the extracted package directory {Path}", versionDirectory);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The row is gone, which is what removal promised. A directory still locked by another
+            // instance is swept at the next startup by PruneStaleModuleArtifacts.
+            Log.Warning(ex, "Could not delete the extracted package directory {Path}; it will be pruned at next startup", versionDirectory);
+            return;
+        }
+
+        try
+        {
+            if (Directory.Exists(moduleDirectory) && !Directory.EnumerateFileSystemEntries(moduleDirectory).Any())
+                Directory.Delete(moduleDirectory);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Debug(ex, "Could not delete the emptied module directory {Path}", moduleDirectory);
+        }
     }
 
     /// <summary>
@@ -458,6 +650,7 @@ internal sealed class ModuleHost
             if (loaded is not null)
                 await UnloadAsync(loaded).ConfigureAwait(false);
 
+            bool deregistered = true;
             try
             {
                 _database.DeleteModuleRegistry(entry.Id);
@@ -467,8 +660,17 @@ internal sealed class ModuleHost
             {
                 // The module is already unloaded; a sharing violation only delays the registry
                 // row's removal until the next successful write rather than crashing management.
+                deregistered = false;
                 Log.Warning(ex, "Could not delete module {Name} from the registry; it was unloaded and the row persists until the next successful write", entry.Name);
             }
+
+            // The row and the payload go together. Leaving the extracted directory behind is what
+            // makes a "removed" module reappear: the files are still in the store, still selectable
+            // in the import dialog, and still a stale build waiting to be loaded by mistake. Only
+            // delete once the row is really gone, or the module would be unimportable while still
+            // listed.
+            if (deregistered)
+                DeleteExtractedPackageDirectory(entry);
 
             ModulesChanged?.Invoke(this, EventArgs.Empty);
         }
@@ -548,6 +750,18 @@ internal sealed class ModuleHost
         try
         {
             Assembly assembly = loadContext.LoadFromAssemblyPath(entry.AssemblyPath);
+
+            // A module compiled against a newer host contract than this proxy ships can never work,
+            // and fails later with a message about a missing type nobody recognises. Say so here,
+            // where the module is still named. An older contract may still be binary compatible, so
+            // that case is only a warning.
+            if (ModuleLoadDiagnostics.CheckContract(assembly, ModuleLabel(entry), out bool contractFatal) is string contractNote)
+            {
+                if (contractFatal)
+                    throw new InvalidOperationException(contractNote);
+                Log.Warning("{Module}: {Note}", ModuleLabel(entry), contractNote);
+            }
+
             module = await CreateModuleBoundedAsync(entry.Name ?? entry.AssemblyPath, assembly).ConfigureAwait(false);
             // Derive the application's data directory from the configured DB path and pass it
             // to the module so it stores its files beside the host database.

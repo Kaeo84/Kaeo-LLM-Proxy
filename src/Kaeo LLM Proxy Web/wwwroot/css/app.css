@@ -609,6 +609,77 @@ button.small { padding: 3px 10px; font-size: 12px; }
 .banner.warn { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); border: 1px solid color-mix(in srgb, var(--warn) 55%, transparent); }
 .banner.info { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--fg); border: 1px solid var(--border); }
 
+/* ---- alert bar ---- */
+/* Sits between the top bar and the scrolling tab area, so it must not flex or shrink away. */
+body.dashboard #alert-bar { flex: none; }
+
+.alert-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px 16px;
+    background: color-mix(in srgb, var(--err) 12%, var(--bg-panel));
+    border-bottom: 1px solid var(--err);
+    color: var(--fg);
+    font-size: 13px;
+}
+
+.alert-bar .alert-row {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
+}
+
+.alert-bar .alert-icon { color: var(--err); font-weight: 700; }
+.alert-bar .alert-title { font-weight: 600; }
+.alert-bar .alert-detail {
+    color: var(--fg-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+/* The raw exception text is long; it is revealed on demand on its own line rather than
+   stretching the bar horizontally. */
+.alert-bar details { flex: 1 0 100%; }
+.alert-bar summary {
+    cursor: pointer;
+    color: var(--accent);
+    font-size: 12px;
+    list-style: none;
+}
+.alert-bar summary::-webkit-details-marker { display: none; }
+.alert-bar details[open] summary { margin-bottom: 4px; }
+.alert-bar pre {
+    margin: 0;
+    max-height: 180px;
+    overflow: auto;
+    padding: 6px 8px;
+    background: var(--bg-inset);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-size: 11px;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.alert-bar .alert-close {
+    flex: none;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--fg-muted);
+    border-radius: 6px;
+    padding: 0 6px;
+    cursor: pointer;
+    font-size: 12px;
+    line-height: 18px;
+}
+.alert-bar .alert-close:hover { color: var(--fg); border-color: var(--fg-muted); }
+
 /* ---- profile dialog ---- */
 /* One stacked section per subject (details, password, each access list, keys) rendered inside the
    shared modal. It stays a single column so the read-only tables never compete with the forms. */

@@ -493,6 +493,9 @@
         $('.tab').removeClass('active');
         $('#tab-' + name).addClass('active');
         loaders[name]();
+        // The alert bar spans every tab, so a switch re-reads it instead of leaving a stale (or
+        // not yet fetched) banner until the next poll tick.
+        refreshAlerts();
     }
 
     // ------------------------------------------------------------------ dashboard tab
@@ -571,11 +574,89 @@
             });
     }
 
+    // ------------------------------------------------------------------ alert bar
+    // A full-width strip under the top bar reporting anything the /api/status "alerts" node lists:
+    // an MCP server that failed to start, a proxy listener that refused to bind, or an enabled
+    // module that would not load. It lives outside the tab area so it is visible on every tab.
+    // Dismissals are remembered for the session and keyed by the message text, so a failure stays
+    // hidden until it turns into a different failure.
+    var ALERT_DISMISS_STORAGE = 'kaeo.alertBar.dismissed';
+
+    function dismissedAlerts() {
+        try { return JSON.parse(sessionStorage.getItem(ALERT_DISMISS_STORAGE) || '{}') || {}; } catch (e) { return {}; }
+    }
+
+    function rememberAlertDismissed(key) {
+        var map = dismissedAlerts();
+        map[key] = 1;
+        try { sessionStorage.setItem(ALERT_DISMISS_STORAGE, JSON.stringify(map)); } catch (e) { /* private mode */ }
+    }
+
+    // Cheap fingerprint so a new error message produces a new key and reappears on the bar.
+    function alertFingerprint(text) {
+        var hash = 0;
+        for (var i = 0; i < text.length; i++) hash = ((hash << 5) - hash + text.charCodeAt(i)) | 0;
+        return hash.toString(36);
+    }
+
+    function renderAlertBar(alerts) {
+        var $bar = $('#alert-bar').empty();
+        var list = Array.isArray(alerts) ? alerts : [];
+        var dismissed = dismissedAlerts();
+        var shown = 0;
+
+        list.forEach(function (item) {
+            if (!item || !item.title) return;
+            var detail = item.detail || '';
+            var key = (item.id || item.title) + ':' + alertFingerprint(detail);
+            if (dismissed[key]) return;
+            shown++;
+
+            var $row = $('<div class="alert-row">');
+            $row.append($('<span class="alert-icon">').text('!'));
+            $row.append($('<span class="alert-title">').text(item.title));
+
+            var lines = detail ? detail.split(/\r?\n/) : [];
+            if (lines.length) $row.append($('<span class="alert-detail">').text(lines[0]));
+            if (lines.length > 1) {
+                // The stored module error is a headline plus the raw exception; only the tail is
+                // collapsible so the bar itself stays a single readable line.
+                var $details = $('<details>');
+                $('<summary>').text('full error').appendTo($details);
+                $('<pre>').text(lines.slice(1).join('\n').trim()).appendTo($details);
+                $row.append($details);
+            }
+
+            $('<button type="button" class="alert-close">')
+                .text('\u00d7')
+                .attr('title', 'Dismiss until this changes')
+                .on('click', function () {
+                    rememberAlertDismissed(key);
+                    $row.remove();
+                    if (!$bar.children().length) $bar.addClass('hidden');
+                })
+                .appendTo($row);
+
+            $bar.append($row);
+        });
+
+        $bar.toggleClass('hidden', shown === 0);
+    }
+
+    function refreshAlerts() {
+        api('GET', '/api/status', undefined, { silent: true })
+            .then(function (s) { renderAlertBar(s && s.alerts); })
+            .catch(function () { /* the connection pill already reports an unreachable proxy */ });
+    }
+
     function renderStatus(s) {
         // The Help tab's Build card reads from here, so switching to Help does not need its own
         // round-trip when the dashboard has already polled recently.
         lastStatus = s;
         if (activeTab === 'help') renderHelpBuild();
+
+        // The dashboard poll is the freshest source of failures, so it drives the page-wide bar too.
+        renderAlertBar(s.alerts);
 
         // The status payload repeats the API-document state so a toggle flipped in the Windows app
         // reaches this page on the next poll instead of needing a reload.
@@ -5031,6 +5112,7 @@
     var lastStreamPoll = 0;
     var lastSyslogPoll = 0;
     var lastHeartbeatPoll = 0;
+    var lastAlertPoll = 0;
 
     // Manual is the default for both log views, so nothing is fetched until the user asks for it
     // or picks an interval. The status card keeps its own fixed 3-second cadence.
@@ -5040,6 +5122,13 @@
         if (activeTab === 'dashboard' && now - lastStatusPoll >= 3000) {
             lastStatusPoll = now;
             refreshDashboard();
+        }
+
+        // The alert bar is page-wide, so it keeps its own slower poll rather than only refreshing
+        // while the Dashboard tab happens to be the visible one.
+        if (now - lastAlertPoll >= 10000) {
+            lastAlertPoll = now;
+            refreshAlerts();
         }
 
         var requestsInterval = readRefreshSeconds(REFRESH_STORAGE.requests) * 1000;

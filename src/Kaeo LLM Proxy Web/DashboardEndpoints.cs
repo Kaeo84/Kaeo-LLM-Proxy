@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Claims;
 using Kaeo.LlmProxy.Core.Models;
 using Kaeo.LlmProxy.Core.Modules;
+using Kaeo.LlmProxy.Infrastructure.Modules;
 using Kaeo.LlmProxy.Services;
 using Kaeo.LlmProxy.Services.Mcp;
 using Microsoft.AspNetCore.Builder;
@@ -125,9 +126,16 @@ internal static partial class DashboardEndpoints
             {
                 id = e.Id,
                 name = e.Name,
+                moduleId = e.ModuleId,
+                version = e.Version,
                 isEnabled = e.IsEnabled,
                 isRunning = RunningState(controller, e.Id),
+                isLoaded = controller.ModuleHost.LoadedModules.Any(l => l.Entry.Id == e.Id),
+                lastError = e.LastError,
             }).ToList(),
+            // Failures the front end should shout about on every tab. Computed here so the alert
+            // bar and the per-tab views can never disagree about what is broken.
+            alerts = BuildAlerts(controller),
             dashboard = new
             {
                 authMode = settings.WebDashboard.RequireLogin ? "login" : "open",
@@ -621,6 +629,69 @@ internal static partial class DashboardEndpoints
 
             return Results.Json(McpState(controller));
         });
+    }
+
+    /// <summary>
+    /// Collects the conditions that deserve the dashboard's top-of-page alert bar: a proxy listener
+    /// that failed to bind, an MCP server whose start failed, and any enabled module that is
+    /// installed but refused to load. Deliberate stops stay silent — the MCP server reports
+    /// "Stopped"/"Disabled" in those cases, and a stopped proxy has no start error.
+    /// </summary>
+    private static List<object> BuildAlerts(ProxyHostController controller)
+    {
+        List<object> alerts = new();
+
+        if (!string.IsNullOrWhiteSpace(controller.LastStartError))
+        {
+            alerts.Add(new
+            {
+                id = "proxy",
+                kind = "proxy",
+                severity = "error",
+                title = "Proxy listener failed to start",
+                detail = controller.LastStartError,
+            });
+        }
+
+        string mcpStatus = controller.McpServer.Status ?? string.Empty;
+        if (!controller.McpServer.IsRunning && mcpStatus.StartsWith("Failed", StringComparison.OrdinalIgnoreCase))
+        {
+            alerts.Add(new
+            {
+                id = "mcp",
+                kind = "mcp",
+                severity = "error",
+                title = "MCP server is not running",
+                detail = mcpStatus,
+            });
+        }
+
+        // LastError is cleared whenever a module loads successfully, so anything still carrying one
+        // is a module the operator enabled that the proxy could not start. The stored text is the
+        // operator-facing headline from ModuleLoadDiagnostics followed by the raw exception; the bar
+        // shows the first line inline and folds the rest, so the whole text goes into the detail.
+        foreach (ModuleRegistryEntry entry in controller.ModuleHost.GetRegistryEntries())
+        {
+            if (!entry.IsEnabled || string.IsNullOrWhiteSpace(entry.LastError))
+                continue;
+
+            string text = entry.LastError.Trim();
+            string label = string.IsNullOrWhiteSpace(entry.Name)
+                ? (string.IsNullOrWhiteSpace(entry.ModuleId) ? "unknown" : entry.ModuleId)
+                : entry.Name;
+
+            alerts.Add(new
+            {
+                id = "module-" + entry.Id,
+                kind = "module",
+                severity = "error",
+                title = $"Module {label} failed to load" +
+                    (string.IsNullOrWhiteSpace(entry.Version) ? string.Empty : $" (v{entry.Version})"),
+                detail = text,
+            });
+        }
+
+        return alerts;
     }
 
     private static object McpState(ProxyHostController controller) => new

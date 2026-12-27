@@ -124,12 +124,16 @@
 
   <!-- ═══════════════════════════════════════════════════════════════════
 	   Target for HOST project: copy all module outputs to Modules/
-	   Uses recursive glob (**\*.*) so that native dependency subdirectories
-	   (runtimes/{rid}/native/) are preserved alongside the module DLL.
-	   ═══════════════════════════════════════════════════════════════════ -->
-  <Target Name="CopyModulesToHostOutput"
-		  AfterTargets="Build"
-		  Condition="'$(CopyModulesToHost)' == 'true'">
+		 Uses recursive glob (**\*.*) so that native dependency subdirectories
+		 (runtimes/{rid}/native/) are preserved alongside the module DLL.
+		 The TargetFramework guard keeps the outer (cross-targeting) build out of this target: with no
+		 TFM, $(OutputPath) is bin\{Config}\ and the module glob resolves one level too high, mirroring
+		 each module's own TFM folder into bin\{Config}\Modules\{tfm}\ — a stale tree that survives the
+		 migration to the next framework and looks like a loadable module folder.
+		 ═══════════════════════════════════════════════════════════════════ -->
+	<Target Name="CopyModulesToHostOutput"
+			AfterTargets="Build"
+			Condition="'$(CopyModulesToHost)' == 'true' AND '$(TargetFramework)' != ''">
 
 	<PropertyGroup>
 	  <ModulesOutputDir>$(OutputPath)Modules</ModulesOutputDir>

@@ -42,6 +42,44 @@ Use these rules when interacting with Visual Studio MCP:
 
 For MCP Modules See `WebSearchTools.cs`, `SshTools.cs`, and `CodeVectorTools.cs` for the reference standard.
 
+## MCP Modules Are Strictly Stand-Alone Plugins
+
+A module is a plugin the operator installs. Until it is uploaded as a `.kaeomod` (or seeded via
+`KAEO_MODULE_SEED_DIRECTORY`) **the proxy must not know it exists**. Concretely:
+
+- The host build and the publish output carry no `Modules/` folder and no module assembly, resource,
+  setting, tab, or menu entry. Nothing named `TeamCity`, `Web Search`, `SSH`, `Chat`, `Web Browsing`
+  or `Code Vector Store` may appear in the host project, its GUI, its settings, or its MCP surface.
+- A module's own GUI/configuration UI ships inside the module package and is contributed at load time.
+  Never add module-specific markup or JS to `Kaeo LLM Proxy Web/wwwroot` — add it to the module.
+- Module configuration is scoped to what the module actually talks to. A channel with two transports
+  (e.g. Discord: bot API vs webhook) exposes a selector that swaps in the fields for the chosen one;
+  do not present one flat list of inputs belonging to both.
+- Modules reference `Kaeo LLM Proxy Core` only, and reuse host services through `ModuleContext`.
+  They never reference Infrastructure/Services/Web, and never ship a copy of a host assembly —
+  `ModuleBuild.targets` strips `Kaeo LLM Proxy Core`/`Infrastructure` from module output for this
+  reason; keep that guard intact.
+- Packages are framework-dependent: they carry module code and third-party dependencies, not the
+  .NET runtime.
+
+### A broken module must never take the proxy down
+- Every load path catches `Exception`, records a human-readable `LastError` on the registry entry,
+  and continues. Startup always completes; only the bad module is unavailable.
+- `ModuleLoadDiagnostics` turns `FileNotFoundException` / `TypeLoadException` /
+  `BadImageFormatException` / `MissingMethodException` into an operator-facing headline that names
+  the module and says which side is out of date. Extend it rather than surfacing a raw assembly name.
+  Note `TypeLoadException.TypeName` carries the type's **namespace**, not its assembly name.
+- `ModuleHost.PruneStaleModuleArtifacts` deletes registry rows with no file and extracted package
+  directories no row points into. Every prune path swallows `IOException` /
+  `UnauthorizedAccessException` — another instance with `AllowMultipleInstances` may still have the
+  assembly mapped, and that is a skip, not a crash. Never delete assemblies imported from outside
+  `{data}/Modules/`; those are the operator's own files.
+- Failures are reported in two places and both read the same source: the MCP activity log (via
+  `LateBoundActivityLog`, which buffers startup entries written before the real sink is bound) and
+  the page-wide alert bar driven by the `alerts` node on `/api/status`. `BuildAlerts` in
+  `DashboardEndpoints` is the single definition of "failing" — add new failure kinds there so the bar
+  and the status cards cannot disagree.
+
 ## General Guidelines
 - Once the work is done and committed, stop — no trailing summary. Committing is the end of the job; pushing is a separate step that needs its own go-ahead.
 

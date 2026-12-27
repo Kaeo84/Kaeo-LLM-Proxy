@@ -31,6 +31,10 @@
         </div>
     </header>
 
+    <!-- Full-width failure strip. Rendered from the /api/status 'alerts' node so it reports a
+         failing MCP module or MCP server on every tab, not just Dashboard. -->
+    <div id="alert-bar" class="alert-bar hidden" role="alert" aria-live="assertive"></div>
+
     <main>
         <section id="tab-dashboard" class="tab">
             <div id="status-cards" class="cards"></div>
