@@ -22,6 +22,11 @@ public sealed partial class ChatInterfaceModule : IModuleSettingsJson
 
     private static readonly string[] KnownProviders = ["discord", "teams", "slack", "googlechat", "zoom"];
 
+    /// <summary>Discord's send transport when the channel has not chosen one: webhook, else bot API.</summary>
+    internal const string DefaultSendMode = "auto";
+
+    private static readonly string[] KnownSendModes = ["auto", "webhook", "bot"];
+
     string IModuleSettingsJson.GetSettingsJson()
     {
         JsonObject doc = ModuleSettingsJson.SerializeObject(Repository.LoadSettings());
@@ -42,6 +47,10 @@ public sealed partial class ChatInterfaceModule : IModuleSettingsJson
                 };
                 foreach ((string key, string jsonKey) in ConfigKeys)
                     channel[key] = ChatProviderSupport.GetConfigValue(c, jsonKey);
+                // Unset means "whatever the provider has always done", which for Discord is to prefer
+                // a webhook and fall back to the bot API. Materialise that so the dropdown shows the
+                // mode in force rather than a blank that hides the fields the mode depends on.
+                channel["sendMode"] = ChatProviderSupport.GetConfigValue(c, "sendMode") ?? DefaultSendMode;
                 return (JsonNode)channel;
             })
             .ToArray());
@@ -87,14 +96,28 @@ public sealed partial class ChatInterfaceModule : IModuleSettingsJson
                 throw new ArgumentException($"Channel '{name}' has an unknown provider '{provider}'.");
 
             string target = (c.Target ?? string.Empty).Trim();
+            string sendMode = ResolveSendMode(provider, c.SendMode);
             bool webhookProvider = provider is "teams" or "googlechat";
-            bool discordWebhook = provider == "discord" && !string.IsNullOrWhiteSpace(c.WebhookUrl);
+            bool hasStoredWebhook = existing.TryGetValue(name, out ChatChannelConfig? prior)
+                && !string.IsNullOrWhiteSpace(prior.WebhookUrl);
+            bool discordWebhook = provider == "discord" && sendMode is "webhook" or "auto";
             if (!webhookProvider && !discordWebhook && target.Length == 0)
                 throw new ArgumentException($"Channel '{name}' needs a target channel id for this provider.");
-            if (webhookProvider && string.IsNullOrWhiteSpace(c.WebhookUrl)
-                && !(existing.TryGetValue(name, out ChatChannelConfig? prior) && !string.IsNullOrWhiteSpace(prior.WebhookUrl)))
-            {
+            if (webhookProvider && string.IsNullOrWhiteSpace(c.WebhookUrl) && !hasStoredWebhook)
                 throw new ArgumentException($"Channel '{name}' needs a webhook URL to send on this provider.");
+            if (provider == "discord" && sendMode == "webhook"
+                && string.IsNullOrWhiteSpace(c.WebhookUrl) && !hasStoredWebhook)
+            {
+                throw new ArgumentException($"Channel '{name}' is set to send through a webhook but has no webhook URL.");
+            }
+            if (provider == "discord" && sendMode == "bot")
+            {
+                if (target.Length == 0)
+                    throw new ArgumentException($"Channel '{name}' sends through the bot API, so it needs a channel id.");
+                bool hasCredential = !string.IsNullOrWhiteSpace(c.CredentialName)
+                    || (existing.TryGetValue(name, out ChatChannelConfig? priorBot) && !string.IsNullOrWhiteSpace(priorBot.CredentialName));
+                if (!hasCredential)
+                    throw new ArgumentException($"Channel '{name}' sends through the bot API, so it needs a credential holding the bot token.");
             }
             if (provider == "googlechat" && target.Length > 0
                 && !target.StartsWith("spaces/", StringComparison.OrdinalIgnoreCase))
@@ -112,13 +135,19 @@ public sealed partial class ChatInterfaceModule : IModuleSettingsJson
             if (provider == "zoom" && ReadConfigValue(configJson, "accountId") is null)
                 throw new ArgumentException($"Channel '{name}' needs an account id for Zoom (Server-to-Server OAuth app).");
 
+            // The webhook URL is never sent to the browser, so a blank on save means "unchanged" —
+            // the same rule every other secret on this page follows.
+            string? webhookUrl = string.IsNullOrWhiteSpace(c.WebhookUrl)
+                ? previous?.WebhookUrl
+                : c.WebhookUrl.Trim();
+
             parsed.Add(new ChatChannelConfig
             {
                 Name = name,
                 ProviderType = provider,
                 Target = target,
                 CredentialName = string.IsNullOrWhiteSpace(c.CredentialName) ? null : c.CredentialName.Trim(),
-                WebhookUrl = string.IsNullOrWhiteSpace(c.WebhookUrl) ? null : c.WebhookUrl.Trim(),
+                WebhookUrl = webhookUrl,
                 ConfigJson = configJson,
                 Enabled = c.Enabled,
                 PollIntervalSeconds = Math.Clamp(c.PollIntervalSeconds == 0 ? 15 : c.PollIntervalSeconds, 5, 300),
@@ -162,7 +191,32 @@ public sealed partial class ChatInterfaceModule : IModuleSettingsJson
             else config.Remove(configKey);
         }
 
+        // The transport is a Discord notion; storing it against another provider would leave a key
+        // nothing reads behind after the channel is switched over.
+        string sendMode = ResolveSendMode((channel.ProviderType ?? string.Empty).Trim(), channel.SendMode);
+        if (string.Equals((channel.ProviderType ?? string.Empty).Trim(), "discord", StringComparison.OrdinalIgnoreCase)
+            && sendMode != DefaultSendMode)
+        {
+            config["sendMode"] = sendMode;
+        }
+        else
+        {
+            config.Remove("sendMode");
+        }
+
         return config.Count == 0 ? null : config.ToJsonString();
+    }
+
+    /// <summary>Normalises the requested transport; blank means the provider's default.</summary>
+    private static string ResolveSendMode(string provider, string? requested)
+    {
+        string mode = (requested ?? string.Empty).Trim().ToLowerInvariant();
+        if (mode.Length == 0) return DefaultSendMode;
+        if (Array.IndexOf(KnownSendModes, mode) < 0)
+            throw new ArgumentException($"'{mode}' is not a send mode. Expected one of: {string.Join(", ", KnownSendModes)}.");
+        // Only Discord has more than one transport; every other provider reports the default so the
+        // value the dashboard round-trips stays honest about what will actually happen.
+        return provider == "discord" ? mode : DefaultSendMode;
     }
 
     private static string? ReadConfigValue(string? configJson, string key)
@@ -194,5 +248,6 @@ public sealed partial class ChatInterfaceModule : IModuleSettingsJson
         public string? ClientId { get; set; }
         public string? ChatId { get; set; }
         public string? AccountId { get; set; }
+        public string? SendMode { get; set; }
     }
 }

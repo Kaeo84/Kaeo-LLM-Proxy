@@ -21,6 +21,14 @@ internal sealed class ChatChannelDialog : Form
         ("Zoom", "zoom"),
     ];
 
+    /// <summary>Discord's transports. Only Discord has a choice; the others always use their one way.</summary>
+    private static readonly (string Display, string Mode)[] SendModes =
+    [
+        ("Webhook if set, else bot API", "auto"),
+        ("Incoming webhook only", "webhook"),
+        ("Bot API", "bot"),
+    ];
+
     private readonly ISecretProvider _secrets;
     private readonly ChatProviderFactory _factory;
 
@@ -29,6 +37,8 @@ internal sealed class ChatChannelDialog : Form
     private readonly TextBox _txtName = new();
     private readonly Label _lblProvider = new();
     private readonly ComboBox _cmbProvider = new();
+    private readonly Label _lblSendMode = new();
+    private readonly ComboBox _cmbSendMode = new();
     private readonly Label _lblTarget = new();
     private readonly TextBox _txtTarget = new();
     private readonly Label _lblCredential = new();
@@ -74,14 +84,15 @@ internal sealed class ChatChannelDialog : Form
         _tlpMain.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
         _tlpMain.Dock = DockStyle.Fill;
         _tlpMain.Padding = new Padding(8);
-        _tlpMain.RowCount = 15;
-        for (int i = 0; i < 15; i++)
+        _tlpMain.RowCount = 16;
+        for (int i = 0; i < 16; i++)
             _tlpMain.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         AddRow(0, _lblName, "Name:", _txtName);
         AddRow(1, _lblProvider, "Provider:", _cmbProvider);
-        AddRow(2, _lblTarget, "Target:", _txtTarget);
-        AddRow(3, _lblCredential, "Credential:", _cmbCredential);
+        AddRow(2, _lblSendMode, "Send via:", _cmbSendMode);
+        AddRow(3, _lblTarget, "Target:", _txtTarget);
+        AddRow(4, _lblCredential, "Credential:", _cmbCredential);
         // A webhook URL carries the channel's secret in its path or query, so it is masked on
         // screen like every other credential in the app and revealed only deliberately.
         _pnlWebhook.ColumnCount = 2;
@@ -98,11 +109,11 @@ internal sealed class ChatChannelDialog : Form
         _chkShowWebhook.CheckedChanged += (_, _) => _txtWebhook.UseSystemPasswordChar = !_chkShowWebhook.Checked;
         _pnlWebhook.Controls.Add(_txtWebhook, 0, 0);
         _pnlWebhook.Controls.Add(_chkShowWebhook, 1, 0);
-        AddRow(4, _lblWebhook, "Webhook URL:", _pnlWebhook);
-        AddRow(5, _lblTenantId, "Tenant id:", _txtTenantId);
-        AddRow(6, _lblClientId, "Client id:", _txtClientId);
-        AddRow(7, _lblChatId, "Chat id:", _txtChatId);
-        AddRow(8, _lblAccountId, "Account id:", _txtAccountId);
+        AddRow(5, _lblWebhook, "Webhook URL:", _pnlWebhook);
+        AddRow(6, _lblTenantId, "Tenant id:", _txtTenantId);
+        AddRow(7, _lblClientId, "Client id:", _txtClientId);
+        AddRow(8, _lblChatId, "Chat id:", _txtChatId);
+        AddRow(9, _lblAccountId, "Account id:", _txtAccountId);
 
         _lblGoogleNote.AutoSize = true;
         _lblGoogleNote.ForeColor = SystemColors.GrayText;
@@ -111,24 +122,24 @@ internal sealed class ChatChannelDialog : Form
         _lblGoogleNote.Text = "For receiving, the credential's Secret must hold the full " +
             "service-account JSON key (client_email, private_key, token_uri).";
         _tlpMain.SetColumnSpan(_lblGoogleNote, 2);
-        _tlpMain.Controls.Add(_lblGoogleNote, 0, 9);
+        _tlpMain.Controls.Add(_lblGoogleNote, 0, 10);
 
-        AddRow(10, _lblPollInterval, "Poll interval (s):", _nudPollInterval);
-        AddRow(11, _lblAllowedRepliers, "Allowed repliers:", _txtAllowedRepliers);
+        AddRow(11, _lblPollInterval, "Poll interval (s):", _nudPollInterval);
+        AddRow(12, _lblAllowedRepliers, "Allowed repliers:", _txtAllowedRepliers);
 
         _chkEnabled.AutoSize = true;
         _chkEnabled.Checked = true;
         _chkEnabled.Margin = new Padding(0, 4, 0, 4);
         _chkEnabled.Text = "Enabled";
         _tlpMain.SetColumnSpan(_chkEnabled, 2);
-        _tlpMain.Controls.Add(_chkEnabled, 0, 12);
+        _tlpMain.Controls.Add(_chkEnabled, 0, 13);
 
         _lblHint.AutoSize = true;
         _lblHint.ForeColor = SystemColors.GrayText;
         _lblHint.Margin = new Padding(0, 4, 0, 4);
         _lblHint.MaximumSize = new Size(420, 0);
         _tlpMain.SetColumnSpan(_lblHint, 2);
-        _tlpMain.Controls.Add(_lblHint, 0, 13);
+        _tlpMain.Controls.Add(_lblHint, 0, 14);
 
         _txtName.PlaceholderText = "e.g. team-alerts";
         _txtTarget.PlaceholderText = "Channel / chat id, or spaces/AAAA for Google Chat";
@@ -144,6 +155,12 @@ internal sealed class ChatChannelDialog : Form
             _cmbProvider.Items.Add(display);
         _cmbProvider.SelectedIndex = 0;
         _cmbProvider.SelectedIndexChanged += (_, _) => UpdateProviderFields();
+
+        _cmbSendMode.DropDownStyle = ComboBoxStyle.DropDownList;
+        foreach ((string display, _) in SendModes)
+            _cmbSendMode.Items.Add(display);
+        _cmbSendMode.SelectedIndex = 0;
+        _cmbSendMode.SelectedIndexChanged += (_, _) => UpdateProviderFields();
 
         _cmbCredential.DropDownStyle = ComboBoxStyle.DropDownList;
         _cmbCredential.Items.Add(NoCredentialItem);
@@ -163,7 +180,7 @@ internal sealed class ChatChannelDialog : Form
         _flpButtons.Controls.Add(_btnOk);
         _flpButtons.Controls.Add(_btnTest);
         _tlpMain.SetColumnSpan(_flpButtons, 2);
-        _tlpMain.Controls.Add(_flpButtons, 0, 14);
+        _tlpMain.Controls.Add(_flpButtons, 0, 15);
 
         _btnOk.AutoSize = true;
         _btnOk.MinimumSize = new Size(80, 28);
@@ -215,6 +232,9 @@ internal sealed class ChatChannelDialog : Form
 
     private string SelectedProviderType => Providers[Math.Max(_cmbProvider.SelectedIndex, 0)].Type;
 
+    private string SelectedSendMode =>
+        SelectedProviderType == "discord" ? SendModes[Math.Max(_cmbSendMode.SelectedIndex, 0)].Mode : "auto";
+
     private string? SelectedCredentialName =>
         _cmbCredential.SelectedItem is string item && item != NoCredentialItem ? item : null;
 
@@ -222,24 +242,37 @@ internal sealed class ChatChannelDialog : Form
     private void UpdateProviderFields()
     {
         string type = SelectedProviderType;
+        string mode = SelectedSendMode;
         bool teams = type == "teams";
         bool zoom = type == "zoom";
         bool google = type == "googlechat";
-        bool webhook = teams || google || type == "discord";
+        bool discord = type == "discord";
+        bool botApi = discord ? mode is "auto" or "bot" : !teams && !google;
+        bool webhook = teams || google || (discord && mode is "auto" or "webhook");
 
+        SetRowVisible(_lblSendMode, _cmbSendMode, discord);
         SetRowVisible(_lblTenantId, _txtTenantId, teams);
         SetRowVisible(_lblClientId, _txtClientId, teams);
         SetRowVisible(_lblChatId, _txtChatId, teams);
         SetRowVisible(_lblAccountId, _txtAccountId, zoom);
         _lblGoogleNote.Visible = google;
         SetRowVisible(_lblWebhook, _pnlWebhook, webhook);
-        SetRowVisible(_lblTarget, _txtTarget, true);
+        SetRowVisible(_lblCredential, _cmbCredential, !discord || mode is "auto" or "bot");
+        SetRowVisible(_lblTarget, _txtTarget, !discord || mode is "auto" or "bot");
+        _lblTarget.Text = discord ? "Channel id:" : "Target:";
+        _lblCredential.Text = discord ? "Bot token:" : "Credential:";
 
         _lblHint.Text = type switch
         {
-            "discord" => "Webhook URL sends with no credential (send-only). To also receive " +
-                "replies, set Target = channel id and select a credential whose Secret is a bot " +
-                "token with Send Messages and Read Message History in that channel.",
+            "discord" => mode switch
+            {
+                "webhook" => "The webhook URL carries its own secret, so no credential is needed. " +
+                    "A webhook can only send — to read replies back, use the bot API.",
+                "bot" => "Select a credential whose Secret is a bot token and set Channel id to the " +
+                    "channel's id. The bot needs Send Messages and Read Message History there.",
+                _ => "Sends through the webhook URL when one is set, otherwise through the bot API. " +
+                    "Receiving replies always needs the credential and channel id.",
+            },
             "teams" => "Webhook URL (Workflows incoming webhook) is used to send. For receiving, " +
                 "fill tenant/client/chat ids and select a credential holding the client secret.",
             "slack" => "Credential Secret = bot token (xoxb-...). Target = channel id. The bot " +
@@ -262,20 +295,21 @@ internal sealed class ChatChannelDialog : Form
     private ChatChannelConfig BuildConfig(int id)
     {
         string type = SelectedProviderType;
-        string? configJson = null;
+        Dictionary<string, string> config = [];
         if (type == "teams")
         {
-            Dictionary<string, string> config = [];
             if (_txtTenantId.Text.Trim().Length > 0) config["tenantId"] = _txtTenantId.Text.Trim();
             if (_txtClientId.Text.Trim().Length > 0) config["clientId"] = _txtClientId.Text.Trim();
             if (_txtChatId.Text.Trim().Length > 0) config["chatId"] = _txtChatId.Text.Trim();
-            if (config.Count > 0)
-                configJson = JsonSerializer.Serialize(config);
         }
         else if (type == "zoom" && _txtAccountId.Text.Trim().Length > 0)
         {
-            configJson = JsonSerializer.Serialize(new { accountId = _txtAccountId.Text.Trim() });
+            config["accountId"] = _txtAccountId.Text.Trim();
         }
+
+        // "auto" is what every channel did before the choice existed, so it stays out of the stored
+        // document and only a deliberate deviation is written down.
+        if (type == "discord" && SelectedSendMode != "auto") config["sendMode"] = SelectedSendMode;
 
         return new ChatChannelConfig
         {
@@ -285,7 +319,7 @@ internal sealed class ChatChannelDialog : Form
             Target = _txtTarget.Text.Trim(),
             CredentialName = SelectedCredentialName,
             WebhookUrl = _txtWebhook.Text.Trim().Length > 0 ? _txtWebhook.Text.Trim() : null,
-            ConfigJson = configJson,
+            ConfigJson = config.Count > 0 ? JsonSerializer.Serialize(config) : null,
             Enabled = _chkEnabled.Checked,
             PollIntervalSeconds = (int)_nudPollInterval.Value,
             AllowedRepliers = _txtAllowedRepliers.Text.Trim(),
@@ -315,6 +349,9 @@ internal sealed class ChatChannelDialog : Form
                 _txtClientId.Text = ChatProviderSupport.GetStringOrNull(document.RootElement, "clientId") ?? string.Empty;
                 _txtChatId.Text = ChatProviderSupport.GetStringOrNull(document.RootElement, "chatId") ?? string.Empty;
                 _txtAccountId.Text = ChatProviderSupport.GetStringOrNull(document.RootElement, "accountId") ?? string.Empty;
+                string mode = ChatProviderSupport.GetStringOrNull(document.RootElement, "sendMode") ?? "auto";
+                int modeIndex = Array.FindIndex(SendModes, m => m.Mode == mode);
+                _cmbSendMode.SelectedIndex = modeIndex >= 0 ? modeIndex : 0;
             }
             catch (JsonException)
             {
@@ -334,12 +371,24 @@ internal sealed class ChatChannelDialog : Form
             return Fail("Name is required.");
 
         bool webhookProvider = config.ProviderType is "teams" or "googlechat";
-        bool discordWebhook = config.ProviderType == "discord" && !string.IsNullOrWhiteSpace(config.WebhookUrl);
+        string mode = SelectedSendMode;
+        bool discordWebhook = config.ProviderType == "discord" && mode is "webhook" or "auto";
         if (!webhookProvider && !discordWebhook && config.Target.Length == 0)
             return Fail("Target (channel id) is required for this provider.");
 
         if (webhookProvider && string.IsNullOrWhiteSpace(config.WebhookUrl))
             return Fail("A webhook URL is required to send on this provider.");
+
+        if (config.ProviderType == "discord" && mode == "webhook" && string.IsNullOrWhiteSpace(config.WebhookUrl))
+            return Fail("This channel is set to send through a webhook but has no webhook URL.");
+
+        if (config.ProviderType == "discord" && mode == "bot")
+        {
+            if (config.Target.Length == 0)
+                return Fail("Sending through the bot API needs a channel id.");
+            if (config.CredentialName is null)
+                return Fail("Sending through the bot API needs a credential holding the bot token.");
+        }
 
         if (!string.IsNullOrWhiteSpace(config.WebhookUrl) &&
             (!Uri.TryCreate(config.WebhookUrl, UriKind.Absolute, out Uri? uri) || uri.Scheme != Uri.UriSchemeHttps))

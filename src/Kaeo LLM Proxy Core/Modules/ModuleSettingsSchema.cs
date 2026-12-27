@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Kaeo.LlmProxy.Core.Modules;
 
 /// <summary>
@@ -67,15 +69,77 @@ public sealed record ModuleSettingsOption
 }
 
 /// <summary>
-/// A visibility rule: show the field or group only while the value at <see cref="Path"/> equals
-/// <see cref="Value"/>. Booleans compare against <c>true</c>/<c>false</c> and everything else
+/// A visibility rule: show the field or group only while the value at <see cref="Path"/> is one of
+/// the accepted values. Booleans compare against <c>true</c>/<c>false</c> and everything else
 /// compares as case-insensitive text, which covers every choice-driven page the shipped modules have.
 /// </summary>
 public sealed record ModuleSettingsCondition
 {
     public required string Path { get; init; }
 
+    /// <summary>The accepted value. Additional accepted values may be listed in <see cref="Values"/>.</summary>
     public required string Value { get; init; }
+
+    /// <summary>
+    /// Extra accepted values, for a field shared by more than one choice — a target box that means
+    /// the same thing under two providers, say. Matching is any-of over <see cref="Value"/> and
+    /// these, so a renderer must test the whole set rather than <see cref="Value"/> alone.
+    /// </summary>
+    public IReadOnlyList<string>? Values { get; init; }
+
+    /// <summary>
+    /// Further conditions that must hold as well, so a field can depend on more than one choice —
+    /// a Discord channel's channel id matters only while the provider is Discord <em>and</em> the
+    /// send mode is not webhook-only. Evaluated against the same document as this condition.
+    /// </summary>
+    public IReadOnlyList<ModuleSettingsCondition>? All { get; init; }
+
+    /// <summary>Every value that satisfies this condition, <see cref="Value"/> first, blanks dropped.</summary>
+    public IReadOnlyList<string> AcceptedValues
+    {
+        get
+        {
+            if (Values is null || Values.Count == 0) return [Value];
+            List<string> accepted = [Value];
+            foreach (string extra in Values)
+                if (!string.IsNullOrWhiteSpace(extra) && !accepted.Contains(extra, StringComparer.OrdinalIgnoreCase))
+                    accepted.Add(extra);
+            return accepted;
+        }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="lookup"/> satisfies this condition and everything it is gated on.
+    /// This is the single definition of the rule: the dashboard renderer and the tests both go
+    /// through it, so a module's page cannot look different from what it saves.
+    /// </summary>
+    public bool IsSatisfiedBy(Func<string, object?> lookup)
+    {
+        foreach (ModuleSettingsCondition clause in Conjunction)
+        {
+            object? actual = lookup(clause.Path);
+            string text = actual is bool flag
+                ? (flag ? "true" : "false")
+                : Convert.ToString(actual, CultureInfo.InvariantCulture) ?? string.Empty;
+            if (!clause.AcceptedValues.Any(a => string.Equals(a, text, StringComparison.OrdinalIgnoreCase)))
+                return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>This condition and every clause in <see cref="All"/>, flattened depth-first.</summary>
+    private IReadOnlyList<ModuleSettingsCondition> Conjunction
+    {
+        get
+        {
+            if (All is null || All.Count == 0) return [this];
+            List<ModuleSettingsCondition> clauses = [this];
+            foreach (ModuleSettingsCondition extra in All)
+                clauses.AddRange(extra.Conjunction);
+            return clauses;
+        }
+    }
 }
 
 /// <summary>

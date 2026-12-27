@@ -329,6 +329,10 @@ public class ModuleSettingsSchemaConformanceTests
             // Item paths are relative to one element; check them against a row when the module has one.
             JsonElement rows = Resolve(document, field.Path!);
             Assert.Equal(JsonValueKind.Array, rows.ValueKind);
+            HashSet<string> itemPaths = field.ItemFields!
+                .Where(i => !string.IsNullOrWhiteSpace(i.Path))
+                .Select(i => i.Path!)
+                .ToHashSet(StringComparer.Ordinal);
             if (rows.GetArrayLength() > 0)
             {
                 JsonElement row = rows[0];
@@ -336,6 +340,10 @@ public class ModuleSettingsSchemaConformanceTests
                 {
                     Assert.True(TryResolve(row, item.Path!),
                         $"{where}: item path '{item.Path}' is not in a stored record.");
+                    // Several providers share one row, so a row's fields hide and show each other. A
+                    // rule that reads something the row never carries can never be satisfied, which
+                    // silently hides the field forever.
+                    AssertRowCondition($"{where}/{item.Label}", item.VisibleWhen, row, itemPaths);
                 }
             }
         }
@@ -343,11 +351,37 @@ public class ModuleSettingsSchemaConformanceTests
         AssertCondition(document, field.VisibleWhen);
     }
 
+    /// <summary>
+    /// Checks a row-scoped visibility rule. A clause may read a value the stored row already has or
+    /// one the renderer supplies when the row is new; both are legitimate, anything else is a typo.
+    /// </summary>
+    private static void AssertRowCondition(string where, ModuleSettingsCondition? condition,
+        JsonElement row, HashSet<string> itemPaths)
+    {
+        foreach (ModuleSettingsCondition clause in Clauses(condition))
+        {
+            Assert.True(TryResolve(row, clause.Path) || itemPaths.Contains(clause.Path),
+                $"{where}: a visibility rule reads '{clause.Path}', which is neither in a stored record nor a field of the row.");
+        }
+    }
+
+    /// <summary>Flattens a condition and everything it is conjoined with into the clauses it tests.</summary>
+    private static IEnumerable<ModuleSettingsCondition> Clauses(ModuleSettingsCondition? condition)
+    {
+        if (condition is null) yield break;
+        yield return condition;
+        foreach (ModuleSettingsCondition nested in condition.All ?? [])
+            foreach (ModuleSettingsCondition clause in Clauses(nested))
+                yield return clause;
+    }
+
     private static void AssertCondition(JsonElement document, ModuleSettingsCondition? condition)
     {
-        if (condition is null) return;
-        Assert.True(TryResolve(document, condition.Path),
-            $"a visibility rule reads '{condition.Path}', which is not in the settings document.");
+        foreach (ModuleSettingsCondition clause in Clauses(condition))
+        {
+            Assert.True(TryResolve(document, clause.Path),
+                $"a visibility rule reads '{clause.Path}', which is not in the settings document.");
+        }
     }
 
     // ------------------------------------------------------------------ helpers

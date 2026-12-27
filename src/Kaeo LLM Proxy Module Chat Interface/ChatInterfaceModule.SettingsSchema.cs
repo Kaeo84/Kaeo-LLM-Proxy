@@ -44,7 +44,8 @@ public sealed partial class ChatInterfaceModule : IModuleSettingsSchema
 
             Group("Channels",
                 Records("channels", "Channels", "name",
-                    "Each channel is one bot endpoint an MCP client can address by name.",
+                    "Each channel is one bot endpoint an MCP client can address by name. A row shows "
+                    + "only the inputs its own provider and send mode use.",
                     addLabel: "Add channel",
                     fields: [
                         Text("name", "Name", null, "oncall"),
@@ -54,28 +55,45 @@ public sealed partial class ChatInterfaceModule : IModuleSettingsSchema
                             ("slack", "Slack"),
                             ("googlechat", "Google Chat"),
                             ("zoom", "Zoom Team Chat")),
-                        Text("target", "Target",
-                            "Channel id for Discord, Slack and Zoom; space path for Google Chat.")
+
+                        // Discord reaches a channel two unrelated ways, so the choice is made explicit
+                        // rather than inferred from whichever fields happen to be filled in.
+                        Enum("sendMode", "Send via",
+                            "How this channel posts to Discord.",
+                            ("auto", "Webhook if one is set, otherwise the bot API"),
+                            ("webhook", "Incoming webhook only (send-only, no credential)"),
+                            ("bot", "Bot API (credential and channel id)"))
                             .When("providerType", "discord"),
+
+                        Text("target", "Channel id",
+                            "The channel the bot posts to and reads replies from.")
+                            .WhenAll(Condition("providerType", "discord"),
+                                ConditionAny("sendMode", "auto", "bot")),
                         Text("target", "Space path",
                             "Looks like spaces/AAAA. The Chat API must be enabled for the space.")
                             .When("providerType", "googlechat"),
                         Text("target", "Target",
                             "Not used when sending through a webhook.")
                             .When("providerType", "teams"),
-                        Text("target", "Target", null).When("providerType", "slack"),
-                        Text("target", "Target", null).When("providerType", "zoom"),
+                        Text("target", "Channel id", null).WhenAny("providerType", "slack", "zoom"),
 
                         Credential("credentialName", "Credential",
-                            "The bot token or app secret, held in the proxy's credential store."),
-                        Credential("credentialName", "Credential",
+                            "The bot token or app secret, held in the proxy's credential store.")
+                            .WhenAny("providerType", "teams", "slack", "zoom"),
+                        Credential("credentialName", "Bot token credential",
+                            "A credential whose secret is a Discord bot token with Send Messages and "
+                            + "Read Message History in that channel.")
+                            .WhenAll(Condition("providerType", "discord"),
+                                ConditionAny("sendMode", "auto", "bot")),
+                        Credential("credentialName", "Service-account credential",
                             "For receiving, the credential's secret must hold the full service-account " +
                             "JSON key (client_email, private_key, token_uri) - not just an API key.")
                             .When("providerType", "googlechat"),
 
                         Secret("webhookUrl", "Webhook URL",
                             "Incoming webhook for sending. Blank keeps the stored URL.")
-                            .When("providerType", "discord"),
+                            .WhenAll(Condition("providerType", "discord"),
+                                ConditionAny("sendMode", "auto", "webhook")),
                         Secret("webhookUrl", "Webhook URL",
                             "Required to send on Teams. Blank keeps the stored URL.")
                             .When("providerType", "teams"),

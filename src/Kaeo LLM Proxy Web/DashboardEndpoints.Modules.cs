@@ -290,6 +290,13 @@ internal static partial class DashboardEndpoints
         itemFields = field.ItemFields?.Select(DescribeField).ToArray(),
     };
 
-    private static object? Describe(ModuleSettingsCondition? condition)
-        => condition is null ? null : new { path = condition.Path, value = condition.Value };
+    private static object? Describe(ModuleSettingsCondition? condition) => condition is null
+        ? null
+        : new
+        {
+            path = condition.Path,
+            value = condition.Value,
+            values = condition.Values is null || condition.Values.Count == 0 ? null : condition.Values.ToArray(),
+            all = condition.All is null || condition.All.Count == 0 ? null : condition.All.Select(Describe).ToArray(),
+        };
 }

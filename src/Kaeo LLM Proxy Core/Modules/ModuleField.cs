@@ -111,6 +111,46 @@ public static class ModuleField
     public static ModuleSettingsGroup When(this ModuleSettingsGroup group, string path, string value)
         => group with { VisibleWhen = new ModuleSettingsCondition { Path = path, Value = value } };
 
+    /// <summary>
+    /// Like <see cref="When(ModuleSettingsField, string, string)"/> but shown for any of several
+    /// values, for an input that applies to more than one choice.
+    /// </summary>
+    public static ModuleSettingsField WhenAny(this ModuleSettingsField field, string path, params string[] values)
+        => field with { VisibleWhen = ConditionAny(path, values) };
+
+    /// <summary>A condition on one value: it must be <paramref name="value"/>.</summary>
+    public static ModuleSettingsCondition Condition(string path, string value)
+        => new() { Path = path, Value = value };
+
+    /// <summary>A condition on one value: it must be one of <paramref name="values"/>.</summary>
+    public static ModuleSettingsCondition ConditionAny(string path, params string[] values)
+        => new()
+        {
+            Path = path,
+            Value = values.Length > 0 ? values[0] : string.Empty,
+            Values = values.Length > 1 ? values[1..] : null,
+        };
+
+    /// <summary>
+    /// Shown only while every condition holds, for an input that depends on more than one choice —
+    /// a Discord channel id matters only while the provider is Discord and the send mode is not
+    /// webhook-only.
+    /// </summary>
+    public static ModuleSettingsField WhenAll(this ModuleSettingsField field, ModuleSettingsCondition first, params ModuleSettingsCondition[] rest)
+        => field with { VisibleWhen = Chain(first, rest) };
+
+    public static ModuleSettingsGroup WhenAll(this ModuleSettingsGroup group, ModuleSettingsCondition first, params ModuleSettingsCondition[] rest)
+        => group with { VisibleWhen = Chain(first, rest) };
+
+    private static ModuleSettingsCondition Chain(ModuleSettingsCondition first, ModuleSettingsCondition[] rest)
+    {
+        if (rest.Length == 0) return first;
+        ModuleSettingsCondition condition = rest[^1];
+        for (int i = rest.Length - 2; i >= 0; i--)
+            condition = rest[i] with { All = [condition] };
+        return first with { All = [condition] };
+    }
+
     /// <summary>A module-wide operation button.</summary>
     public static ModuleSettingsAction Action(string id, string label, string? hint = null,
         string? group = null, string? confirm = null)

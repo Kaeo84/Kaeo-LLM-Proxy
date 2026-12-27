@@ -32,13 +32,23 @@ internal sealed class DiscordChatProvider(ISecretProvider secrets) : IChatProvid
 
     public async Task<string> SendAsync(ChatChannelConfig channel, string text, CancellationToken cancellationToken)
     {
-        // Webhook sends need no credential: the URL itself carries the secret token.
-        if (!string.IsNullOrWhiteSpace(channel.WebhookUrl))
+        // The channel says which transport to use. "auto" keeps the historical behaviour: a webhook
+        // needs no credential, so it wins whenever one is configured.
+        string mode = ChatProviderSupport.GetConfigValue(channel, "sendMode") ?? "auto";
+        bool hasWebhook = !string.IsNullOrWhiteSpace(channel.WebhookUrl);
+
+        if (hasWebhook && mode is "auto" or "webhook")
             return await SendViaWebhookAsync(channel, text, cancellationToken).ConfigureAwait(false);
 
+        if (mode == "webhook")
+            throw new InvalidOperationException($"Channel '{channel.Name}' is set to send through a webhook but has no webhook URL.");
+
         if (string.IsNullOrWhiteSpace(channel.Target))
-            throw new InvalidOperationException(
-                $"Channel '{channel.Name}' has no webhook URL or target channel id configured.");
+        {
+            throw new InvalidOperationException(mode == "bot"
+                ? $"Channel '{channel.Name}' is set to send through the bot API but has no target channel id."
+                : $"Channel '{channel.Name}' has no webhook URL or target channel id configured.");
+        }
 
         string token = RequireBotToken(channel);
         string url = $"{ApiBase}/channels/{Uri.EscapeDataString(channel.Target.Trim())}/messages";

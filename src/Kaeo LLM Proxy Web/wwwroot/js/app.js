@@ -3946,12 +3946,24 @@
 
         // Visibility is evaluated against the document being edited, so a group appears or disappears
         // as soon as the operator changes the choice it depends on, before anything is saved.
+        // A condition is an any-of over its values, and every clause in `all` must hold as well.
         function matches(cond, values) {
             if (!cond) return true;
+            if (!satisfies(cond, values)) return false;
+            return (cond.all || []).every(function (clause) { return matches(clause, values); });
+        }
+
+        function satisfies(cond, values) {
             var actual = getPath(values, cond.path);
-            if (typeof actual === 'boolean') return actual === (cond.value === 'true');
-            var text = (actual === null || actual === undefined) ? '' : String(actual);
-            return text.toLowerCase() === String(cond.value).toLowerCase();
+            var accepted = [];
+            if (cond.value !== undefined && cond.value !== null) accepted.push(String(cond.value));
+            (cond.values || []).forEach(function (v) {
+                if (v !== undefined && v !== null) accepted.push(String(v));
+            });
+            var text = typeof actual === 'boolean'
+                ? (actual ? 'true' : 'false')
+                : (actual === null || actual === undefined) ? '' : String(actual);
+            return accepted.some(function (a) { return text.toLowerCase() === a.toLowerCase(); });
         }
 
         function blankValue(f) {
@@ -4163,8 +4175,25 @@
                 return label || '(unnamed)';
             }
 
-            function refreshTitles() {
+            // What this row currently says: the stored object overlaid with every visible control.
+            // A condition on an item field is relative to its own row, not to the document — each
+            // channel picks its own provider, so each row shows the inputs that provider needs.
+            function rowValues(entry) {
+                var out = $.extend(true, {}, entry.base);
+                entry.controls.forEach(function (c) {
+                    if (!matches(c.spec.visibleWhen, out)) return;
+                    var v = c.read();
+                    if (v !== FORM_SKIP && c.spec.path) setPath(out, c.spec.path, v);
+                });
+                return out;
+            }
+
+            function refreshRows() {
                 items.forEach(function (entry) {
+                    var live = rowValues(entry);
+                    entry.controls.forEach(function (c) {
+                        c.$field.toggle(matches(c.spec.visibleWhen, live));
+                    });
                     entry.$box.children('.record-title').text(titleOf(entry));
                 });
             }
@@ -4192,7 +4221,7 @@
                         itemSpec.readOnly = true;
                     var c = control(itemSpec, v, ctx);
                     c.$field.addClass('record-field');
-                    c.$field.find('input, select, textarea').on('change', refreshTitles);
+                    c.$field.find('input, select, textarea').on('change', refreshRows);
                     entry.controls.push(c);
                     $itemGrid.append(c.$field);
                 });
@@ -4207,7 +4236,7 @@
                 $box.append($head).append($itemGrid);
                 $list.append($box);
                 items.push(entry);
-                refreshTitles();
+                refreshRows();
             }
 
             (Array.isArray(value) ? value : []).forEach(addItem);
@@ -4223,7 +4252,12 @@
             return function () {
                 return items.map(function (entry) {
                     var out = $.extend(true, {}, entry.base);
+                    var live = rowValues(entry);
                     entry.controls.forEach(function (c) {
+                        // A field hidden for this row contributes nothing. Several item fields share a
+                        // path (one per provider) and only the visible one may write, or whichever
+                        // happens to be last in the schema would overwrite the operator's value.
+                        if (!matches(c.spec.visibleWhen, live)) return;
                         var v = c.read();
                         if (v !== FORM_SKIP) setPath(out, c.spec.path, v);
                     });
