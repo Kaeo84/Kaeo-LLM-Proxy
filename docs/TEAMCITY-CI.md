@@ -280,6 +280,20 @@ it, and pushes it to the Gitea container registry as
    token on stdin and pushes. Last, so a failed smoke test cannot leave a
    half-trusted tag in the registry.
 
+`image.sh` reclaims container storage before it builds. Every build retags
+`:current`, which orphans the previous image as dangling, and adds a version
+tag nothing ever removed; the build stage also committed its whole NuGet
+restore cache into an image layer. Together those filled the agent host's
+engine store and the build started dying part-way through the final layer with
+`writing blob: ... no space left on device`. The step now prints `system df`,
+removes leftover `kaeo-ci-smoke-*` containers and volumes, prunes dangling
+images, and keeps only the newest `KAEO_KEEP_IMAGES` (3) versioned tags —
+`:current` and `:latest` are never touched. Reclaim runs first rather than
+last, because a build that fails for space has already written the layers it
+needed and would leave the next run to fail in the same place. The Dockerfile
+correspondingly deletes `/root/.nuget/packages` inside each `RUN` that
+restores, so the cache never reaches a committed layer at all.
+
 **There is no deploy step.** Nothing restarts a running container. Pulling and
 restarting stays a deliberate act on the host.
 

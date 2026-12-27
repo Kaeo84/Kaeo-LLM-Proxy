@@ -40,10 +40,62 @@ if [ "$(basename "$CONTAINER_CLI")" = "podman" ]; then
 	format_args=(--format docker)
 fi
 
+# How many versioned tags of this image to keep in the local store. Set to 0 to keep every tag.
+# Dangling images and stopped containers are always reclaimed.
+KEEP_IMAGES="${KAEO_KEEP_IMAGES:-3}"
+
 # Which modules the image carries. Default is "none" -- the base image ships no MCP modules, so a
 # build configuration that wants them must set BUNDLE_MODULES=all (or a subset such as
 # "SSH,TeamCity") as a configuration parameter. See docs/CONTAINER.md.
 BUNDLE_MODULES="${BUNDLE_MODULES:-none}"
+
+# The engine lives on the agent host, so its store is the one thing this step can fill up and the
+# one thing it can also empty. Every build retags ${IMAGE}:current, which orphans the previous
+# image as dangling, and adds a version tag that nothing ever removes. Left alone that grows until
+# the engine cannot commit a layer and the build dies part-way through with
+#   writing blob: ... no space left on device
+# which is what happened on the agent. Reclaim before building, not after: a build that fails for
+# space has already written the layers it needed, so cleaning afterwards leaves the next run to
+# fail in the same place. `df` is useless here -- it reports the agent container's filesystem,
+# not the host store -- so the measurement is `system df`, which the engine answers about itself.
+echo "--- container storage before reclaim ---"
+"$CONTAINER_CLI" system df 2>/dev/null || true
+
+# Stopped smoke containers and their volumes. smoke.sh removes its own in an EXIT trap, but a step
+# killed mid-run never reaches the trap, and each leftover pins a writable layer plus a volume.
+# Matched by the kaeo-ci-smoke- prefix rather than pruned wholesale: this engine is the agent
+# host's, and a bare `container prune` would discard containers belonging to anything else running
+# there.
+"$CONTAINER_CLI" ps -a --format '{{.ID}} {{.Names}}' 2>/dev/null \
+	| awk '$2 ~ /^kaeo-ci-smoke-/ { print $1 }' \
+	| while read -r stale; do
+		"$CONTAINER_CLI" rm -f "$stale" >/dev/null 2>&1 || true
+	done || true
+"$CONTAINER_CLI" volume ls --format '{{.Name}}' 2>/dev/null \
+	| grep -E '^kaeo-ci-smoke-' \
+	| while read -r stale; do
+		"$CONTAINER_CLI" volume rm "$stale" >/dev/null 2>&1 || true
+	done || true
+# Dangling images: the orphaned ${IMAGE}:current from every build since the last clean-up. Untagged
+# and unreferenced by any container, so this cannot take anything a running workload depends on.
+"$CONTAINER_CLI" image prune -f 2>/dev/null || true
+
+# Old version tags of our own image, newest few kept. Layers are shared between them, so this is
+# mostly about the tags that pin otherwise-unreferenced layers; :current and :latest are never
+# touched because the smoke step and deployments resolve them by name.
+if [ "$KEEP_IMAGES" -gt 0 ] 2>/dev/null; then
+	"$CONTAINER_CLI" images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null \
+		| grep -F "${IMAGE}:" \
+		| grep -Ev ':(current|latest)$' \
+		| awk -F. '{ print $NF, $0 }' | sort -k1,1nr | cut -d" " -f2- \
+		| tail -n +"$((KEEP_IMAGES + 1))" \
+		| while read -r stale; do
+			"$CONTAINER_CLI" rmi "$stale" >/dev/null 2>&1 || true
+		done || true
+fi
+
+echo "--- container storage after reclaim ---"
+"$CONTAINER_CLI" system df 2>/dev/null || true
 
 echo "building ${IMAGE}:${VERSION} (BUNDLE_MODULES=${BUNDLE_MODULES})"
 "$CONTAINER_CLI" build \

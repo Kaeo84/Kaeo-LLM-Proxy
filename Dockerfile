@@ -42,7 +42,14 @@ RUN set -eu; \
     dotnet publish "src/Kaeo LLM Proxy Headless/Kaeo LLM Proxy Headless.csproj" \
         -c Release -r linux-x64 --self-contained false \
         $version_args \
-        -o /publish/app
+        -o /publish/app; \
+    # The restore cache has to go in the same RUN that made it. Each RUN commits the difference
+    # between its start and end state, so a /root/.nuget/packages left behind becomes part of the
+    # layer and is written to the engine's store all over again on every build -- around 1.5 GB of
+    # .nupkg files this image never runs. Nothing downstream needs it: the module stage restores
+    # for itself, and the runtime stage copies only /publish. Removing it here is what keeps the
+    # layer commit small enough that a nearly full agent store cannot fail it mid-write.
+    rm -rf /root/.nuget/packages
 
 # Modules are discovered by ModuleSeeder as <seedDir>/<Name>/<Name>.dll, so each one is
 # published into a folder named after its own assembly. -p:TargetFrameworks= keeps restore on
@@ -96,7 +103,8 @@ RUN set -eu; \
                 -r linux-x64 --self-contained false \
                 -o "/publish/modules/$name"; \
         done; \
-    fi
+    fi; \
+    rm -rf /root/.nuget/packages
 
 # ---------------------------------------------------------------------------
 # runtime
