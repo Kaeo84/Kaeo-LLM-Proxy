@@ -18,6 +18,16 @@ internal sealed record ChatChannelStatus(
     DateTime? LastPollUtc);
 
 /// <summary>
+/// Outcome of one leg of a multi-channel test send. <see cref="ChatSendResult.Detail"/> is the message id on
+/// success and the reason the channel refused or could not be reached on failure.
+/// </summary>
+internal sealed record ChatSendResult(
+    string Name,
+    bool Success,
+    string Detail,
+    double DurationMs);
+
+/// <summary>
 /// The heart of the Chat Interface module: sends messages to configured chat channels, runs
 /// one background poll loop that receives replies into bounded per-channel ring buffers, and
 /// completes pending chat_ask waiters when a matching reply arrives. All per-channel state is
@@ -285,6 +295,61 @@ internal sealed class ChatBridge
         (ChatChannelConfig channel, string sentId) = await SendCoreAsync(channelName, text, cancellationToken).ConfigureAwait(false);
         return $"Message sent to channel '{channel.Name}' ({channel.ProviderType})." +
             (sentId.Length > 0 ? $" Message id: {sentId}." : string.Empty);
+    }
+
+    /// <summary>
+    /// Sends the same text to each named channel in turn and reports every leg, whether it worked
+    /// or not. This is what the settings pages' test-message affordance runs: the identical
+    /// <see cref="SendCoreAsync"/> path the AI's chat_send tool uses, so a channel that fails here
+    /// fails for the model too, and the same MCP activity entry is written either way.
+    /// </summary>
+    /// <remarks>
+    /// Legs run one after another and a failure never aborts the rest — the whole point of a test
+    /// send is to learn which channels are broken, not to stop at the first one. Sequential rather
+    /// than parallel also keeps one click from tripping a workspace's rate limit, which would
+    /// report healthy channels as failing.
+    /// </remarks>
+    public async Task<IReadOnlyList<ChatSendResult>> TestSendAsync(
+        IEnumerable<string> channelNames,
+        string text,
+        IProgress<ChatSendResult>? progress,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(channelNames);
+        if (string.IsNullOrWhiteSpace(text))
+            throw new InvalidOperationException("The message text must not be empty.");
+
+        List<ChatSendResult> results = [];
+        foreach (string name in channelNames)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            Stopwatch stopwatch = Stopwatch.StartNew();
+            ChatSendResult result;
+            try
+            {
+                (ChatChannelConfig channel, string sentId) = await SendCoreAsync(name, text, cancellationToken).ConfigureAwait(false);
+                stopwatch.Stop();
+                result = new ChatSendResult(channel.Name, true,
+                    sentId.Length > 0 ? $"Message id: {sentId}" : "Accepted.",
+                    stopwatch.Elapsed.TotalMilliseconds);
+            }
+            catch (Exception ex)
+            {
+                stopwatch.Stop();
+                if (ex is OperationCanceledException && cancellationToken.IsCancellationRequested)
+                    throw;
+
+                // SendCoreAsync has already written the failing entry to the MCP activity log,
+                // so the operator sees this leg in the same log the model's calls appear in.
+                result = new ChatSendResult(name, false, ex.Message, stopwatch.Elapsed.TotalMilliseconds);
+            }
+
+            results.Add(result);
+            progress?.Report(result);
+        }
+
+        return results;
     }
 
     /// <summary>

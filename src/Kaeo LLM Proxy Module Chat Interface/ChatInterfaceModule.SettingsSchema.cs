@@ -118,7 +118,20 @@ public sealed partial class ChatInterfaceModule : IModuleSettingsSchema
                             "Comma-separated names allowed to answer chat_ask. " +
                             "Blank lets anyone on the channel answer.",
                             "Chad, chad.doe"),
-                    ])),
-        ],
-    };
-}
+                                         ])),
+                             ],
+                            Actions =
+                            [
+                                // The desktop page has a tickable multi-select; the schema has no such control, so the
+                                // web equivalent is one button per channel plus one that covers the whole enabled set.
+                                ActionFor(TestChannelAction, "Send test message", "channels",
+                                    "Sends a test message to the selected channel through the same path chat_send uses.",
+                                    "Channels",
+                                    confirm: "This posts a real message to the selected channel. Continue?"),
+                                Action(TestAllAction, "Test every enabled channel",
+                                    "Sends one test message to each enabled channel in turn; a failing channel does not stop the rest.",
+                                    "Channels",
+                                    confirm: "This posts a real message to every enabled channel. Continue?"),
+                            ],
+                        };
+                    }

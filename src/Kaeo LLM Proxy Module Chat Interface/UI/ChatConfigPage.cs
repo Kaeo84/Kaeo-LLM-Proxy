@@ -37,6 +37,16 @@ internal sealed class ChatConfigPage : TabPage
     private Button _btnStartStop = null!;
     private Label _lblStatus = null!;
 
+    // Test message controls
+    private ListView _lstTestChannels = null!;
+    private TextBox _txtTestMessage = null!;
+    private TextBox _txtTestResults = null!;
+    private Button _btnTestSelectAll = null!;
+    private Button _btnTestClear = null!;
+    private Button _btnSendTest = null!;
+    private Label _lblTestStatus = null!;
+    private bool _testSendRunning;
+
     public ChatConfigPage(ChatInterfaceModule module)
     {
         _module = module ?? throw new ArgumentNullException(nameof(module));
@@ -74,15 +84,16 @@ internal sealed class ChatConfigPage : TabPage
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowOnly,
             ColumnCount = 1,
-            RowCount = 4,
+            RowCount = 5,
         };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < 5; i++)
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         layout.Controls.Add(BuildLimitsGroup(), 0, 0);
         layout.Controls.Add(BuildChannelsGroup(), 0, 1);
         layout.Controls.Add(BuildPollingGroup(), 0, 2);
+        layout.Controls.Add(BuildTestGroup(), 0, 3);
 
         Label note = new()
         {
@@ -92,7 +103,7 @@ internal sealed class ChatConfigPage : TabPage
             Text = "Settings save automatically. Polling must be running for chat_ask/chat_read to receive " +
                 "replies; chat_send works either way. Webhook URLs and tokens are secrets and are never logged.",
         };
-        layout.Controls.Add(note, 0, 3);
+        layout.Controls.Add(note, 0, 4);
 
         return layout;
     }
@@ -226,6 +237,103 @@ internal sealed class ChatConfigPage : TabPage
         return group;
     }
 
+    /// <summary>
+    /// Multi-channel test send. The channels are ticked rather than selected one at a time because
+    /// the usual question is "did all of these break?", and the send goes through the same
+    /// <see cref="ChatBridge"/> path the AI's chat_send tool uses, so a channel that passes here
+    /// will pass for the model.
+    /// </summary>
+    private GroupBox BuildTestGroup()
+    {
+        GroupBox group = new() { Text = "Send Test Message", Dock = DockStyle.Fill, Height = 320, Padding = new Padding(6) };
+
+        TableLayoutPanel inner = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4 };
+        inner.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        inner.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        inner.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        inner.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+        inner.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        Label caption = new()
+        {
+            AutoSize = true,
+            Margin = new Padding(0, 0, 0, 4),
+            ForeColor = SystemColors.GrayText,
+            Text = "Tick any number of enabled channels and send one message to each in turn, using the exact " +
+                "path the chat_send tool uses. A failing channel does not stop the others, and every leg is " +
+                "written to the MCP activity log.",
+        };
+        inner.Controls.Add(caption, 0, 0);
+
+        _txtTestMessage = new TextBox
+        {
+            Dock = DockStyle.Fill,
+            Multiline = true,
+            ScrollBars = ScrollBars.Vertical,
+            Height = 46,
+            Margin = new Padding(0, 0, 0, 6),
+            Text = ChatInterfaceModule.BuildTestMessage(),
+        };
+        inner.Controls.Add(_txtTestMessage, 0, 1);
+
+        TableLayoutPanel middle = new() { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
+        middle.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45F));
+        middle.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55F));
+        middle.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+        _lstTestChannels = new ListView
+        {
+            Dock = DockStyle.Fill,
+            View = View.Details,
+            FullRowSelect = true,
+            GridLines = true,
+            CheckBoxes = true,
+            MultiSelect = true,
+            HideSelection = false,
+            Margin = new Padding(0, 0, 6, 0),
+        };
+        _lstTestChannels.Columns.Add("Channel", 130);
+        _lstTestChannels.Columns.Add("Provider", 90);
+        _lstTestChannels.Columns.Add("Health", 200);
+        _lstTestChannels.ItemChecked += (_, _) => UpdateTestButtons();
+        middle.Controls.Add(_lstTestChannels, 0, 0);
+
+        _txtTestResults = new TextBox
+        {
+            Dock = DockStyle.Fill,
+            Multiline = true,
+            ReadOnly = true,
+            ScrollBars = ScrollBars.Vertical,
+            BackColor = SystemColors.Window,
+            Margin = new Padding(0),
+        };
+        middle.Controls.Add(_txtTestResults, 1, 0);
+        inner.Controls.Add(middle, 0, 2);
+
+        FlowLayoutPanel buttons = new() { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = new Padding(0, 6, 0, 0) };
+        _btnTestSelectAll = new Button { Text = "Select All" };
+        _btnTestSelectAll.Click += BtnTestSelectAll_Click;
+        _btnTestClear = new Button { Text = "Clear" };
+        _btnTestClear.Click += BtnTestClear_Click;
+        _btnSendTest = new Button { Text = "Send Test Message", Enabled = false, MinimumSize = new Size(150, 28) };
+        _btnSendTest.Click += BtnSendTest_Click;
+        _lblTestStatus = new Label
+        {
+            AutoSize = true,
+            Margin = new Padding(12, 7, 0, 0),
+            ForeColor = SystemColors.GrayText,
+            Text = "No channels ticked.",
+        };
+        buttons.Controls.Add(_btnTestSelectAll);
+        buttons.Controls.Add(_btnTestClear);
+        buttons.Controls.Add(_btnSendTest);
+        buttons.Controls.Add(_lblTestStatus);
+        inner.Controls.Add(buttons, 0, 3);
+
+        group.Controls.Add(inner);
+        return group;
+    }
+
     // ── Load / save ─────────────────────────────────────────────────────────
 
     private void LoadSettingsToUi()
@@ -335,6 +443,58 @@ internal sealed class ChatConfigPage : TabPage
         }
 
         UpdateChannelButtons();
+        RefreshTestChannels(statuses);
+    }
+
+    /// <summary>
+    /// Rebuilds the tickable channel list for the test panel. Only enabled channels appear - a test
+    /// send to a channel the tools themselves refuse would report a confusing error instead of the
+    /// useful news that the channel is switched off. Whatever was ticked stays ticked across the
+    /// periodic refresh, which would otherwise clear it mid-investigation.
+    /// </summary>
+    private void RefreshTestChannels(IReadOnlyList<ChatChannelStatus> statuses)
+    {
+        HashSet<string> ticked = CheckedTestChannels().ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        _lstTestChannels.BeginUpdate();
+        try
+        {
+            _lstTestChannels.Items.Clear();
+            foreach (ChatChannelStatus status in statuses)
+            {
+                if (!status.Enabled)
+                    continue;
+
+                ListViewItem item = new(status.Name);
+                item.SubItems.Add(status.ProviderType);
+                item.SubItems.Add(DescribeStatus(status));
+                item.Tag = status.Name;
+                item.Checked = ticked.Contains(status.Name);
+                _lstTestChannels.Items.Add(item);
+            }
+        }
+        finally
+        {
+            _lstTestChannels.EndUpdate();
+        }
+
+        if (ticked.Count > 0 && _lstTestChannels.CheckedItems.Count == 0)
+            _lblTestStatus.Text = "The ticked channels are no longer available.";
+
+        UpdateTestButtons();
+    }
+
+    private List<string> CheckedTestChannels() =>
+        _lstTestChannels.CheckedItems.Cast<ListViewItem>().Select(item => (string)item.Tag).ToList();
+
+    private void UpdateTestButtons()
+    {
+        bool hasChannels = _lstTestChannels.Items.Count > 0;
+        _btnTestSelectAll.Enabled = !_testSendRunning && hasChannels;
+        _btnTestClear.Enabled = !_testSendRunning && hasChannels;
+        _btnSendTest.Enabled = !_testSendRunning && _lstTestChannels.CheckedItems.Count > 0;
+        if (!_testSendRunning && _lblTestStatus.Text.Length == 0)
+            _lblTestStatus.Text = hasChannels ? "No channels ticked." : "No enabled channels to test.";
     }
 
     private static string DescribeStatus(ChatChannelStatus status)
@@ -533,6 +693,86 @@ internal sealed class ChatConfigPage : TabPage
             UpdatePollingStatus();
             RefreshChannels();
         }
+    }
+
+    private void BtnTestSelectAll_Click(object? sender, EventArgs e)
+    {
+        foreach (ListViewItem item in _lstTestChannels.Items)
+            item.Checked = true;
+        UpdateTestButtons();
+    }
+
+    private void BtnTestClear_Click(object? sender, EventArgs e)
+    {
+        foreach (ListViewItem item in _lstTestChannels.Items)
+            item.Checked = false;
+        UpdateTestButtons();
+    }
+
+    private async void BtnSendTest_Click(object? sender, EventArgs e)
+    {
+        List<string> names = CheckedTestChannels();
+        string text = _txtTestMessage.Text.Trim();
+
+        if (names.Count == 0)
+        {
+            _lblTestStatus.Text = "Tick at least one channel.";
+            return;
+        }
+        if (text.Length == 0)
+        {
+            _lblTestStatus.Text = "Enter the message text to send.";
+            return;
+        }
+
+        _testSendRunning = true;
+        UpdateTestButtons();
+        _txtTestResults.Clear();
+        _lblTestStatus.Text = $"Sending to {names.Count} channel(s)...";
+
+        // Constructed on the UI thread so each leg is reported back through this context as it
+        // finishes, rather than only once the whole batch is done.
+        Progress<ChatSendResult> progress = new(AppendTestResult);
+
+        try
+        {
+            IReadOnlyList<ChatSendResult> results =
+                await _module.Bridge.TestSendAsync(names, text, progress, CancellationToken.None);
+
+            int failed = results.Count(result => !result.Success);
+            _lblTestStatus.Text = results.Count == 0
+                ? "Nothing to send."
+                : failed == 0
+                    ? $"Sent to all {results.Count} channel(s)."
+                    : $"{results.Count - failed} of {results.Count} succeeded, {failed} failed.";
+        }
+        catch (Exception ex) when (ex is IOException or SqliteException)
+        {
+            Log.Warning(ex, "Chat Interface test send could not read its configuration");
+            _lblTestStatus.Text = "Database unavailable; the test send did not run.";
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Chat Interface test send failed");
+            _lblTestStatus.Text = $"Test send failed: {ex.Message}";
+        }
+        finally
+        {
+            _testSendRunning = false;
+            UpdateTestButtons();
+            RefreshChannels();
+        }
+    }
+
+    private void AppendTestResult(ChatSendResult result)
+    {
+        if (IsDisposed || _txtTestResults.IsDisposed)
+            return;
+
+        _txtTestResults.AppendText(
+            $"{(result.Success ? "OK  " : "FAIL")} {result.Name} ({result.DurationMs:F0} ms): {result.Detail}{Environment.NewLine}");
+        _txtTestResults.SelectionStart = _txtTestResults.TextLength;
+        _txtTestResults.ScrollToCaret();
     }
 
     // ── Control factories ───────────────────────────────────────────────────

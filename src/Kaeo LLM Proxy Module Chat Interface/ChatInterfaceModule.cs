@@ -153,6 +153,16 @@ public sealed partial class ChatInterfaceModule : IKaeoModule, IMcpToolModule, I
         Polling must be running (Start button on this module's settings page, or the host's
         module start) for replies to be captured. Sending works even when polling is stopped.
 
+        TESTING A CHANNEL
+        The "Send Test Message" group on the settings page lets you tick any number of enabled
+        channels and send one message to all of them through exactly the code path chat_send
+        uses, so a channel that fails here will fail for the model too. Legs run one at a time
+        and a failure never stops the rest, so you see the state of every ticked channel at
+        once. Each leg is written to the MCP activity log just like a model's send would be.
+        The dashboard offers the same as "Send test message" per channel and "Test every
+        enabled channel" for the whole set. The test send does not consult the chat_send
+        enable toggle - it is a diagnostic, and works while the tool itself is switched off.
+
         ONE INSTANCE PER HOST
         Reply cursors and pending chat_ask waiters live in this process's memory, not in the
         database. With AllowMultipleInstances every instance polls every channel, and a
@@ -238,6 +248,13 @@ public sealed partial class ChatInterfaceModule : IKaeoModule, IMcpToolModule, I
         also records sends, replies, and poll failures; "Full (verbose)" additionally records
         every tool call with message text. Changes apply within a few seconds.
         """;
+
+    /// <summary>
+    /// Default body for a test send, shared by the settings page and the dashboard actions so both
+    /// put something recognisable - and traceable back to the machine that sent it - on the channel.
+    /// </summary>
+    internal static string BuildTestMessage() =>
+        $"[test] Kaeo LLM Proxy Chat Interface test message from {Environment.MachineName} at {DateTime.Now:yyyy-MM-dd HH:mm:ss}.";
 
     /// <summary>
     /// Baseline schema for the module's tables, applied during initialization. Idempotent:

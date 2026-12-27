@@ -32,7 +32,7 @@ container image run on Linux.
 | `Kaeo VS Extension.Core` | `netstandard2.0` | Shared code for the VS extension. |
 | `Kaeo VS Extension` | `net48` | The VSIX. |
 | `Kaeo LLM Proxy Module *` (6) | `net11.0;net11.0-windows10.0.22000.0` | Chat Interface, Code Vector Store, SSH, TeamCity, Web Browsing, Web Search. |
-| `Kaeo LLM Proxy.Tests` | `net11.0-windows10.0.22000.0` | MSTest. Mirrors the source areas in folders. |
+| `Kaeo LLM Proxy.Tests` | `net11.0-windows10.0.22000.0` | xUnit. Mirrors the source areas in folders. |
 
 ### Layering rules
 
@@ -186,7 +186,7 @@ know it exists. See `.github/copilot-instructions.md` for the hard rules; the me
 
 ## 10. Tests
 
-`src/Kaeo LLM Proxy.Tests`, MSTest, organised into area folders that mirror the source
+`src/Kaeo LLM Proxy.Tests`, xUnit, organised into area folders that mirror the source
 (`Modules/`, `Web/`, `Schema/`, `Proxy/`, …).
 
 - `[Collection("AppLogger")]` is required on anything touching the static logger.
