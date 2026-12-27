@@ -108,6 +108,7 @@ sync with the solution:
 | `host` | the headless host only |
 | `modules` | every module, no host |
 | `none` | nothing — validates the script itself |
+| `changed` | only what this changeset touched (see below) |
 | anything else | modules whose project path contains the text, host skipped |
 
 Each module is restored and built in its own `dotnet build`, and a failure is
@@ -121,6 +122,56 @@ bash ci/steps/linux-build.sh Release "Web Browsing"
 
 That is the whole configuration — the name is matched against the project path,
 so it needs no script of its own and no edit here when a module is added.
+
+### Not rebuilding what did not change
+
+`changed` compares `KAEO_CHANGED_FROM`..`KAEO_CHANGED_TO`, falling back to
+TeamCity's own `GIT_PREVIOUS_SUCCESSFUL_COMMIT`..`GIT_COMMIT`:
+
+- only one module's folder moved → that module alone, and the host is skipped
+  (each module compiles Core and Infrastructure through its own
+  `ProjectReference`, so the host adds nothing to that verdict)
+- anything shared moved → the host and every module. Shared means `Core`,
+  `Infrastructure`, `Services`, `Web`, the headless host, `ci/`, `Dockerfile`,
+  `global.json` and `src/ModuleBuild.targets`
+- nothing relevant moved → "no module was affected by this changeset", exit 0
+- no usable range (first build on the configuration, or a shallow checkout that
+  does not contain the previous commit) → everything is treated as changed
+
+That last rule is deliberate. Guessing "nothing changed" would silently skip a
+build that was needed, which costs more than one slow build. Set
+`KAEO_CHANGED_STRICT=1` to fail instead of assuming.
+
+### Per-module build configurations
+
+The modules live in the same repository as the app, so each one can have its own
+build configuration under the `Kaeo LLM Proxy Projects` project group without
+being split into a separate repository. For each module, create a configuration
+with:
+
+- **VCS root filtering rules** so it only ever queues on changes that can affect
+  it — its own folder plus everything it compiles against:
+
+  ```
+  +:src/Kaeo LLM Proxy Module SSH/**
+  +:src/Kaeo LLM Proxy Core/**
+  +:src/Kaeo LLM Proxy Infrastructure/**
+  +:src/Kaeo LLM Proxy Services/**
+  +:src/ModuleBuild.targets
+  +:ci/**
+  ```
+
+  A push that touches only, say, the Web Browsing folder never queues the SSH
+  configuration at all — TeamCity does not create a build for it.
+- **one Command Line step**: `bash ci/steps/linux-build.sh Release "SSH"`
+
+Filtering rules are the cheaper mechanism because an unaffected configuration
+never starts. `changed` is the belt-and-braces version: it is what a single
+combined configuration should use, and it also protects a configuration whose
+filtering rules have drifted out of date.
+
+`Build (Linux)` itself should keep `all` — it is the cross-platform gate for a
+release, and it is the one build that should always compile everything.
 
 ### Restore cache repair
 
@@ -182,11 +233,17 @@ it, and pushes it to the Gitea container registry as
 1. **Build image** — `ci/steps/image.sh`: `podman build` (or `docker`,
    whichever the agent provides) with `--format docker`, which is what keeps
    the image `HEALTHCHECK` — podman's default OCI format silently drops it.
+   It also passes `BUNDLE_MODULES` through, defaulting to **`none`**: an image
+   configuration that wants the MCP modules must set `BUNDLE_MODULES=all` (or a
+   subset such as `SSH,TeamCity`) as a configuration parameter. Nothing else
+   about the build changes.
 2. **Smoke test** — `ci/steps/smoke.sh`: starts the container against a
    throwaway volume and asserts the proxy answers, the *dashboard* answers (a
    container can bring up one listener and fail the other), `settings.jsonc`
-   actually landed in the mounted volume, the baked modules were seeded, and
-   SIGTERM produces a clean exit 0. A green compile proves none of those.
+   actually landed in the mounted volume, the modules the image was told to
+   carry were seeded — and that one built with `BUNDLE_MODULES=none` seeded
+   *nothing*, which is what proves the build arg was honoured — and that SIGTERM
+   produces a clean exit 0. A green compile proves none of those.
 3. **Publish to registry** — `ci/steps/publish-image.sh`: logs in with the
    token on stdin and pushes. Last, so a failed smoke test cannot leave a
    half-trusted tag in the registry.

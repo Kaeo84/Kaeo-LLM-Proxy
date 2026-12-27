@@ -40,9 +40,10 @@ if [ "$(basename "$CONTAINER_CLI")" = "podman" ]; then
 	format_args=(--format docker)
 fi
 
-# Which modules the image carries. Empty means "whatever the Dockerfile defaults to" (all), so
-# this only has to be set to slim an image down or to ship a subset.
-BUNDLE_MODULES="${BUNDLE_MODULES:-all}"
+# Which modules the image carries. Default is "none" -- the base image ships no MCP modules, so a
+# build configuration that wants them must set BUNDLE_MODULES=all (or a subset such as
+# "SSH,TeamCity") as a configuration parameter. See docs/CONTAINER.md.
+BUNDLE_MODULES="${BUNDLE_MODULES:-none}"
 
 echo "building ${IMAGE}:${VERSION} (BUNDLE_MODULES=${BUNDLE_MODULES})"
 "$CONTAINER_CLI" build \
@@ -64,5 +65,8 @@ echo "building ${IMAGE}:${VERSION} (BUNDLE_MODULES=${BUNDLE_MODULES})"
 	echo "IMAGE=${IMAGE}"
 	echo "VERSION=${VERSION}"
 	echo "CONTAINER_CLI=${CONTAINER_CLI}"
+	# smoke.sh needs this: an image built with BUNDLE_MODULES=none is *expected* to seed nothing,
+	# and asserting otherwise would fail a build that did exactly what it was told.
+	echo "BUNDLE_MODULES=${BUNDLE_MODULES}"
 } > ci/.image-env
 echo "##teamcity[buildNumber '${VERSION}']"

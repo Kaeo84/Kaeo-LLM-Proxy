@@ -62,8 +62,10 @@ before you back up `/data`.
 
 **No module is required.** The proxy, the dashboard and the MCP endpoint all start and work with
 zero modules loaded — modules are plugins, the host projects reference none of them, and
-`ModuleHost` never scans a directory on its own. Six ship in the image by default: Chat Interface,
-Code Vector Store, SSH, TeamCity, Web Browsing and Web Search.
+`ModuleHost` never scans a directory on its own. The published image ships **none**; six are
+available to bundle: Chat Interface, Code Vector Store, SSH, TeamCity, Web Browsing and Web Search.
+The MCP endpoint is also disabled until you turn it on, so a fresh container exposes no tool surface
+at all.
 
 Two independent ways to have fewer of them:
 
@@ -102,12 +104,15 @@ extract into `/data` and persist.
 docker build -t kaeo-llm-proxy:local .
 ```
 
-`BUNDLE_MODULES` decides which modules the image carries. It defaults to `all`, so an unqualified
-build is unchanged.
+`BUNDLE_MODULES` decides which modules the image carries. It defaults to **`none`** — the published
+image is a proxy with no MCP surface in it, and you add modules deliberately.
 
 ```bash
-# No MCP modules at all: smallest image, nothing registered on first run.
-docker build --build-arg BUNDLE_MODULES=none -t kaeo-llm-proxy:lean .
+# No MCP modules: the default, and the smallest image.
+docker build -t kaeo-llm-proxy:local .
+
+# Everything. This is what the Container Image build configuration sets.
+docker build --build-arg BUNDLE_MODULES=all -t kaeo-llm-proxy:full .
 
 # A subset. Values are comma- or space-separated fragments of the name after
 # "Kaeo LLM Proxy Module ", so "Web" matches both Web Browsing and Web Search.

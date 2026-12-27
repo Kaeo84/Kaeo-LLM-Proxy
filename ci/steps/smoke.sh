@@ -2,8 +2,9 @@
 # TeamCity step: smoke-test the image that was just built.
 #
 # Proves what a green compile cannot: that the runtime stage has a working ASP.NET runtime, that
-# the data-root seam writes into the mounted volume, that the baked modules get seeded, and that
-# SIGTERM drains instead of being killed.
+# the data-root seam writes into the mounted volume, that the modules the image was told to carry
+# were seeded (and that one told to carry none seeded nothing), and that SIGTERM drains instead of
+# being killed.
 #
 # Two constraints come from the agents themselves. The published port is created by the host
 # engine, so it is NOT reachable on the agent container's own loopback -- the probe walks a list
@@ -141,8 +142,18 @@ echo "  settings.jsonc landed in the volume"
 
 # Serilog writes to the volume, not stdout, so podman logs will not contain these lines.
 seeded="$("$CONTAINER_CLI" exec "$container" sh -c "grep -hc 'Seeded module' /data/logs/startup-*.log 2>/dev/null | awk '{s+=\$1} END {print s+0}'" || echo 0)"
-echo "  modules seeded: $seeded"
-[ "$seeded" -ge 1 ] || fail "no baked modules were seeded"
+echo "  modules seeded: $seeded (BUNDLE_MODULES=${BUNDLE_MODULES:-none})"
+case "${BUNDLE_MODULES:-none}" in
+	""|none)
+		# The image was told to carry no modules, so seeding nothing is the pass condition -- and
+		# seeding something would mean the build arg was ignored, which is worth failing on.
+		[ "$seeded" -eq 0 ] || fail "BUNDLE_MODULES=none but $seeded modules were seeded"
+		echo "  no modules expected, none seeded"
+		;;
+	*)
+		[ "$seeded" -ge 1 ] || fail "no baked modules were seeded (BUNDLE_MODULES=${BUNDLE_MODULES})"
+		;;
+esac
 
 # SIGTERM must reach the app as PID 1 and drain. A non-zero exit means the entrypoint lost its
 # exec, and every redeploy would become a SIGKILL after the grace period.

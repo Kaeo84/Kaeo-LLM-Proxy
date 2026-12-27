@@ -58,18 +58,21 @@ RUN set -eu; \
 # Scoping to the RID flattens the remaining linux-x64 .so files next to the module DLL, which
 # is the first path ModuleAssemblyLoadContext.LoadUnmanagedDll probes. Verified: 327 MB -> 57 MB.
 #
-# BUNDLE_MODULES decides which modules this image carries: "all" (the default, so existing builds
-# are unchanged), "none" for a proxy with no MCP surface at all, or a comma/space-separated list
-# of name fragments matched case-sensitively against the name after "Kaeo LLM Proxy Module "
-# ("SSH,TeamCity", or "Web" for both Web modules). Modules are plugins: the host references none
-# of them, ModuleHost never scans a directory, and nothing here is required for the proxy, the
-# dashboard or the MCP endpoint to start. A deployment that wants to keep every module out can
-# also leave the image alone and clear KAEO_MODULE_SEED_DIRECTORY at runtime instead.
-ARG BUNDLE_MODULES=all
+# BUNDLE_MODULES decides which modules this image carries. The default is "none": the proxy, the
+# dashboard and the MCP endpoint all start and work with zero modules, MCP is disabled until you
+# turn it on, and a module is a plugin rather than a dependency -- so the base image ships none of
+# them and stays small. Set it to "all", or to a comma/space-separated list of name fragments
+# matched case-sensitively against the name after "Kaeo LLM Proxy Module " ("SSH,TeamCity", or "Web"
+# for both Web modules).
+#
+# A deployment that wants the modules in the image itself must ask for them explicitly:
+#     --build-arg BUNDLE_MODULES=all
+# Leaving KAEO_MODULE_SEED_DIRECTORY empty at runtime is the alternative that needs no rebuild.
+ARG BUNDLE_MODULES=none
 RUN set -eu; \
     mkdir -p /publish/modules; \
-    if [ "${BUNDLE_MODULES}" = "none" ]; then \
-        echo "BUNDLE_MODULES=none: publishing no modules"; \
+    if [ -z "${BUNDLE_MODULES}" ] || [ "${BUNDLE_MODULES}" = "none" ]; then \
+        echo "BUNDLE_MODULES=${BUNDLE_MODULES:-none}: publishing no modules"; \
     else \
         wanted="$(printf '%s' "${BUNDLE_MODULES}" | tr ',' ' ')"; \
         for project in src/Kaeo\ LLM\ Proxy\ Module*/*.csproj; do \

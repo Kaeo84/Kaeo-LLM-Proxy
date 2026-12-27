@@ -169,6 +169,7 @@ build_project() {
 #   host     the headless host only
 #   modules  every module, skipping the host
 #   none     nothing (validates the selector wiring without compiling)
+#   changed  only what this changeset actually touched -- see changed_files below
 #   <text>   only modules whose path contains <text>, e.g. "Web Browsing"
 # Pointing a dedicated TeamCity step at one module name is what gives a module its own build and
 # its own red/green, without a separate script per module.
@@ -181,11 +182,13 @@ SELECTOR="${2:-${KAEO_BUILD_TARGET:-all}}"
 
 BUILD_HOST=0
 WANT_MODULES=0
+WANT_CHANGED=0
 case "$SELECTOR" in
 	all)     BUILD_HOST=1; WANT_MODULES=1 ;;
 	host)    BUILD_HOST=1 ;;
 	modules) WANT_MODULES=1 ;;
 	none)    ;;
+	changed) WANT_MODULES=1; WANT_CHANGED=1 ;;
 	*)       WANT_MODULES=1 ;;
 esac
 
@@ -197,14 +200,100 @@ discover_modules() {
 	fi
 }
 
+# ---------------------------------------------------------------------------
+# Change-based selection ("changed").
+#
+# Lets one build configuration, or a fan of per-module configurations, skip work that a changeset
+# provably cannot affect. TeamCity exports GIT_PREVIOUS_SUCCESSFUL_COMMIT and GIT_COMMIT, which is
+# exactly the range we want; KAEO_CHANGED_FROM/TO override it for local runs and for GitHub Actions
+# style environments.
+#
+# With no usable range -- the first build on a configuration, or a shallow checkout that does not
+# contain the previous commit -- everything is treated as changed. Guessing "nothing changed" would
+# silently skip a build that was needed, which is the one failure mode worth paying a slow build to
+# avoid.
+# ---------------------------------------------------------------------------
+changed_files() {
+	local from="${KAEO_CHANGED_FROM:-${GIT_PREVIOUS_SUCCESSFUL_COMMIT:-}}"
+	local to="${KAEO_CHANGED_TO:-${GIT_COMMIT:-HEAD}}"
+	if [ -n "$from" ] && git rev-parse --verify -q "${from}^{commit}" >/dev/null 2>&1; then
+		git diff --name-only "$from" "${to:-HEAD}"
+		return
+	fi
+	if [ "${KAEO_CHANGED_STRICT:-0}" = "1" ]; then
+		echo "No usable change range (KAEO_CHANGED_FROM/GIT_PREVIOUS_SUCCESSFUL_COMMIT), and KAEO_CHANGED_STRICT is set." >&2
+		return 1
+	fi
+	echo "No usable change range; treating every tracked file as changed." >&2
+	git ls-files
+}
+
+# Anything shared: if it moves, every module has to be rebuilt because each one compiles against it.
+SHARED_PREFIXES=(
+	"src/Kaeo LLM Proxy Core/"
+	"src/Kaeo LLM Proxy Infrastructure/"
+	"src/Kaeo LLM Proxy Services/"
+	"src/Kaeo LLM Proxy Web/"
+	"src/Kaeo LLM Proxy Headless/"
+	"ci/"
+)
+SHARED_EXACT=(
+	"Dockerfile"
+	"global.json"
+	"src/ModuleBuild.targets"
+)
+
+under_shared() {
+	local f="$1" prefix exact
+	for prefix in "${SHARED_PREFIXES[@]}"; do
+		case "$f" in "$prefix"*) return 0 ;; esac
+	done
+	for exact in "${SHARED_EXACT[@]}"; do
+		[ "$f" = "$exact" ] && return 0
+	done
+	return 1
+}
+
 MODULES=()
 if [ "$WANT_MODULES" = "1" ]; then
-	while IFS= read -r project; do
-		[ -n "$project" ] || continue
-		if [ "$SELECTOR" = "all" ] || [ "$SELECTOR" = "modules" ] || [[ "$project" == *"$SELECTOR"* ]]; then
-			MODULES+=("$project")
+	if [ "$WANT_CHANGED" = "1" ]; then
+		CHANGED="$(changed_files)" || exit 1
+		SHARED_HIT=0
+		while IFS= read -r file; do
+			[ -n "$file" ] || continue
+			if under_shared "$file"; then SHARED_HIT=1; break; fi
+		done <<< "$CHANGED"
+
+		if [ "$SHARED_HIT" = "1" ]; then
+			echo "Shared sources changed -> rebuilding the host and every module."
+			BUILD_HOST=1
+			while IFS= read -r project; do
+				[ -n "$project" ] && MODULES+=("$project")
+			done < <(discover_modules)
+		else
+			# Only module folders moved. Each module compiles Core/Infrastructure through its own
+			# ProjectReference, so the host adds nothing here and is skipped.
+			BUILD_HOST=0
+			while IFS= read -r project; do
+				[ -n "$project" ] || continue
+				dir="${project%/*}/"
+				hit=0
+				while IFS= read -r file; do
+					# Quoting the pattern makes the match literal, so spaces in the directory name
+					# are data rather than syntax.
+					case "$file" in "$dir"*) hit=1; break ;; esac
+				done <<< "$CHANGED"
+				[ "$hit" = "1" ] && MODULES+=("$project")
+			done < <(discover_modules)
 		fi
-	done < <(discover_modules)
+	else
+		while IFS= read -r project; do
+			[ -n "$project" ] || continue
+			if [ "$SELECTOR" = "all" ] || [ "$SELECTOR" = "modules" ] || [[ "$project" == *"$SELECTOR"* ]]; then
+				MODULES+=("$project")
+			fi
+		done < <(discover_modules)
+	fi
 fi
 
 HOST_PROJECT="src/Kaeo LLM Proxy Headless/Kaeo LLM Proxy Headless.csproj"
@@ -235,12 +324,18 @@ for module in ${MODULES[@]+"${MODULES[@]}"}; do
 done
 
 echo "=== Linux build summary ==="
-if [ "$WANT_MODULES" = "1" ] && [ "${#MODULES[@]}" -eq 0 ]; then
-	echo "no module matched selector '$SELECTOR'." >&2
-	exit 1
-fi
 if [ "${#FAILED[@]}" -gt 0 ]; then
 	printf 'failed modules: %s\n' "${FAILED[*]}" >&2
 	exit 1
+fi
+if [ "$WANT_MODULES" = "1" ] && [ "${#MODULES[@]}" -eq 0 ]; then
+	# Under "changed" an empty set is the expected answer to a changeset that touched no module, so
+	# it is a pass. Any other selector matching nothing is a typo worth failing on.
+	if [ "$WANT_CHANGED" = "1" ]; then
+		echo "no module was affected by this changeset."
+	else
+		echo "no module matched selector '$SELECTOR'." >&2
+		exit 1
+	fi
 fi
 echo "Linux build complete."
