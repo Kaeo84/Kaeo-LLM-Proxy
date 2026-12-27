@@ -58,7 +58,9 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 # scans a directory, so nothing here is required to run the app. Publishing them
 # separately emits an upload-ready .kaeomod per module (ModuleBuild.targets does
 # that on Publish), which is how a user installs only the modules they want.
-# Opt-in so a module's build never gates the app's release.
+# The flag is opt-in so a module can never gate the app's release by accident --
+# but once it is passed the packages *were* asked for, and a module that cannot
+# produce one is a real failure and fails the step.
 if ($IncludeModulePackages) {
 	$moduleRoot = Join-Path $publishRoot 'modules'
 	$failed = @()

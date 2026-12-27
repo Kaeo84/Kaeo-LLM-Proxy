@@ -47,9 +47,11 @@ them.
    `artifacts\publish\modules\<name>` and emit an upload-ready `.kaeomod` per
    module. Off by default: no host project references a module, so a module's
    build must never gate the app's release. When it is on, every module is
-   published and the failures are reported together at the end.
+   published and the failures are reported together at the end. **The `Build`
+   configuration turns it on** — see "Module packages" below.
 4. **Stage to output share** — `ci/steps/stage-output.ps1`: zips the publish
-   outputs, writes `BUILD-INFO.txt`, and prunes old versions.
+   outputs, copies any `.kaeomod` packages, writes `BUILD-INFO.txt`, and prunes
+   old versions.
 
 ### Version numbering
 
@@ -422,16 +424,49 @@ Each build produces:
 	Kaeo LLM Proxy <1.0.0.N> win-x64.zip
 	Kaeo LLM Proxy Headless <1.0.0.N> win-x64.zip
 	Kaeo LLM Proxy Headless <1.0.0.N> linux-x64.tar.gz
+	Kaeo LLM Proxy Module Chat Interface <1.0.0.N>.kaeomod
+	Kaeo LLM Proxy Module Code Vector Store <1.0.0.N>.kaeomod
+	Kaeo LLM Proxy Module SSH <1.0.0.N>.kaeomod
+	Kaeo LLM Proxy Module TeamCity <1.0.0.N>.kaeomod
+	Kaeo LLM Proxy Module Web Browsing <1.0.0.N>.kaeomod
+	Kaeo LLM Proxy Module Web Search <1.0.0.N>.kaeomod
 	BUILD-INFO.txt
 ```
 
 `BUILD-INFO.txt` records the build number, VCS revision, configuration,
-runtime, agent, and staging time. Folders older than the newest
-`stage.keepVersions` builds are pruned automatically (only folders whose names
-look like `1.0.0.N` are ever touched).
+runtime, agent, staging time, and the module packages included. Folders older
+than the newest `stage.keepVersions` builds are pruned automatically (only
+folders whose names look like `1.0.0.N` are ever touched).
 
 The same files are also archived as TeamCity build artifacts, so any build can
 be retrieved from the server even after the share copy is gone.
+
+### Module packages
+
+The `Build` configuration publishes with `-IncludeModulePackages`, so each
+`.kaeomod` lands in the *same* version folder as the host archives. Two reasons
+this is done from `Build` rather than from the six per-module builds:
+
+- **The version is guaranteed to match.** The module packages are stamped with
+  the host's build number, so a module from folder `1.0.0.N` can never be newer
+  than the `1.0.0.N` host it sits next to. `ModuleAssemblyLoadContext` rejects a
+  module that would downgrade a host assembly, and that rejection becomes
+  structurally impossible.
+- **One upload folder.** A user downloads the host zip and the modules they want
+  from a single directory, and installs them through *Settings → Modules →
+  Install from package*.
+
+**One package serves every 64-bit machine.** Modules are AnyCPU managed
+assemblies; the RID-specific native payload that a module pulls in (Playwright,
+SQLite, and similar) is preserved inside the package under
+`runtimes/<rid>/native/` and is resolved by the runtime at load time. There is
+therefore no `x64` versus `ARM64` pair of packages.
+
+The per-module builds remain Linux `dotnet build` gates for the portable
+`net11.0` target — they prove a module still compiles where the host does, and
+they are what a contributor gets a red/green signal from. They do not publish or
+stage; the `.kaeomod` files they produce under `bin\<Config>\packages\` stay on
+the agent as build artifacts only.
 
 ### Promoting a release
 

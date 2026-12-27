@@ -4,6 +4,8 @@
 #   Kaeo LLM Proxy <build number> win-x64.zip
 #   Kaeo LLM Proxy Headless <build number> win-x64.zip
 #   Kaeo LLM Proxy Headless <build number> linux-x64.tar.gz
+#   <Module Name> <build number>.kaeomod   (one per module, when publish.ps1 ran
+#                                           with -IncludeModulePackages)
 #   BUILD-INFO.txt
 # Versioned folders beyond -KeepVersions are pruned (newest kept).
 #
@@ -70,6 +72,27 @@ try {
 		}
 	}
 
+	# MCP modules are optional plugins, and publish.ps1 only produces them when asked to.
+	# Each module folder holds the upload-ready .kaeomod that ModuleBuild.targets packs on
+	# Publish; the dashboard's MCP tab -> Modules -> Upload package consumes it verbatim.
+	# They go in the same versioned folder as the host archives so one folder is the whole
+	# release, and they carry the host's build number in the filename -- the package's own
+	# manifest version comes from the same stamp, which is what keeps a module from ever
+	# asking for a Core newer than the host it is dropped next to.
+	$moduleRoot = Join-Path $publishRoot 'modules'
+	$modulePackages = @()
+	if (Test-Path $moduleRoot) {
+		# One level deeper than the root: publish.ps1 gives every module its own folder.
+		foreach ($pkg in Get-ChildItem $moduleRoot -Recurse -Filter '*.kaeomod' -File | Sort-Object Name) {
+			$name = "{0} {1}.kaeomod" -f $pkg.BaseName, $version
+			Copy-Item $pkg.FullName -Destination (Join-Path $dest $name) -Force
+			$modulePackages += $name
+		}
+	}
+	if ($modulePackages.Count -gt 0) {
+		Write-Host "Staging $($modulePackages.Count) module package(s): $($modulePackages -join ', ')"
+	}
+
 	$linuxPublish = Join-Path $publishRoot 'headless-linux-x64'
 	if (Test-Path $linuxPublish) {
 		$linuxTar = Join-Path $RepoRoot 'artifacts\headless-linux-x64.tar.gz'
@@ -87,7 +110,8 @@ try {
 		"Configuration: $Configuration",
 		"Runtime:       $Runtime",
 		"Agent:         $agentName",
-		"Staged (UTC):  $((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss'))"
+		"Staged (UTC):  $((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss'))",
+		"Modules:       $(if ($modulePackages.Count -gt 0) { $modulePackages -join ', ' } else { 'none published' })"
 	)
 	$infoPath = Join-Path $dest 'BUILD-INFO.txt'
 	$infoLines -join "`r`n" | Set-Content -Path $infoPath -Encoding UTF8

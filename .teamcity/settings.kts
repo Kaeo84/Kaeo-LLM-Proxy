@@ -147,6 +147,7 @@ object Build : BuildType({
         artifacts/publish/tray/** => Kaeo LLM Proxy %build.number% win-x64.zip
         artifacts/publish/headless/** => Kaeo LLM Proxy Headless %build.number% win-x64.zip
         artifacts/publish/headless-linux-x64/** => Kaeo LLM Proxy Headless %build.number% linux-x64.tar.gz
+        artifacts/publish/modules/**/*.kaeomod => modules
         artifacts/test-results/*.trx => test-results
         artifacts/BUILD-INFO.txt => BUILD-INFO.txt
     """.trimIndent()
@@ -162,7 +163,10 @@ object Build : BuildType({
         }
         script {
             name = "Publish"
-            scriptContent = "powershell -NoProfile -ExecutionPolicy Bypass -File ci\\steps\\publish.ps1 -BuildNumber %build.counter%"
+            // -IncludeModulePackages emits an upload-ready .kaeomod per module under
+            // artifacts\publish\modules, which "Stage to output share" ships in the same
+            // versioned folder as the host archives.
+            scriptContent = "powershell -NoProfile -ExecutionPolicy Bypass -File ci\\steps\\publish.ps1 -BuildNumber %build.counter% -IncludeModulePackages"
         }
         script {
             name = "Stage to output share"
