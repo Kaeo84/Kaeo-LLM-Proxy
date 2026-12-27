@@ -38,15 +38,21 @@ them.
    `src\Kaeo LLM Proxy.Tests` with a TRX logger; results land in
    `artifacts\test-results` and are imported into the TeamCity Tests tab.
 3. **Publish** — `ci/steps/publish.ps1`: `dotnet publish` (self-contained,
-   `win-x64`, matching the tray app's Visual Studio `FolderProfile`) of the tray
-   app and the headless host — both already contain the web dashboard, since
-   both reference the Web project. The self-contained outputs carry the .NET
-   runtime, so they can be deployed to a machine without the SDK/runtime
-   installed.
+   `win-x64`) of the tray app and the headless host — both already contain the
+   web dashboard, since both reference the Web project. The self-contained
+   outputs carry the .NET runtime, so they can be deployed to a machine without
+   the SDK/runtime installed. This is the only publish path; the Visual Studio
+   `FolderProfile` publish profiles were removed once TeamCity became the
+   build and deploy channel.
    Pass `-IncludeModulePackages` to also publish each MCP module into
    `artifacts\publish\modules\<name>` and emit an upload-ready `.kaeomod` per
-   module. Off by default: no host project references a module, so a module's
-   build must never gate the app's release. When it is on, every module is
+   module. Modules are published **framework-dependent** (`--self-contained
+   false`) on purpose: a module is a plugin, so its package carries the module
+   assembly and whatever the host does not already provide, and reuses the
+   proxy's runtime and shared assemblies. Packing a self-contained module
+   publish is rejected outright — see `ModuleBuild.targets`. Off by default: no
+   host project references a module, so a module's build must never gate the
+   app's release. When it is on, every module is
    published and the failures are reported together at the end. **The `Build`
    configuration turns it on** — see "Module packages" below.
 4. **Stage to output share** — `ci/steps/stage-output.ps1`: zips the publish

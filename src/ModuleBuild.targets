@@ -22,6 +22,24 @@
 	<ModuleLargeDependencyNames>Microsoft.ML.OnnxRuntime;Microsoft.Windows.SDK.NET;Microsoft.Playwright</ModuleLargeDependencyNames>
 	</PropertyGroup>
 
+	<!-- ═══════════════════════════════════════════════════════════════
+		 A module is a plugin, not an application.
+		 The proxy host already runs a .NET runtime and already supplies Core,
+		 Infrastructure and every shared service, so a .kaeomod only ever needs the
+		 module's own assembly plus the dependencies the host does not carry
+		 (EmbedSmallModuleDependencies folds the small ones into the module DLL).
+		 A self-contained publish adds the entire runtime — 194 files, ~79 MB — to the
+		 folder being packed, and installing that next to a running host risks the
+		 module's copy of the runtime shadowing the host's. Modules are therefore
+		 always framework-dependent; this rejects anything else before the embedding
+		 step has wasted time folding the runtime into the module DLL.
+		 ═══════════════════════════════════════════════════════════════ -->
+	<Target Name="EnsureModulePublishIsFrameworkDependent"
+			BeforeTargets="EmbedSmallModuleDependencies;PackModulePackageOnPublish"
+			Condition="'$(IsModuleProject)' == 'true' AND '$(SelfContained)' == 'true'">
+		<Error Text="ModuleBuild: $(AssemblyName) was published self-contained. A .kaeomod must be framework-dependent so it carries only the module and reuses the host's runtime and shared assemblies. Pass --self-contained false (this is what ci\steps\publish.ps1 does)." />
+	</Target>
+
 	<!-- ═══════════════════════════════════════════════════════════════════
 		 Target for MODULE projects: embed small runtime dependencies
 		 Runs before CoreCompile. The SDK's _GenerateCompileInputs target

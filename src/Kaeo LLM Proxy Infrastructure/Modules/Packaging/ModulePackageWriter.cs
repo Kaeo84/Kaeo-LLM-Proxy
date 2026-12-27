@@ -35,6 +35,20 @@ internal static class ModulePackageWriter
         if (!File.Exists(Path.Combine(sourceFull, entryRelative.Replace('/', Path.DirectorySeparatorChar))))
             throw new ModulePackageException($"The entry assembly '{identity.EntryAssembly}' was not found under '{sourceDirectory}'.");
 
+        // A module is a plugin: the host already runs a .NET runtime and already provides Core,
+        // Infrastructure and the shared services, so a package only ever needs the module's own
+        // assembly plus what the host does not carry. A self-contained publish drops the whole
+        // runtime into the folder being packed, which would ship a second runtime tens of times
+        // larger than the module and able to shadow the host's. Refuse it instead.
+        string? runtimePayload = new[] { "coreclr.dll", "hostpolicy.dll", "libcoreclr.so" }
+            .Select(name => Path.Combine(sourceFull, name))
+            .FirstOrDefault(File.Exists);
+        if (runtimePayload is not null)
+            throw new ModulePackageException(
+                $"'{Path.GetFileName(runtimePayload)}' is in '{sourceDirectory}', so this is a self-contained publish. " +
+                "A module package must be framework-dependent — it reuses the host's runtime and shared assemblies. " +
+                "Publish with --self-contained false and pack again.");
+
         Dictionary<string, string> files = new(StringComparer.Ordinal);
         foreach (string file in Directory.EnumerateFiles(sourceFull, "*", SearchOption.AllDirectories))
         {

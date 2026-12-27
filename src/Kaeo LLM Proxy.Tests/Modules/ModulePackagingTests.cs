@@ -258,6 +258,33 @@ public sealed class ModulePackagingTests : IDisposable
         Assert.Contains("cut short", ex.Message);
     }
 
+    [Fact]
+    public void Writer_RejectsSelfContainedPublish_Source()
+    {
+        string source = CreateSourceDirectory();
+        File.WriteAllBytes(Path.Combine(source, "coreclr.dll"), Encoding.UTF8.GetBytes("runtime"));
+
+        ModulePackageException ex = Assert.Throws<ModulePackageException>(
+            () => ModulePackageWriter.CreatePackage(source, Path.Combine(_root, "selfcontained.kaeomod"), Identity()));
+        Assert.Contains("framework-dependent", ex.Message);
+    }
+
+    [Fact]
+    public void Writer_PacksModuleThatShipsNoRuntimeCopy()
+    {
+        string source = CreateSourceDirectory();
+        // Only the runtime at the payload root means self-contained; a nested file of the same
+        // name is module content and must not trip the guard.
+        Directory.CreateDirectory(Path.Combine(source, "runtimes", "win-x64", "native"));
+        File.WriteAllBytes(Path.Combine(source, "runtimes", "win-x64", "native", "coreclr.dll"), Array.Empty<byte>());
+
+        string packagePath = Path.Combine(_root, "frameworkdependent.kaeomod");
+        ModulePackageWriter.CreatePackage(source, packagePath, Identity());
+
+        ModulePackageReader.ValidatedPackage validated = ModulePackageReader.ReadAndValidate(packagePath, []);
+        Assert.Contains("runtimes/win-x64/native/coreclr.dll", validated.Manifest.Files.Keys);
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────
 
     private static ModulePackageWriter.PackageIdentity Identity() =>
