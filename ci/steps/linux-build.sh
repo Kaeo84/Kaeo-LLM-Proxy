@@ -38,6 +38,15 @@ CACHE_ROOT="${NUGET_PACKAGES:-$HOME/.nuget/packages}"
 # both the shared cache and the work volume.
 ISOLATED_ROOT="${KAEO_NUGET_ISOLATED_CACHE:-${TMPDIR:-/tmp}/kaeo-nuget-cache}"
 RESTORE_CACHE_ROOT=""	# set by restore() when it had to abandon the shared cache
+# How long a restore waits for the shared cache before giving up on it. Fifteen minutes covers a
+# cold download of the heaviest package; past that the holder is wedged (a build stopped from the
+# TeamCity UI leaves its dotnet process behind holding the lock) and waiting longer only turns a
+# stall into an outage.
+LOCK_WAIT="${KAEO_RESTORE_LOCK_WAIT:-900}"
+# Where the current restore's output is mirrored so it can be re-read for cache repair after it
+# has already been shown. See restore_attempt.
+RESTORE_LOG="$(mktemp 2>/dev/null || echo "${TMPDIR:-/tmp}/kaeo-restore-$$.log")"
+trap 'rm -f -- "$RESTORE_LOG"' EXIT
 
 # Serialises restores against the other containers sharing this cache.
 #
@@ -51,9 +60,11 @@ lock_restore() {
 	command -v flock >/dev/null 2>&1 || return 0
 	touch "$lock" 2>/dev/null || return 0
 	exec 9>"$lock" || return 0
-	# A half-hour wait covers a cold download of the largest package; past that the holder is
-	# wedged and this restore is better off running unlocked than waiting forever.
-	flock -w 1800 9 || return 0
+	# Announce the wait. Without this a build queued behind another one produced no output at
+	# all for minutes on end and was indistinguishable from a hang.
+	if ! flock -w "$LOCK_WAIT" 9; then
+		echo "warning: shared NuGet cache still busy after ${LOCK_WAIT}s; restoring unlocked." >&2
+	fi
 	return 0
 }
 
@@ -64,11 +75,14 @@ restore_attempt() {
 	if [ "$nocache" = "1" ]; then
 		set -- "$@" --no-cache
 	fi
+	# tee, not command substitution: the output has to reach the build log *while* the restore
+	# runs. Buffering it to replay on failure is what made a lock-blocked restore silent.
+	# pipefail keeps dotnet's exit status even though tee always succeeds.
 	(
 		export NUGET_PACKAGES="$root"
 		lock_restore "$root"
 		exec dotnet restore "$@"
-	) 2>&1
+	) 2>&1 | tee "$RESTORE_LOG"
 }
 
 # The "<id>/<version>" folders a failed restore pointed at, never the cache root itself.
@@ -101,16 +115,17 @@ restore() {
 		if [ "$attempt" -ge 3 ]; then nocache=1; fi
 		if [ "$attempt" -ge 4 ]; then root="$ISOLATED_ROOT"; fi
 
-		if output="$(restore_attempt "$root" "$nocache" "$project" "$@")"; then
-			printf '%s\n' "$output"
+		: > "$RESTORE_LOG"
+		if restore_attempt "$root" "$nocache" "$project" "$@"; then
 			if [ "$root" != "$CACHE_ROOT" ]; then
 				RESTORE_CACHE_ROOT="$root"
 				echo "Restored $name from the isolated cache at $root; the shared cache at $CACHE_ROOT is suspect." >&2
 			fi
 			return 0
 		fi
-		printf '%s\n' "$output" >&2
 
+		# Already streamed to the log by tee; re-read purely to work out what to repair.
+		output="$(cat "$RESTORE_LOG")"
 		suspect="$(suspect_entries "$output" "$root")"
 		{
 			echo "Restore of $name failed (attempt $attempt of 4, cache $root)." >&2
@@ -120,6 +135,7 @@ restore() {
 			printf '%s\n' "$output" | tail -n 25
 			echo "--- diagnostics ---"
 			df -h "$root" . 2>&1 || true
+			ls -l "$root/.kaeo-restore.lock" 2>&1 || true
 			if [ -n "$suspect" ]; then
 				printf 'suspect entries:\n%s\n' "$suspect"
 			else
