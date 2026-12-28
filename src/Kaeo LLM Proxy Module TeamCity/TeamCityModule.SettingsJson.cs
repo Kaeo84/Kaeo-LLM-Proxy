@@ -42,6 +42,8 @@ public sealed partial class TeamCityModule : IModuleSettingsJson
         ModuleSettingsJson.RequireRange(settings.MaxWaitSeconds, 30, 3600, nameof(settings.MaxWaitSeconds));
         ModuleSettingsJson.RequireRange(settings.LogTailLines, 50, 5_000, nameof(settings.LogTailLines));
         ModuleSettingsJson.RequireRange(settings.MaxLogBytes, 10_000, 2_000_000, nameof(settings.MaxLogBytes));
+        ModuleSettingsJson.RequireRange(
+            settings.MaxArtifactBytes, 1_000, 2_000_000, nameof(settings.MaxArtifactBytes));
 
         // Validate the URL here rather than at first use: a typo on the page should say so when it
         // is saved, not on the next ci_status call.

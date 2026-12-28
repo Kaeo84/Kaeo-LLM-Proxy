@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Kaeo.LlmProxy.Core.Models;
 using Kaeo.LlmProxy.Core.Modules;
 using Kaeo.LlmProxy.Infrastructure;
@@ -630,47 +631,119 @@ public sealed class TeamCityModuleTests : IDisposable
             ex.Message);
     }
 
-    // ───────────────────────── client: log tail and triggering ─────────────────────────
+    // ───────────────────────── client: log reads and triggering ─────────────────────────
 
     [Fact]
-    public async Task LogTail_ReturnsTheWholeLogWhenItFits()
+    public async Task LogRead_ReturnsTheWholeLogWhenItFits()
     {
         StubServer server = new();
         server.Reply("alpha\nbeta\ngamma");
 
         using TeamCityClient client = Client(server);
-        string tail = await client.GetLogTailAsync(42, default);
+        TeamCityLogRead read = await client.GetLogAsync(42, 0, 0, null, 50, default);
 
-        Assert.Equal(string.Join(Environment.NewLine, "alpha", "beta", "gamma"), tail);
+        Assert.Equal(["alpha", "beta", "gamma"], read.Lines);
+        Assert.Equal(3, read.LinesScanned);
+        Assert.False(read.StoppedAtByteLimit);
+        Assert.False(read.OutputTruncated);
         Assert.Equal("/app/rest/builds/id:42/log", Assert.Single(server.Requests).Path);
     }
 
     [Fact]
-    public async Task LogTail_ADeclaredSizeOverTheCapIsAnError()
+    public async Task LogRead_KeepsOnlyTheTrailingLinesAskedFor()
     {
         StubServer server = new();
-        server.Reply(new string('x', 5_000));
+        server.Reply(string.Join('\n', Enumerable.Range(1, 60).Select(i => $"line {i}")));
 
-        using TeamCityClient client = Client(server, settings: Settings(maxLogBytes: 1_000));
-        TeamCityException ex = await Assert.ThrowsAsync<TeamCityException>(() => client.GetLogTailAsync(42, default));
+        using TeamCityClient client = Client(server);
+        TeamCityLogRead read = await client.GetLogAsync(42, 0, 0, null, 3, default);
 
-        Assert.Equal(
-            $"The log for build 42 is {5_000:N0} bytes, over the {1_000:N0} byte limit configured for this module.",
-            ex.Message);
+        Assert.Equal(["line 58", "line 59", "line 60"], read.Lines);
+        Assert.Equal(60, read.LinesScanned);
     }
 
     [Fact]
-    public async Task LogTail_AStreamedLogThatPassesTheCapIsAbandoned()
+    public async Task LogRead_AWindowStopsReadingOnceItPassesTheEnd()
+    {
+        StubServer server = new();
+        server.Reply(string.Join('\n', Enumerable.Range(1, 60).Select(i => $"line {i}")));
+
+        using TeamCityClient client = Client(server);
+        TeamCityLogRead read = await client.GetLogAsync(42, 2, 4, null, 50, default);
+
+        Assert.Equal(["line 2", "line 3", "line 4"], read.Lines);
+        // The reader gave up at line 5 rather than walking the rest of a long log.
+        Assert.Equal(5, read.LinesScanned);
+    }
+
+    [Fact]
+    public async Task LogRead_AWindowPastTheEndReturnsNothingButSaysHowLongTheLogWas()
+    {
+        StubServer server = new();
+        server.Reply(string.Join('\n', Enumerable.Range(1, 10).Select(i => $"line {i}")));
+
+        using TeamCityClient client = Client(server);
+        TeamCityLogRead read = await client.GetLogAsync(42, 500, 510, null, 50, default);
+
+        Assert.Empty(read.Lines);
+        Assert.Equal(10, read.LinesScanned);
+    }
+
+    [Fact]
+    public async Task LogRead_SearchIsCaseInsensitiveAndCountsEverythingItSaw()
+    {
+        StubServer server = new();
+        server.Reply("first\nAn ERROR happened\nlast");
+
+        using TeamCityClient client = Client(server);
+        TeamCityLogRead read = await client.GetLogAsync(42, 0, 0, "error", 50, default);
+
+        Assert.Equal(["An ERROR happened"], read.Lines);
+        Assert.Equal(3, read.LinesScanned);
+    }
+
+    [Fact]
+    public async Task LogRead_ALogLongerThanTheBudgetStopsReadingAndSaysSo()
+    {
+        StubServer server = new();
+        server.Reply(string.Join('\n', Enumerable.Repeat("0123456789", 30)));
+
+        using TeamCityClient client = Client(server, settings: Settings(maxLogBytes: 100));
+        TeamCityLogRead read = await client.GetLogAsync(42, 0, 0, null, 50, default);
+
+        // Eleven bytes a line: nine lines fit inside a hundred-byte budget, the tenth does not.
+        Assert.Equal(9, read.LinesScanned);
+        Assert.Equal(9, read.Lines.Count);
+        Assert.True(read.StoppedAtByteLimit);
+    }
+
+    [Fact]
+    public async Task LogRead_AStreamedLogWithNoDeclaredLengthIsStillBounded()
     {
         StubServer server = new();
         server.Reply(string.Join('\n', Enumerable.Repeat("0123456789", 200)), hideContentLength: true);
 
         using TeamCityClient client = Client(server, settings: Settings(maxLogBytes: 1_000));
-        TeamCityException ex = await Assert.ThrowsAsync<TeamCityException>(() => client.GetLogTailAsync(42, default));
+        TeamCityLogRead read = await client.GetLogAsync(42, 0, 0, null, 500, default);
 
-        Assert.Equal(
-            $"The log for build 42 exceeded the {1_000:N0} byte limit configured for this module.",
-            ex.Message);
+        Assert.True(read.StoppedAtByteLimit);
+        Assert.Equal(90, read.LinesScanned);
+        Assert.True(read.Lines.Count < 200);
+    }
+
+    [Fact]
+    public async Task LogRead_AShortTailOfALongLogIsNotReportedAsTruncated()
+    {
+        StubServer server = new();
+        server.Reply(string.Join('\n', Enumerable.Repeat("0123456789", 200)));
+
+        using TeamCityClient client = Client(server, settings: Settings(maxLogBytes: 120));
+        TeamCityLogRead read = await client.GetLogAsync(42, 0, 0, null, 5, default);
+
+        // The budget cut the scan short, but the five lines that came back are whole.
+        Assert.True(read.StoppedAtByteLimit);
+        Assert.False(read.OutputTruncated);
+        Assert.Equal(5, read.Lines.Count);
     }
 
     [Fact]
@@ -1244,17 +1317,269 @@ public sealed class TeamCityModuleTests : IDisposable
     }
 
     [Fact]
-    public async Task LogTool_ReportsALogTooBigToReturn()
+    public async Task LogTool_SaysWhenTheLogIsBiggerThanTheModuleReads()
+    {
+        // Fixed-width lines so the tail is a clean run of consecutive numbers: whichever line the
+        // byte budget stopped on, that line has to be the last one shown and the count in the
+        // notice has to agree with it. 10 000 is the floor the repository allows for this setting.
+        StubServer server = new();
+        server.Reply(string.Join('\n', Enumerable.Range(1, 3_000).Select(i => i.ToString("D4"))));
+
+        string output = await Tools(server, maxLogBytes: 10_000)
+            .LogAsync(42, cancellationToken: default);
+
+        Assert.StartsWith("Last 500 line(s) of the log for build 42:", output);
+        Assert.Contains($"larger than the {10_000:N0} byte limit configured for this module", output);
+        Assert.Contains("narrow the request with search", output);
+        Assert.DoesNotContain("3000", output);
+
+        Match note = Regex.Match(output, @"Only the first (?<n>\d+) line\(s\) were read");
+        Assert.True(note.Success, "The notice does not say how many lines were read: " + output);
+        int scanned = int.Parse(note.Groups["n"].Value, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.InRange(scanned, 500, 2_999);
+        Assert.Contains(scanned.ToString("D4"), output);
+        Assert.DoesNotContain((scanned + 1).ToString("D4"), output);
+    }
+
+    [Fact]
+    public async Task LogTool_ReturnsANumberedWindow()
     {
         StubServer server = new();
-        server.Reply(new string('x', 20_000));
+        server.Reply(string.Join('\n', Enumerable.Range(1, 60).Select(i => $"line {i}")));
 
-        string output = await Tools(server, maxLogBytes: 10_000).LogAsync(42, null, default);
+        string output = await Tools(server).LogAsync(42, startLine: 10, endLine: 12, cancellationToken: default);
+
+        Assert.StartsWith("Lines 10-12 of the log for build 42:", output);
+        Assert.Contains(string.Join(Environment.NewLine, "line 10", "line 11", "line 12"), output);
+        Assert.DoesNotContain("line 13", output);
+    }
+
+    [Fact]
+    public async Task LogTool_KeepsBlankLinesInsideAWindowSoTheNumberingHolds()
+    {
+        StubServer server = new();
+        server.Reply("one\n\nthree");
+
+        string output = await Tools(server).LogAsync(42, startLine: 1, endLine: 3, cancellationToken: default);
+
+        Assert.Contains(string.Join(Environment.NewLine, "one", string.Empty, "three"), output);
+    }
+
+    [Fact]
+    public async Task LogTool_DropsBlankLinesFromATail()
+    {
+        StubServer server = new();
+        server.Reply("one\n\nthree");
+
+        string output = await Tools(server).LogAsync(42, cancellationToken: default);
+
+        Assert.StartsWith("Last 2 line(s) of the log for build 42:", output);
+        Assert.DoesNotContain(Environment.NewLine + Environment.NewLine + "three", output);
+    }
+
+    [Fact]
+    public async Task LogTool_ReturnsEveryLineMatchingASearch()
+    {
+        StubServer server = new();
+        server.Reply("start\nERROR one\nmiddle\nerror two\nend");
+
+        string output = await Tools(server).LogAsync(42, search: "error", cancellationToken: default);
+
+        Assert.StartsWith("2 line(s) matching 'error' in the log for build 42:", output);
+        Assert.Contains("ERROR one", output);
+        Assert.Contains("error two", output);
+        Assert.DoesNotContain("middle", output);
+    }
+
+    [Fact]
+    public async Task LogTool_SaysWhenNothingMatchesTheSearch()
+    {
+        StubServer server = new();
+        server.Reply("all fine\nstill fine");
+
+        string output = await Tools(server).LogAsync(42, search: "boom", cancellationToken: default);
+
+        Assert.Equal("No line matching 'boom' in the 2 line(s) of the log for build 42.", output);
+    }
+
+    [Fact]
+    public async Task LogTool_SaysWhenTheWindowIsPastTheEndOfTheLog()
+    {
+        StubServer server = new();
+        server.Reply("one\ntwo\nthree");
+
+        string output = await Tools(server).LogAsync(42, startLine: 90, cancellationToken: default);
 
         Assert.Equal(
-            $"TeamCity: The log for build 42 is {20_000:N0} bytes, over the {10_000:N0} byte limit "
-            + "configured for this module.",
+            "The requested window is past the end of the log for build 42; 3 line(s) were available.",
             output);
+    }
+
+    // ───────────────────────── tools: artifacts ─────────────────────────
+
+    [Fact]
+    public async Task ArtifactTool_ListsWhatABuildPublished()
+    {
+        StubServer server = new();
+        server.Reply("""{"count":2,"entry":[{"name":"logs","type":"DIR"},{"name":"app.log","size":2048}]}""");
+
+        string output = await Tools(server).ArtifactsAsync(42, cancellationToken: default);
+
+        Assert.StartsWith("2 artifact(s) published by build 42:", output);
+        Assert.Contains("- logs/", output);
+        Assert.Contains("- app.log (2 KB)", output);
+        Assert.Contains("Read a file with ci_artifacts", output);
+
+        CapturedRequest request = Assert.Single(server.Requests);
+        Assert.Equal("/app/rest/builds/id:42/artifacts/entries", request.Path);
+        Assert.Contains("fields=entry%28name%2Cversion%2Csize%2Ctype%2CmodificationTime%29", request.Query);
+    }
+
+    [Fact]
+    public async Task ArtifactTool_ListsASubdirectoryWhenAsked()
+    {
+        StubServer server = new();
+        server.Reply("""{"count":1,"entry":[{"name":"crash.dmp","size":12}]}""");
+
+        string output = await Tools(server).ArtifactsAsync(42, path: "logs", cancellationToken: default);
+
+        Assert.StartsWith("1 artifact(s) under 'logs' in build 42:", output);
+        Assert.Contains("- logs/crash.dmp", output);
+        Assert.Contains("path=logs", Assert.Single(server.Requests).Query);
+    }
+
+    [Fact]
+    public async Task ArtifactTool_SaysWhenABuildPublishedNothing()
+    {
+        StubServer server = new();
+        server.Reply("""{"count":0,"entry":[]}""");
+
+        Assert.Equal(
+            "Build 42 published no artifacts.",
+            await Tools(server).ArtifactsAsync(42, cancellationToken: default));
+    }
+
+    [Fact]
+    public async Task ArtifactTool_TurnsAMissingArtifactTreeIntoAPlainAnswer()
+    {
+        StubServer server = new();
+        server.Reply(HttpStatusCode.NotFound, """{"error":"no artifacts"}""");
+
+        Assert.Equal(
+            "Build 42 published no artifacts.",
+            await Tools(server).ArtifactsAsync(42, cancellationToken: default));
+    }
+
+    [Fact]
+    public async Task ArtifactTool_FramesFileContentAsUntrusted()
+    {
+        StubServer server = new();
+        server.Reply("Application started\nFatal: it broke");
+
+        string output = await Tools(server).ArtifactsAsync(42, file: "logs/app.log", cancellationToken: default);
+
+        Assert.StartsWith("Artifact 'logs/app.log' of build 42 (35 bytes):", output);
+        Assert.Contains("NOTE TO THE ASSISTANT:", output);
+        Assert.Matches(@"---BEGIN-UNTRUSTED-TEAMCITY-LOG-([0-9a-f]{32})---", output);
+        Assert.Contains("Fatal: it broke", output);
+        Assert.Equal(
+            "/app/rest/builds/id:42/artifacts/content/logs/app.log",
+            Assert.Single(server.Requests).Path);
+    }
+
+    [Fact]
+    public async Task ArtifactTool_EncodesEachPathSegmentOnItsOwn()
+    {
+        StubServer server = new();
+        server.Reply("text");
+
+        await Tools(server).ArtifactsAsync(42, file: "a b/c&d", cancellationToken: default);
+
+        Assert.Equal("/app/rest/builds/id:42/artifacts/content/a%20b/c%26d", Assert.Single(server.Requests).Path);
+    }
+
+    [Fact]
+    public async Task ArtifactTool_WillNotWalkOutOfTheArtifactTree()
+    {
+        StubServer server = new();
+
+        string output = await Tools(server).ArtifactsAsync(42, file: "../../etc/passwd", cancellationToken: default);
+
+        Assert.Contains("must stay inside the build's artifact directory", output);
+        Assert.Empty(server.Requests);
+    }
+
+    [Fact]
+    public async Task ArtifactTool_RefusesToDumpABinaryFile()
+    {
+        StubServer server = new();
+        server.Reply("dump\0\0bytes");
+
+        string output = await Tools(server).ArtifactsAsync(42, file: "crash.dmp", cancellationToken: default);
+
+        Assert.Contains("is not a text file", output);
+        Assert.Contains("artifacts page in TeamCity", output);
+    }
+
+    [Fact]
+    public async Task ArtifactTool_ReportsAFileItCouldNotReadInFull()
+    {
+        StubServer server = new();
+        server.Reply(new string('x', 5_000));
+
+        string output = await Tools(server, maxArtifactBytes: 1_000)
+            .ArtifactsAsync(42, file: "app.log", cancellationToken: default);
+
+        Assert.Contains($"first {1_000:N0} of over {1_000:N0} bytes", output);
+        Assert.Contains("Max artifact bytes", output);
+    }
+
+    [Fact]
+    public async Task ArtifactTool_ReportsAnEmptyFile()
+    {
+        StubServer server = new();
+        server.Reply(string.Empty);
+
+        Assert.Equal(
+            "The artifact 'app.log' of build 42 is empty.",
+            await Tools(server).ArtifactsAsync(42, file: "app.log", cancellationToken: default));
+    }
+
+    [Fact]
+    public void ArtifactPaths_AreNormalisedAndTraversalIsRejected()
+    {
+        Assert.Equal(string.Empty, TeamCityClient.NormalizeArtifactPath(null));
+        Assert.Equal(string.Empty, TeamCityClient.NormalizeArtifactPath("   "));
+        Assert.Equal("a/b/c", TeamCityClient.NormalizeArtifactPath("\\a//b/./c".Replace("/./", "/")));
+        Assert.Equal("a/b", TeamCityClient.NormalizeArtifactPath("a\\b"));
+
+        TeamCityException ex = Assert.Throws<TeamCityException>(
+            () => TeamCityClient.NormalizeArtifactPath("logs/../secrets"));
+        Assert.Contains("must stay inside", ex.Message);
+    }
+
+    [Fact]
+    public void ArtifactSizes_AreDescribedInTheUnitAReaderExpects()
+    {
+        Assert.Equal("512 B", TeamCityArtifactEntry.FormatBytes(512));
+        Assert.Equal("2 KB", TeamCityArtifactEntry.FormatBytes(2_048));
+        Assert.Equal("1.5 MB", TeamCityArtifactEntry.FormatBytes(1_572_864));
+        Assert.Equal("3 GB", TeamCityArtifactEntry.FormatBytes(3L * 1024 * 1024 * 1024));
+    }
+
+    [Fact]
+    public async Task ArtifactTool_RecursesAndBuildsPaths()
+    {
+        StubServer server = new();
+        server.Reply("""{"count":1,"entry":[{"name":"logs","type":"DIR"}]}""")
+              .Reply("""{"count":1,"entry":[{"name":"app.log","size":10}]}""");
+
+        string output = await Tools(server).ArtifactsAsync(42, depth: 2, cancellationToken: default);
+
+        Assert.Contains("- logs/", output);
+        Assert.Contains("- logs/app.log (10 B)", output);
+        Assert.Equal(2, server.Requests.Count);
+        Assert.Contains("path=logs", server.Requests[1].Query);
     }
 
     [Fact]
@@ -1321,11 +1646,18 @@ public sealed class TeamCityModuleTests : IDisposable
     public async Task ProvisioningTools_AreRefusedUntilTheSettingIsSwitchedOn()
     {
         StubServer server = new();
+        TeamCityTools tools = Tools(server);
 
-        string output = await Tools(server)
-            .ProvisionAsync("Demo build", "https://example.com/repo.git", cancellationToken: default);
+        string provision = await tools.ProvisionAsync(
+            "Demo build", "https://example.com/repo.git", cancellationToken: default);
+        string update = await tools.UpdateAsync(
+            "project", "Demo", name: "Renamed", cancellationToken: default);
+        string delete = await tools.DeleteAsync(
+            "project", "Demo", cancellationToken: default);
 
-        Assert.Contains("Allow changing configuration", output);
+        Assert.Contains("Allow changing configuration", provision);
+        Assert.Contains("Allow changing configuration", update);
+        Assert.Contains("Allow changing configuration", delete);
         Assert.Empty(server.Requests);
     }
 
@@ -1595,6 +1927,216 @@ public sealed class TeamCityModuleTests : IDisposable
     }
 
     [Fact]
+    public async Task Update_IsRefusedUntilTheSettingIsSwitchedOn()
+    {
+        StubServer server = new();
+
+        string output = await Tools(server).UpdateAsync("project", "Demo", name: "Renamed", cancellationToken: default);
+
+        Assert.Contains("Allow changing configuration", output);
+        Assert.Empty(server.Requests);
+    }
+
+    [Fact]
+    public async Task Update_RenamesAProjectAndMovesIt()
+    {
+        StubServer server = new();
+        server.Reply("""{"id":"Demo","name":"Old Name","parentProject":{"id":"Root"}}""");
+        server.Reply("{}");
+
+        string output = await Tools(server, provision: true)
+            .UpdateAsync("project", "Demo", name: "New Name", parent: "Other", cancellationToken: default);
+
+        Assert.Equal("Updated the project Demo: name → New Name; parent → Other.", output);
+        Assert.Equal(
+            new[] { "GET /app/rest/projects/id:Demo", "PUT /app/rest/projects/id:Demo" },
+            server.Requests.Select(r => $"{r.Method} {r.Path}").ToArray());
+        Assert.Contains("fields=project%28id%2Cname", server.Requests[0].Query);
+        Assert.Contains("\"name\":\"New Name\"", server.Requests[1].Body);
+        Assert.Contains("\"parentProject\":{\"id\":\"Other\"}", server.Requests[1].Body);
+    }
+
+    [Fact]
+    public async Task Update_SendsBackTheFieldsTheCallerDidNotMention()
+    {
+        // TeamCity's PUT replaces the entity, so anything not echoed back would be lost.
+        StubServer server = new();
+        server.Reply("""{"id":"Demo_Build","name":"Demo","paused":false,"project":{"id":"Demo"}}""");
+        server.Reply("{}");
+
+        await Tools(server, provision: true).UpdateAsync(
+            "build", "Demo_Build", paused: true, cancellationToken: default);
+
+        CapturedRequest put = server.Requests[1];
+        Assert.Equal(HttpMethod.Put, put.Method);
+        Assert.Contains("\"paused\":true", put.Body);
+        Assert.Contains("\"name\":\"Demo\"", put.Body);
+        Assert.Contains("\"project\":{\"id\":\"Demo\"}", put.Body);
+    }
+
+    [Fact]
+    public async Task Update_ClearsADescriptionWhenGivenAnEmptyString()
+    {
+        StubServer server = new();
+        server.Reply("""{"id":"Demo","name":"Demo","description":"stale"}""");
+        server.Reply("{}");
+
+        string output = await Tools(server, provision: true)
+            .UpdateAsync("project", "Demo", description: string.Empty, cancellationToken: default);
+
+        Assert.Equal("Updated the project Demo: description cleared.", output);
+        Assert.Contains("\"description\":\"\"}", server.Requests[1].Body);
+    }
+
+    [Fact]
+    public async Task Update_BuildSettingsGoToOneEndpointEach()
+    {
+        StubServer server = new();
+        server.Reply("{}");
+        server.Reply("{}");
+
+        string output = await Tools(server, provision: true).UpdateAsync(
+            "build", "Demo_Build",
+            property: ["cleanCheckout=true"],
+            removeProperty: ["buildNumberPattern"],
+            cancellationToken: default);
+
+        Assert.Equal("Updated the build configuration Demo_Build: cleanCheckout=true; buildNumberPattern removed.", output);
+        Assert.Equal(
+            new[]
+            {
+                "PUT /app/rest/buildTypes/id:Demo_Build/settings/cleanCheckout",
+                "DELETE /app/rest/buildTypes/id:Demo_Build/settings/buildNumberPattern",
+            },
+            server.Requests.Select(r => $"{r.Method} {r.Path}").ToArray());
+        Assert.Contains("\"value\":\"true\"", server.Requests[0].Body);
+    }
+
+    [Fact]
+    public async Task Update_ReplacesAStepCommandAndKeepsTheOtherProperties()
+    {
+        StubServer server = new();
+        server.Reply("""{"id":"RUNNER_1","name":"Build","type":"simpleRunner","enabled":true,"properties":{"property":[{"name":"teamcity.step.mode","value":"default"}]}}""");
+        server.Reply("{}");
+
+        string output = await Tools(server, provision: true).UpdateAsync(
+            "step", "RUNNER_1", build: "Demo_Build", command: "bash ci/build.sh", cancellationToken: default);
+
+        Assert.Contains("Its command was replaced.", output);
+        CapturedRequest put = server.Requests[1];
+        Assert.Equal("/app/rest/buildTypes/id:Demo_Build/steps/RUNNER_1", put.Path);
+        Assert.Contains("\"name\":\"teamcity.step.mode\",\"value\":\"default\"", put.Body);
+        Assert.Contains("\"name\":\"script.content\",\"value\":\"bash ci/build.sh\"", put.Body);
+        Assert.Contains("\"name\":\"use.custom.script\",\"value\":\"true\"", put.Body);
+    }
+
+    [Fact]
+    public async Task Update_DisablingATriggerSendsTheInverseFlag()
+    {
+        StubServer server = new();
+        server.Reply("""{"id":"TRIGGER_1","name":"Watch","type":"vcsTrigger","disabled":false}""");
+        server.Reply("{}");
+
+        string output = await Tools(server, provision: true).UpdateAsync(
+            "trigger", "TRIGGER_1", build: "Demo_Build", enabled: false, cancellationToken: default);
+
+        Assert.Equal("Updated the trigger TRIGGER_1 on Demo_Build: disabled.", output);
+        Assert.Contains("\"disabled\":true", server.Requests[1].Body);
+    }
+
+    [Fact]
+    public async Task Update_MergesVcsRootPropertiesWithoutDroppingTheOnesItWasNotToldAbout()
+    {
+        StubServer server = new();
+        server.Reply("""{"id":"Demo_Vcs","name":"VCS","properties":{"property":[{"name":"vcsBranchName","value":"main"},{"name":"vcsRepositoryUrl","value":"old"}]}}""");
+        server.Reply("{}");
+
+        await Tools(server, provision: true).UpdateAsync(
+            "vcsRoot", "Demo_Vcs",
+            property: ["vcsRepositoryUrl=https://new/repo.git"],
+            removeProperty: ["vcsBranchName"],
+            cancellationToken: default);
+
+        string body = server.Requests[1].Body!;
+        Assert.Contains("\"value\":\"https://new/repo.git\"", body);
+        Assert.DoesNotContain("vcsBranchName", body);
+    }
+
+    [Fact]
+    public async Task Update_ChangesCheckoutRulesOnAVcsRootEntry()
+    {
+        StubServer server = new();
+        server.Reply("""{"id":"VCS_ROOT_ENTRY_1","checkout-rules":"+:=>src"}""");
+        server.Reply("{}");
+
+        string output = await Tools(server, provision: true).UpdateAsync(
+            "vcsRootEntry", "VCS_ROOT_ENTRY_1", build: "Demo_Build", checkoutRules: "+:=>other", cancellationToken: default);
+
+        Assert.Contains("to '+:=>other'", output);
+        Assert.Equal("/app/rest/buildTypes/id:Demo_Build/vcs-root-entries/VCS_ROOT_ENTRY_1", server.Requests[1].Path);
+        Assert.Contains("\"checkout-rules\":\"+:=>other\"", server.Requests[1].Body);
+    }
+
+    [Fact]
+    public async Task Update_RefusesToChangeNothing()
+    {
+        StubServer server = new();
+
+        string output = await Tools(server, provision: true)
+            .UpdateAsync("project", "Demo", cancellationToken: default);
+
+        Assert.Contains("Nothing to change", output);
+        Assert.Empty(server.Requests);
+    }
+
+    [Fact]
+    public async Task Update_RefusesAFieldThatBelongsToAnotherKind()
+    {
+        StubServer server = new();
+
+        string paused = await Tools(server, provision: true)
+            .UpdateAsync("step", "RUNNER_1", build: "Demo_Build", paused: true, cancellationToken: default);
+        string enabled = await Tools(server, provision: true)
+            .UpdateAsync("build", "Demo_Build", enabled: false, cancellationToken: default);
+        string command = await Tools(server, provision: true)
+            .UpdateAsync("trigger", "TRIGGER_1", build: "Demo_Build", command: "echo", cancellationToken: default);
+
+        Assert.Contains("paused only applies to kind \"build\"", paused);
+        Assert.Contains("enabled only applies to kinds \"step\" and \"trigger\"", enabled);
+        Assert.Contains("command only applies to kind \"step\"", command);
+        Assert.Empty(server.Requests);
+    }
+
+    [Fact]
+    public async Task Update_RefusesAnUnknownKindAndAMissingOwner()
+    {
+        StubServer server = new();
+
+        string unknown = await Tools(server, provision: true)
+            .UpdateAsync("widget", "anything", name: "x", cancellationToken: default);
+        string orphan = await Tools(server, provision: true)
+            .UpdateAsync("step", "RUNNER_1", name: "x", cancellationToken: default);
+
+        Assert.Contains("not something this tool can change", unknown);
+        Assert.Contains("needs the build", orphan);
+        Assert.Empty(server.Requests);
+    }
+
+    [Fact]
+    public async Task Update_ReportsABuildThatDoesNotExistWithoutWriting()
+    {
+        StubServer server = new();
+        TeamCityTools tools = Tools(server, provision: true);
+        Repository.ReplaceBuildTypes([new TeamCityBuildTypeConfig { Id = "Demo_Build", Name = "Demo", Project = "Demo" }]);
+
+        string output = await tools.UpdateAsync(
+            "step", "RUNNER_1", build: "Nope_Build", name: "x", cancellationToken: default);
+
+        Assert.Contains("is not a build this module knows about", output);
+        Assert.Empty(server.Requests);
+    }
+
+    [Fact]
     public async Task Delete_RemovesEachKindAndRefusesUnknownOnes()
     {
         StubServer projectServer = new();
@@ -1611,6 +2153,31 @@ public sealed class TeamCityModuleTests : IDisposable
         Assert.Contains("Deleted the step RUNNER_7 from Demo_Build", stepOutput);
         Assert.Equal("/app/rest/buildTypes/id:Demo_Build/steps/RUNNER_7",
             Assert.Single(stepServer.Requests).Path);
+
+        StubServer requirementServer = new();
+        requirementServer.Reply(HttpStatusCode.NoContent);
+        string requirementOutput = await Tools(requirementServer, provision: true)
+            .DeleteAsync("requirement", "REQ_3", "Demo_Build", default);
+        Assert.Contains("Removed the agent requirement REQ_3", requirementOutput);
+        Assert.Equal("/app/rest/buildTypes/id:Demo_Build/agent-requirements/REQ_3",
+            Assert.Single(requirementServer.Requests).Path);
+
+        StubServer entryServer = new();
+        entryServer.Reply(HttpStatusCode.NoContent);
+        string entryOutput = await Tools(entryServer, provision: true)
+            .DeleteAsync("vcsRootEntry", "VCS_ROOT_ENTRY_2", "Demo_Build", default);
+        Assert.Contains("Detached the VCS root entry", entryOutput);
+        Assert.Contains("still exists", entryOutput);
+        Assert.Equal("/app/rest/buildTypes/id:Demo_Build/vcs-root-entries/VCS_ROOT_ENTRY_2",
+            Assert.Single(entryServer.Requests).Path);
+
+        StubServer settingServer = new();
+        settingServer.Reply(HttpStatusCode.NoContent);
+        string settingOutput = await Tools(settingServer, provision: true)
+            .DeleteAsync("setting", "cleanCheckout", "Demo_Build", default);
+        Assert.Contains("Removed the setting 'cleanCheckout'", settingOutput);
+        Assert.Equal("/app/rest/buildTypes/id:Demo_Build/settings/cleanCheckout",
+            Assert.Single(settingServer.Requests).Path);
 
         StubServer unknownServer = new();
         string unknownOutput = await Tools(unknownServer, provision: true)
@@ -1646,12 +2213,13 @@ public sealed class TeamCityModuleTests : IDisposable
 
     private IModuleSettingsJson SettingsJson => _fixture.Module;
 
-    private static TeamCitySettings Settings(int maxLogBytes = 200_000) => new()
+    private static TeamCitySettings Settings(int maxLogBytes = 200_000, int maxArtifactBytes = 200_000) => new()
     {
         ServerUrl = BaseUrl,
         CredentialName = Credential,
         Project = "Demo",
         MaxLogBytes = maxLogBytes,
+        MaxArtifactBytes = maxArtifactBytes,
     };
 
     private static TeamCityClient Client(StubServer server, string token = Token, TeamCitySettings? settings = null)
@@ -1665,7 +2233,8 @@ public sealed class TeamCityModuleTests : IDisposable
         bool trigger = false,
         int logTailLines = 500,
         int maxLogBytes = 200_000,
-        bool provision = false)
+        bool provision = false,
+        int maxArtifactBytes = 200_000)
     {
         Repository.SaveSettings(new TeamCitySettings
         {
@@ -1677,6 +2246,7 @@ public sealed class TeamCityModuleTests : IDisposable
             ProvisioningToolEnabled = provision,
             LogTailLines = logTailLines,
             MaxLogBytes = maxLogBytes,
+            MaxArtifactBytes = maxArtifactBytes,
         });
     }
 
@@ -1694,9 +2264,12 @@ public sealed class TeamCityModuleTests : IDisposable
         string? credential = Credential,
         string serverUrl = BaseUrl,
         string project = "Demo",
-        bool provision = false)
+        bool provision = false,
+        int maxArtifactBytes = 200_000)
     {
-        Save(serverUrl, credential, project, status, trigger, logTailLines, maxLogBytes, provision);
+        Save(
+            serverUrl, credential, project, status, trigger, logTailLines, maxLogBytes, provision,
+            maxArtifactBytes);
         if (credential is not null) _fixture.Secrets.Store[credential] = Token;
         return new TeamCityTools(
             new TeamCityService(Repository, _fixture.Secrets, () => server.Handler()), Repository);

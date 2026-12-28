@@ -3,8 +3,8 @@
 Reviewed at `331cc35` on `main`.
 Working tree clean at review time.
 
-Full suite after the fix below: **2146 tests — 2145 passed, 0 failed, 1 skipped** (the skip is the
-pre-existing `KAEO_VERIFY_DB` opt-in check).
+Full suite at the time of writing: **2183 tests — 2182 passed, 0 failed, 1 skipped** (the skip is the
+pre-existing `KAEO_VERIFY_DB` opt-in check). §1 was verified at 2146; §3's work took the suite to 2183.
 
 ---
 
@@ -93,13 +93,13 @@ Requirement under test:
 > An AI model should be able to do everything to create/update/delete projects and define builds,
 > kick off builds, pull back build logs and application logs if needed.
 
-### Current MCP surface (17 tools)
+### MCP surface after this work (20 tools)
 
 | Group | Tools | Gated by |
 |---|---|---|
-| Read / status | `ci_status`, `ci_builds`, `ci_build`, `ci_wait`, `ci_queue`, `ci_log`, `ci_projects`, `ci_config` | `statusToolEnabled` |
+| Read / status | `ci_status`, `ci_builds`, `ci_build`, `ci_wait`, `ci_queue`, `ci_log`, `ci_artifacts`, `ci_projects`, `ci_config` | `statusToolEnabled` |
 | Trigger | `ci_trigger` | `triggerToolEnabled` |
-| Write | `ci_provision`, `ci_project_create`, `ci_vcs_root_create`, `ci_step_add`, `ci_parameter_set`, `ci_trigger_add`, `ci_artifacts_set`, `ci_delete` | `provisioningToolEnabled` |
+| Write | `ci_provision`, `ci_project_create`, `ci_vcs_root_create`, `ci_step_add`, `ci_parameter_set`, `ci_trigger_add`, `ci_artifacts_set`, `ci_update`, `ci_delete` | `provisioningToolEnabled` |
 
 `ci_projects` and `ci_config` deliberately follow the *status* switch, so a model can always
 describe a server it is not allowed to change.
@@ -109,50 +109,79 @@ describe a server it is not allowed to change.
 | # | Requirement | Verdict | Evidence |
 |---|---|---|---|
 | 1 | **Create** projects | ✅ Present | `ci_project_create`, `ci_provision` |
-| 2 | **Update** projects | ❌ **Missing** | No rename, no re-parent, no project-level parameters or settings. Only create and delete exist. |
+| 2 | **Update** projects | ✅ Closed | `ci_update kind=project` renames, re-parents and edits the description. Read-merge-write, so untouched fields survive TeamCity's replace-on-PUT. |
 | 3 | **Delete** projects | ✅ Present | `ci_delete kind=project` |
 | 4 | **Define** builds (create) | ✅ Present | `ci_provision` builds project → VCS root → build type → steps → parameters → triggers → artifacts → agent requirements in one call; `ci_step_add`, `ci_parameter_set`, `ci_trigger_add`, `ci_artifacts_set`, `ci_vcs_root_create` do it incrementally. |
-| 5 | **Update** a build definition | ⚠️ **Partial** | Parameters genuinely update (PUT-or-POST). Artifact paths update the existing `BuildArtifacts` feature rather than adding a second. But there is **no** rename / description / pause for a build type, **no** edit of an existing VCS root (URL or `branchSpec`), **no** edit of an existing step, **no** edit of an existing trigger. `TeamCityProvisioner.SetSettingAsync` exists and is the right primitive, but is only reachable through `ci_provision`'s single `buildNumberPattern` argument. |
-| 6 | **Delete** build parts | ✅ Present | `ci_delete` handles `build`, `vcsRoot`, `step`, `trigger`. Detaching a VCS root *entry* from a build type is not exposed (deleting the root itself is). |
+| 5 | **Update** a build definition | ✅ Closed | `ci_update` covers build type name / description / paused, any build setting via `property` / `removeProperty`, VCS root `url` / `branchSpec` / properties, step name / enabled / command / properties, trigger name / enabled / properties, and VCS root entry checkout rules. Parameters and artifact paths already updated in place. |
+| 6 | **Delete** build parts | ✅ Closed | `ci_delete` handles `project`, `buildType`, `vcsRoot`, `step`, `trigger`, `parameter`, `feature`, and now also `vcsRootEntry` (detach), `requirement` and a raw `setting`. |
 | 7 | **Kick off builds** | ✅ Present | `ci_trigger` (with parameter map), `ci_wait` for completion, `ci_queue` for the pending queue. |
-| 8 | **Pull back build logs** | ⚠️ **Tail only** | `ci_log` returns the last N lines, capped by `logTailLines` (50–5000) and `maxLogBytes`. `GetLogTailAsync` streams and abandons past the cap, and **throws** rather than truncating when the log exceeds the limit. There is no full-log fetch, no log-tree / flow-node selection, no search inside a log, and no search across builds. |
-| 9 | **Pull back application logs** | ❌ **Missing entirely** | There is no artifact listing and no artifact file download anywhere in the module. `ci_artifacts_set` only configures *publishing* paths — it never reads them back. A log file written by the application under test is unreachable through TeamCity today. |
-| 10 | Agent requirements | ⚠️ Add-only | `AddAgentRequirementAsync` exists; no remove, no list. Only the `linux` / `windows` presets are reachable, via `ci_provision runsOn`. |
+| 8 | **Pull back build logs** | ✅ Closed | `ci_log` returns a tail (default 400 lines), a `startLine`/`endLine` window, or every line matching `search`. Past the byte budget it now reports the shortfall and returns what it read instead of throwing. Log-tree / flow-node selection and cross-build search are still not exposed. |
+| 9 | **Pull back application logs** | ✅ Closed | New `ci_artifacts` tool lists a build's artifact tree (directories recurse, with sizes and modification times) and reads one file back as text, capped by the new `maxArtifactBytes` setting. Binary content is detected and refused rather than dumped. |
+| 10 | Agent requirements | ⚠️ Add and remove | `ci_provision runsOn` and `ci_provision kind=requirement` add; `ci_delete kind=requirement` removes. **Reading the list back is still not exposed** — `ci_config` shows settings, steps, triggers and features but not requirements. |
 
-### The two real gaps
+### The two gaps that drove the work
 
-**A. "Update" is the weak verb across the whole write surface.** Five separate create-only tools
-(`project`, `vcs root`, `step`, `trigger`, plus build-type settings) with no matching edit path. The
-only workaround today is delete-and-recreate, which loses ids, ordering and history.
+**A. "Update" was the weak verb across the whole write surface.** Five separate create-only tools
+(`project`, `vcs root`, `step`, `trigger`, plus build-type settings) had no matching edit path, so the
+only workaround was delete-and-recreate — losing ids, ordering and history. **Closed** by one
+`ci_update` tool rather than five more create-shaped ones.
 
-**B. "Application logs" do not exist as a concept in the module.** This is the largest gap against
-the stated requirement.
+**B. "Application logs" did not exist as a concept in the module.** **Closed** by `ci_artifacts`.
+
+### How the update path works
+
+TeamCity's `PUT` replaces an entity outright, so `ci_update` does a read-merge-write: it GETs the
+entity with a narrow `fields=` projection, applies the change, and PUTs the whole thing back. Fields
+the caller never mentioned survive. An unknown `kind`, and an edit with nothing to change, are both
+refused before any network call.
+
+Sub-resource endpoints are addressed **without** the `id:` prefix (`steps/RUNNER_1`,
+`triggers/TRIGGER_1`, `features/…`, `parameters/…`), matching the convention the existing
+`RemoveStepAsync` / `RemoveTriggerAsync` already used. Top-level entities keep `id:`.
 
 ### Assumption about "application logs"
 
-The phrase is not defined anywhere in the repo, `docs/Notes.txt` or `docs/TEAMCITY-CI.md`. I have
-assumed it means **log files produced by the application being built, tested or deployed** — as
-opposed to TeamCity's own build console output. Those reach TeamCity as **build artifacts** (which
-`ci_artifacts_set` already configures but nothing can read), or live on a target machine the build
-pushed to. Both routes are unimplemented. If you meant something narrower — e.g. TeamCity server's
-own `teamcity-services.log` — say so and I will redirect the work.
+The phrase is not defined anywhere in the repo, `docs/Notes.txt` or `docs/TEAMCITY-CI.md`. I assumed
+it means **log files produced by the application being built, tested or deployed** — as opposed to
+TeamCity's own build console output. Those reach TeamCity as **build artifacts**, which is the route
+`ci_artifacts` now opens. The alternative reading — TeamCity server's own `teamcity-services.log` —
+would be a different endpoint (`app/server/logs`) and a small addition on top of what is here; the SSH
+module is the other way to reach it. **This assumption is still unconfirmed.**
 
 ---
 
-## 3. Proposed work (not started)
+## 3. Work done
 
-| Priority | Change | Closes |
-|---|---|---|
-| 1 | New `ci_artifacts` tool: list a build's artifact files, and fetch one file's content (size-capped, new setting alongside `maxLogBytes`). This is the practical route to application logs. | Gap 9 |
-| 2 | New `ci_update` tool covering: project name/parent, build type name/description/paused, any build setting via the existing `SetSettingAsync`, VCS root `url`/`branchSpec`, and step / trigger property edits. One tool closes five gaps rather than shipping five more. | Gaps 2, 5 |
-| 3 | Deepen `ci_log`: log-tree / flow-node selection, an in-log search term, and graceful truncation instead of a hard error when the log is over the cap. | Gap 8 |
-| 4 | Agent requirement list + remove, paired with the existing add. | Gap 10 |
-| 5 | VCS root entry detach. | Gap 6 (minor) |
-| 6 | ~~Chat: make the web test-send result list every channel like the console does.~~ | **Done** — see §1 |
+| Priority | Change | Closes | State |
+|---|---|---|---|
+| 1 | New `ci_artifacts` tool: list a build's artifact files, and fetch one file's content (size-capped by a new `maxArtifactBytes` setting alongside `maxLogBytes`). The practical route to application logs. | Gap 9 | ✅ Done |
+| 2 | New `ci_update` tool covering project name/parent/description, build type name/description/paused, any build setting, VCS root `url`/`branchSpec`/properties, VCS root entry checkout rules, and step / trigger edits. One tool closed five gaps rather than shipping five more. | Gaps 2, 5 | ✅ Done |
+| 3 | Deepen `ci_log`: a `startLine`/`endLine` window and an in-log `search` term, plus graceful truncation instead of a hard error past the cap. | Gap 8 | ✅ Done |
+| 4 | Agent requirement remove, paired with the existing add. | Gap 10 | ⚠️ Remove done; **list still open** |
+| 5 | VCS root entry detach. | Gap 6 (minor) | ✅ Done |
+| 6 | ~~Chat: make the web test-send result list every channel like the console does.~~ | — | ✅ Done — see §1 |
 
-Every new log- or artifact-reading tool must reuse `FrameUntrustedContent`, which wraps untrusted
-server output in a random GUID-delimited block with an explicit anti-prompt-injection notice.
+A new setting, **`maxArtifactBytes`** (default 200 KB, validated 1 KB–2 MB), is wired through the four
+places a limit has to be declared: `TeamCitySettings`, `TeamCityRepository` (persist + clamp),
+`TeamCityModule.SettingsJson.cs` (`.kaeomod` validation) and `TeamCityModule.SettingsSchema.cs` (GUI).
 
-Constraints that hold for all of the above: modules reference only `Kaeo LLM Proxy Core`; nothing is
-registered unless the operator installs the module; every load and call path degrades to a readable
-string rather than throwing; `docs/copilot-instructions.md` §8 is updated for any contract change.
+### Design calls worth knowing
+
+- **A partial log is evidence; a partial JSON document is not.** `GetLogAsync` and the artifact read
+  report truncation and hand back what they got. JSON reads still throw when oversized — a
+  half-parsed configuration would be worse than an error.
+- **`maxLogBytes` now means "most of any one log the module reads", not "the largest tail".** The
+  network work is bounded exactly as before; only the failure mode changed from throwing to reporting.
+  The GUI hint was reworded to match.
+- **Blank lines are dropped in tail mode only.** In a window or a search the line order *is* the
+  contract, so blanks are kept and the heading counts what is actually shown.
+- **Artifact paths are normalised and guarded**: backslashes become `/`, empty segments collapse, any
+  `..` segment is refused before a request is made, and each segment is escaped independently.
+- **Binary artifact content is detected and refused**, not dumped into the model's context.
+- Both new read paths reuse `FrameUntrustedContent`, which wraps untrusted server output in a random
+  GUID-delimited block with an explicit anti-prompt-injection notice.
+
+### Still open
+
+- Listing a build's agent requirements (a one-field addition to the `ci_config` projection).
+- Log-tree / flow-node selection, and searching across builds rather than inside one log.

@@ -431,16 +431,219 @@ internal sealed partial class TeamCityTools
                 : $"{buildTypeId} now publishes: {paths.Replace("\n", ", ").Trim()}";
         }, DisabledMessage);
 
+    [McpServerTool(Name = "ci_update"), Description(
+        "Changes something that already exists on TeamCity without recreating it: a project, a build "
+        + "configuration, a VCS root, a VCS root entry, a build step or a trigger. Only the fields you "
+        + "pass are touched, so this is safe to use on a configuration you did not create. Use ci_config "
+        + "or ci_projects first to get the ids. Disabled unless \"Allow changing configuration\" is "
+        + "switched on in the module settings.")]
+    public Task<string> UpdateAsync(
+        [Description("What to change: \"project\", \"build\", \"vcsRoot\", \"vcsRootEntry\", \"step\" or \"trigger\".")]
+        string kind,
+        [Description("Id of the thing to change. For a step, trigger or VCS root entry this is the "
+            + "sub-resource id shown by ci_config, e.g. RUNNER_12.")]
+        string id,
+        [Description("Build the step, trigger or VCS root entry belongs to (name or build type id). "
+            + "Required for those kinds.")]
+        string? build = null,
+        [Description("New display name. Optional.")]
+        string? name = null,
+        [Description("New description. Pass an empty string to clear it. Optional.")]
+        string? description = null,
+        [Description("New parent project id, for kind \"project\" only. Optional.")]
+        string? parent = null,
+        [Description("Pause or resume the build, for kind \"build\" only. Optional.")]
+        bool? paused = null,
+        [Description("Enable or disable a step or trigger. Optional.")]
+        bool? enabled = null,
+        [Description("Replacement shell command, for a command-line step (kind \"step\") only. Optional.")]
+        string? command = null,
+        [Description("New checkout rules, for kind \"vcsRootEntry\" only. Optional.")]
+        string? checkoutRules = null,
+        [Description("Settings to create or change, as name=value entries. For kind \"build\" these are "
+            + "build settings such as cleanCheckout=true; for other kinds they are the entity's own "
+            + "properties, such as vcsRepositoryUrl. Optional.")]
+        string[]? property = null,
+        [Description("Names to remove, one per entry. Same meaning as property. Optional.")]
+        string[]? removeProperty = null,
+        CancellationToken cancellationToken = default)
+        => RunAsync(async (settings, client) =>
+        {
+            if (!settings.ProvisioningToolEnabled) return ProvisioningDisabledMessage;
+            if (string.IsNullOrWhiteSpace(id)) return "An id is required.";
+
+            string what = kind.Trim().ToLowerInvariant();
+            if (what is not ("project" or "build" or "vcsroot" or "vcsrootentry" or "step" or "trigger"))
+                return $"'{kind}' is not something this tool can change. Use \"project\", \"build\", "
+                    + "\"vcsRoot\", \"vcsRootEntry\", \"step\" or \"trigger\".";
+
+            bool needsBuild = what is "step" or "trigger" or "vcsrootentry";
+            if (needsBuild && string.IsNullOrWhiteSpace(build))
+                return $"kind \"{kind.Trim()}\" needs the build the {what} belongs to.";
+
+            bool anyChange = name is not null || description is not null || parent is not null
+                || paused is not null || enabled is not null || command is not null
+                || checkoutRules is not null || property is { Length: > 0 } || removeProperty is { Length: > 0 };
+            if (!anyChange)
+                return "Nothing to change. Pass at least one of name, description, parent, paused, "
+                    + "enabled, command, checkoutRules, property or removeProperty.";
+
+            // Reject a field that belongs to a different kind rather than silently ignoring it; a
+            // caller that thinks it paused a build and did not is worse off than one told no.
+            if (parent is not null && what != "project")
+                return "parent only applies to kind \"project\".";
+            if (paused is not null && what != "build")
+                return "paused only applies to kind \"build\". A step or trigger uses enabled.";
+            if (enabled is not null && what is not ("step" or "trigger"))
+                return "enabled only applies to kinds \"step\" and \"trigger\". A build configuration uses paused.";
+            if (command is not null && what != "step") return "command only applies to kind \"step\".";
+            if (description is not null && what is ("step" or "trigger"))
+                return $"A {what} has no description. Rename it with name instead.";
+            if (checkoutRules is not null && what != "vcsrootentry")
+                return "checkoutRules only applies to kind \"vcsRootEntry\".";
+            if (what == "vcsrootentry" && (name is not null || description is not null
+                    || property is { Length: > 0 } || removeProperty is { Length: > 0 }))
+                return "A VCS root entry only carries checkoutRules. Change the root itself with kind \"vcsRoot\".";
+
+            IReadOnlyList<KeyValuePair<string, string>> set;
+            IReadOnlyList<string> remove;
+            try
+            {
+                set = TeamCityProvisioner.ParseParameters(property);
+                remove = (removeProperty ?? Array.Empty<string>())
+                    .Where(entry => !string.IsNullOrWhiteSpace(entry))
+                    .Select(entry => entry.Trim())
+                    .ToArray();
+            }
+            catch (TeamCityException ex)
+            {
+                return ex.Message;
+            }
+
+            string trimmedId = id.Trim();
+            string? renamed = string.IsNullOrWhiteSpace(name) ? null : name!.Trim();
+            TeamCityProvisioner provisioner = new(client);
+
+            // A build's "properties" are its settings, addressed one at a time, rather than the
+            // properties array carried by every other entity.
+            if (what == "build")
+            {
+                string? buildTypeId = _service.ResolveBuildType(settings, trimmedId, out string resolveError);
+                if (buildTypeId is null) return resolveError;
+
+                if (renamed is not null || description is not null || paused is not null)
+                {
+                    await provisioner.UpdateBuildTypeAsync(
+                        buildTypeId!, renamed, description, paused, cancellationToken).ConfigureAwait(false);
+                }
+
+                foreach (KeyValuePair<string, string> entry in set)
+                {
+                    await provisioner.SetSettingAsync(
+                        buildTypeId!, entry.Key, entry.Value, cancellationToken).ConfigureAwait(false);
+                }
+
+                foreach (string entry in remove)
+                {
+                    await provisioner.RemoveSettingAsync(buildTypeId!, entry, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+
+                return DescribeChange($"the build configuration {buildTypeId}", renamed, description, null,
+                    paused, null, set, remove);
+            }
+
+            string? parentBuild = null;
+            if (needsBuild)
+            {
+                parentBuild = _service.ResolveBuildType(settings, build!, out string buildError);
+                if (parentBuild is null) return buildError;
+            }
+
+            switch (what)
+            {
+                case "project":
+                    await provisioner.UpdateProjectAsync(
+                        trimmedId, renamed, description, parent, cancellationToken).ConfigureAwait(false);
+                    return DescribeChange($"the project {trimmedId}", renamed, description, parent,
+                        null, null, set, remove);
+
+                case "vcsroot":
+                    await provisioner.UpdateVcsRootAsync(
+                        trimmedId, renamed, description, set, remove, cancellationToken).ConfigureAwait(false);
+                    return DescribeChange($"the VCS root {trimmedId}", renamed, description, null,
+                        null, null, set, remove);
+
+                case "vcsrootentry":
+                    await provisioner.UpdateVcsRootEntryAsync(
+                        parentBuild!, trimmedId, checkoutRules, cancellationToken).ConfigureAwait(false);
+                    return string.IsNullOrWhiteSpace(checkoutRules)
+                        ? $"Cleared the checkout rules of the VCS root entry {trimmedId} on {parentBuild}."
+                        : $"Set the checkout rules of the VCS root entry {trimmedId} on {parentBuild} to '{checkoutRules.Trim()}'.";
+
+                case "step":
+                    await provisioner.UpdateStepAsync(
+                        parentBuild!, trimmedId, renamed, enabled, command, set, remove, cancellationToken)
+                        .ConfigureAwait(false);
+                    return DescribeChange($"the step {trimmedId} on {parentBuild}", renamed, null, null,
+                        null, enabled, set, remove) + (command is null ? string.Empty : " Its command was replaced.");
+
+                case "trigger":
+                    await provisioner.UpdateTriggerAsync(
+                        parentBuild!, trimmedId, renamed, enabled, set, remove, cancellationToken)
+                        .ConfigureAwait(false);
+                    return DescribeChange($"the trigger {trimmedId} on {parentBuild}", renamed, null, null,
+                        null, enabled, set, remove);
+
+                default:
+                    return $"'{kind}' is not something this tool can change.";
+            }
+        }, DisabledMessage);
+
+    /// <summary>
+    /// Says which parts of an update actually moved, so the caller does not have to remember what it
+    /// asked for or re-read the entity to confirm it.
+    /// </summary>
+    private static string DescribeChange(
+        string subject,
+        string? name,
+        string? description,
+        string? parent,
+        bool? paused,
+        bool? enabled,
+        IReadOnlyList<KeyValuePair<string, string>> set,
+        IReadOnlyList<string> remove)
+    {
+        List<string> changed = [];
+        if (name is not null) changed.Add($"name → {name}");
+        if (description is not null) changed.Add(description.Length == 0 ? "description cleared" : "description");
+        if (parent is not null) changed.Add($"parent → {parent}");
+        if (paused is not null) changed.Add(paused.Value ? "paused" : "resumed");
+        if (enabled is not null) changed.Add(enabled.Value ? "enabled" : "disabled");
+        foreach (KeyValuePair<string, string> entry in set) changed.Add($"{entry.Key}={entry.Value}");
+        foreach (string entry in remove) changed.Add($"{entry} removed");
+
+        return changed.Count == 0
+            ? $"Nothing on {subject} needed changing."
+            : $"Updated {subject}: " + string.Join("; ", changed) + ".";
+    }
+
     [McpServerTool(Name = "ci_delete"), Description(
-        "Deletes TeamCity configuration: a project, a build configuration, a VCS root, or one step or "
-        + "trigger of a build configuration. Permanent and irreversible — confirm the id with ci_config "
-        + "or ci_projects first. Deleting a project removes everything inside it. Disabled unless "
+        "Deletes TeamCity configuration: a project, a build configuration, a VCS root, a VCS root "
+        + "attachment, one step, trigger, setting or agent requirement of a build configuration, or a "
+        + "single build setting. Permanent and irreversible — confirm the id with ci_config or "
+        + "ci_projects first. Deleting a project removes everything inside it. Disabled unless "
         + "\"Allow changing configuration\" is switched on in the module settings.")]
     public Task<string> DeleteAsync(
-        [Description("What to delete: \"project\", \"build\", \"vcsRoot\", \"step\" or \"trigger\".")] string kind,
-        [Description("Id to delete. For a step or trigger this is the sub-resource id shown by ci_config, e.g. RUNNER_12.")]
+        [Description("What to delete: \"project\", \"build\", \"vcsRoot\", \"vcsRootEntry\", \"step\", "
+            + "\"trigger\", \"requirement\" or \"setting\".")]
+        string kind,
+        [Description("Id to delete. For a step, trigger, VCS root entry or agent requirement this is the "
+            + "sub-resource id shown by ci_config, e.g. RUNNER_12. For kind \"setting\" it is the setting "
+            + "name, e.g. cleanCheckout.")]
         string id,
-        [Description("Build the step or trigger belongs to (name or build type id). Required for kind \"step\" and \"trigger\".")]
+        [Description("Build the thing belongs to (name or build type id). Required for kind \"step\", "
+            + "\"trigger\", \"vcsRootEntry\", \"requirement\" and \"setting\".")]
         string? build = null,
         CancellationToken cancellationToken = default)
         => RunAsync(async (settings, client) =>
@@ -467,24 +670,47 @@ internal sealed partial class TeamCityTools
 
                 case "step":
                 case "trigger":
+                case "vcsrootentry":
+                case "requirement":
+                case "setting":
                 {
                     if (string.IsNullOrWhiteSpace(build))
-                        return $"kind \"{what}\" needs the build the {what} belongs to.";
+                        return $"kind \"{kind.Trim()}\" needs the build the {what} belongs to.";
 
                     string? buildTypeId = _service.ResolveBuildType(settings, build, out string resolveError);
                     if (buildTypeId is null) return resolveError;
 
-                    if (what == "step")
-                        await provisioner.RemoveStepAsync(buildTypeId!, id.Trim(), cancellationToken).ConfigureAwait(false);
-                    else
-                        await provisioner.RemoveTriggerAsync(buildTypeId!, id.Trim(), cancellationToken).ConfigureAwait(false);
+                    switch (what)
+                    {
+                        case "step":
+                            await provisioner.RemoveStepAsync(buildTypeId!, id.Trim(), cancellationToken)
+                                .ConfigureAwait(false);
+                            break;
+                        case "trigger":
+                            await provisioner.RemoveTriggerAsync(buildTypeId!, id.Trim(), cancellationToken)
+                                .ConfigureAwait(false);
+                            break;
+                        case "vcsrootentry":
+                            await provisioner.DetachVcsRootAsync(buildTypeId!, id.Trim(), cancellationToken)
+                                .ConfigureAwait(false);
+                            return $"Detached the VCS root entry {id.Trim()} from {buildTypeId}. "
+                                + "The VCS root itself still exists.";
+                        case "requirement":
+                            await provisioner.RemoveAgentRequirementAsync(buildTypeId!, id.Trim(), cancellationToken)
+                                .ConfigureAwait(false);
+                            return $"Removed the agent requirement {id.Trim()} from {buildTypeId}.";
+                        default:
+                            await provisioner.RemoveSettingAsync(buildTypeId!, id.Trim(), cancellationToken)
+                                .ConfigureAwait(false);
+                            return $"Removed the setting '{id.Trim()}' from {buildTypeId}.";
+                    }
 
                     return $"Deleted the {what} {id.Trim()} from {buildTypeId}.";
                 }
 
                 default:
                     return $"'{kind}' is not something this tool can delete. Use \"project\", \"build\", "
-                        + "\"vcsRoot\", \"step\" or \"trigger\".";
+                        + "\"vcsRoot\", \"vcsRootEntry\", \"step\", \"trigger\", \"requirement\" or \"setting\".";
             }
         }, DisabledMessage);
 }

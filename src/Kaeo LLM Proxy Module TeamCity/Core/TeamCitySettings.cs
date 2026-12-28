@@ -51,6 +51,13 @@ public sealed class TeamCitySettings
     public int LogTailLines { get; set; } = 500;
 
     /// <summary>
+    /// Hard ceiling on the bytes of a single artifact file <c>ci_artifacts</c> will read. Artifact
+    /// content is arbitrary build output, so it is capped independently of the log limit — a build
+    /// that publishes a whole database as an artifact must not be able to pull it into a response.
+    /// </summary>
+    public int MaxArtifactBytes { get; set; } = 200_000;
+
+    /// <summary>
     /// Build types the module is allowed to talk about. Empty means every build in <see cref="Project"/>.
     /// Held in its own table and added to the settings document explicitly, so it is never written
     /// by the scalar save path.

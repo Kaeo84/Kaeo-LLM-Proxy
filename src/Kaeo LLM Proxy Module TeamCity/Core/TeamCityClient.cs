@@ -26,8 +26,9 @@ public sealed class TeamCityException : Exception
 /// replayed to a host the operator never configured.</item>
 /// <item>Every path and query value is percent-encoded, so a build name or branch cannot break out
 /// of the path it belongs to.</item>
-/// <item>Response bodies are capped while streaming; an over-long response is an error, not a
-/// truncated success.</item>
+/// <item>Response bodies are capped while streaming. Structured responses are an error when they
+/// exceed the cap; build logs and artifact files are read up to the cap and the shortfall is
+/// reported, because a partial log is still evidence while a partial JSON document is not.</item>
 /// <item>The token appears only in a header. It is never interpolated into a URL or a message.</item>
 /// </list>
 /// </remarks>
@@ -46,6 +47,9 @@ public sealed class TeamCityClient : IDisposable
         "build(id,state,status,running,cancelled,branchName,startDate,waitingReason(text),"
         + "buildType(id,name,projectName))";
 
+    internal const string ArtifactEntryFields =
+        "entry(name,version,size,type,modificationTime)";
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -55,6 +59,7 @@ public sealed class TeamCityClient : IDisposable
     private readonly HttpClient _http;
     private readonly Uri _base;
     private readonly int _maxLogBytes;
+    private readonly int _maxArtifactBytes;
 
     public TeamCityClient(TeamCitySettings settings, string token, HttpMessageHandler? handler = null)
     {
@@ -62,6 +67,7 @@ public sealed class TeamCityClient : IDisposable
 
         _base = ValidateBase(settings.ServerUrl);
         _maxLogBytes = settings.MaxLogBytes;
+        _maxArtifactBytes = Math.Clamp(settings.MaxArtifactBytes, 1_000, 5_000_000);
 
         HttpClient http = handler is null ? new HttpClient(CreateHandler()) : new HttpClient(handler);
         http.Timeout = TimeSpan.FromSeconds(Math.Clamp(settings.TimeoutSeconds, 5, 300));
@@ -215,10 +221,19 @@ public sealed class TeamCityClient : IDisposable
     }
 
     /// <summary>
-    /// Fetches the tail of a build log. TeamCity serves the whole log, which on a real build is
-    /// megabytes, so the response is streamed and abandoned as soon as the configured cap is passed.
+    /// Reads part of a build log. TeamCity serves the whole log, which on a real build is
+    /// megabytes, so the response is streamed and the read stops once the configured byte budget
+    /// is spent. Running out of budget is reported in the result rather than thrown: a model
+    /// asking about a long build is better served by the part it can act on, plus an honest
+    /// statement of what was skipped, than by an exception that names no lines at all.
     /// </summary>
-    public async Task<string> GetLogTailAsync(long buildId, CancellationToken cancellationToken)
+    /// <param name="startLine">1-based first line of a window; zero means no lower bound.</param>
+    /// <param name="endLine">1-based last line of a window, inclusive; zero means no upper bound.</param>
+    /// <param name="search">Case-insensitive substring; when set, only matching lines are returned.</param>
+    /// <param name="tailLines">Trailing lines to keep when neither a window nor a search is given.</param>
+    public async Task<TeamCityLogRead> GetLogAsync(
+        long buildId, int startLine, int endLine, string? search, int tailLines,
+        CancellationToken cancellationToken)
     {
         using HttpResponseMessage response = await SendAsync(
             HttpMethod.Get, $"builds/id:{buildId}/log", null, null, HttpCompletionOption.ResponseHeadersRead,
@@ -226,37 +241,191 @@ public sealed class TeamCityClient : IDisposable
 
         await EnsureSuccessAsync(response, $"log for build {buildId}", cancellationToken).ConfigureAwait(false);
 
-        if (response.Content.Headers.ContentLength > _maxLogBytes)
-            throw new TeamCityException(
-                $"The log for build {buildId} is {response.Content.Headers.ContentLength.Value:N0} bytes, over the "
-                + $"{_maxLogBytes:N0} byte limit configured for this module.");
+        bool windowed = startLine > 0 || endLine > 0;
+        bool searching = !string.IsNullOrWhiteSpace(search);
+        long first = startLine > 0 ? startLine : 1;
+        long last = endLine > 0 ? Math.Max(endLine, first) : long.MaxValue;
+        int keep = Math.Max(1, tailLines);
+
+        List<string> selected = [];
+        Queue<string> tail = new();
+        long selectedChars = 0;
+        long tailChars = 0;
+        long scanned = 0;
+        long number = 0;
+        bool stoppedAtLimit = false;
+        bool outputTruncated = false;
 
         await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         using StreamReader reader = new(stream);
 
-        // Keep a sliding window of the last N lines rather than buffering the whole log.
-        Queue<string> window = new();
-        long total = 0;
+        // Adds a line to the selected output unless it would push past the byte budget.
+        bool Accept(string text)
+        {
+            if (selectedChars + text.Length + 1 > _maxLogBytes)
+            {
+                outputTruncated = true;
+                return false;
+            }
+
+            selected.Add(text);
+            selectedChars += text.Length + 1;
+            return true;
+        }
+
         string? line;
         while ((line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false)) is not null)
         {
-            total += line.Length + 1;
-            if (total > _maxLogBytes)
-                throw new TeamCityException(
-                    $"The log for build {buildId} exceeded the {_maxLogBytes:N0} byte limit configured for this module.");
+            scanned += line.Length + 1;
+            if (scanned > _maxLogBytes)
+            {
+                stoppedAtLimit = true;
+                break;
+            }
+            number++;
 
-            window.Enqueue(line);
-            while (window.Count > 0 && CountChars(window) > _maxLogBytes) window.Dequeue();
+            if (windowed)
+            {
+                if (number > last) break;
+                if (number >= first && !Accept(line)) break;
+            }
+            else if (searching)
+            {
+                if (line.Contains(search!, StringComparison.OrdinalIgnoreCase) && !Accept(line)) break;
+            }
+            else
+            {
+                // Sliding window: keep the last N lines rather than buffering the whole log.
+                tail.Enqueue(line);
+                tailChars += line.Length + 1;
+                while (tail.Count > keep && tail.Count > 1) tailChars -= tail.Dequeue().Length + 1;
+                if (tailChars > _maxLogBytes)
+                {
+                    outputTruncated = true;
+                    while (tailChars > _maxLogBytes && tail.Count > 1) tailChars -= tail.Dequeue().Length + 1;
+                }
+            }
         }
 
-        return string.Join(Environment.NewLine, window);
+        IReadOnlyList<string> lines = windowed || searching ? selected : [.. tail];
+        return new TeamCityLogRead(lines, number, stoppedAtLimit, outputTruncated);
     }
 
-    private static long CountChars(Queue<string> lines)
+    // ── Artifacts ────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Lists the artifacts a build published. A depth greater than one walks subdirectories
+    /// breadth-first, bounded by <paramref name="maxEntries"/>, so a build that publishes ten
+    /// thousand files cannot flood the response.
+    /// </summary>
+    public async Task<IReadOnlyList<TeamCityArtifactEntry>> GetArtifactEntriesAsync(
+        long buildId, string? path, int depth, int maxEntries, CancellationToken cancellationToken)
     {
-        long total = 0;
-        foreach (string line in lines) total += line.Length + 1;
-        return total;
+        int maxDepth = Math.Clamp(depth, 1, 5);
+        int cap = Math.Clamp(maxEntries, 1, 1_000);
+
+        List<TeamCityArtifactEntry> found = [];
+        Queue<string> pending = new();
+        pending.Enqueue(NormalizeArtifactPath(path));
+        int level = 0;
+
+        while (pending.Count > 0 && level < maxDepth)
+        {
+            int breadth = pending.Count;
+            for (int i = 0; i < breadth && found.Count < cap; i++)
+            {
+                string directory = pending.Dequeue();
+                foreach (TeamCityArtifactEntry entry in
+                         await GetArtifactDirectoryAsync(buildId, directory, cancellationToken).ConfigureAwait(false))
+                {
+                    entry.Path = directory.Length == 0 ? entry.Name : directory + "/" + entry.Name;
+                    found.Add(entry);
+                    if (entry.IsDirectory && level + 1 < maxDepth) pending.Enqueue(entry.Path);
+                    if (found.Count >= cap) break;
+                }
+            }
+
+            level++;
+        }
+
+        return found;
+    }
+
+    /// <summary>
+    /// Reads the start of one artifact file. The read stops at the configured byte budget and says
+    /// so instead of failing, because the first part of an application log is usually the part that
+    /// explains the failure.
+    /// </summary>
+    public async Task<TeamCityArtifactContent> GetArtifactContentAsync(
+        long buildId, string path, CancellationToken cancellationToken)
+    {
+        string normalized = NormalizeArtifactPath(path);
+        if (normalized.Length == 0)
+            throw new TeamCityException("No artifact file was named. Give the path shown by a listing.");
+
+        // Each segment is encoded on its own so a caller cannot escape the build's artifact tree,
+        // while the separators between them stay intact.
+        string encoded = string.Join('/', normalized
+            .Split('/', StringSplitOptions.RemoveEmptyEntries)
+            .Select(segment => Encode(segment)));
+
+        using HttpResponseMessage response = await SendAsync(
+            HttpMethod.Get, $"builds/id:{buildId}/artifacts/content/{encoded}", null, null,
+            HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+
+        await EnsureSuccessAsync(response, $"artifact '{normalized}' of build {buildId}", cancellationToken)
+            .ConfigureAwait(false);
+
+        await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+
+        // One byte more than the budget, so "exactly full" and "there is more" are distinguishable.
+        byte[] buffer = new byte[_maxArtifactBytes + 1];
+        int total = 0;
+        int read;
+        while (total < buffer.Length
+               && (read = await stream.ReadAsync(buffer.AsMemory(total, buffer.Length - total), cancellationToken)
+                   .ConfigureAwait(false)) > 0)
+        {
+            total += read;
+        }
+
+        bool truncated = total > _maxArtifactBytes || response.Content.Headers.ContentLength > _maxArtifactBytes;
+        int used = Math.Min(total, _maxArtifactBytes);
+        byte[] head = buffer.AsSpan(0, used).ToArray();
+
+        // A NUL byte in the first block means this is not text; dumping it would be noise at best.
+        if (head.Contains((byte)0))
+            return new TeamCityArtifactContent(string.Empty, used, truncated, true);
+
+        return new TeamCityArtifactContent(Encoding.UTF8.GetString(head), used, truncated, false);
+    }
+
+    private async Task<IReadOnlyList<TeamCityArtifactEntry>> GetArtifactDirectoryAsync(
+        long buildId, string path, CancellationToken cancellationToken)
+    {
+        string query = $"fields={Encode(ArtifactEntryFields)}";
+        if (path.Length > 0) query = $"path={Encode(path)}&{query}";
+
+        using JsonDocument doc = await GetJsonAsync(
+            $"builds/id:{buildId}/artifacts/entries", query, 1_000_000, cancellationToken).ConfigureAwait(false);
+
+        TeamCityArtifactEntryList? list = doc.RootElement.Deserialize<TeamCityArtifactEntryList>(JsonOptions);
+        return list?.Entries ?? [];
+    }
+
+    /// <summary>
+    /// Normalises a caller-supplied artifact path and rejects traversal, so the worst a caller can
+    /// address is a path inside the build's own artifact directory.
+    /// </summary>
+    internal static string NormalizeArtifactPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return string.Empty;
+
+        string[] segments = path.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (Array.IndexOf(segments, "..") >= 0)
+            throw new TeamCityException("Artifact paths must stay inside the build's artifact directory.");
+
+        return string.Join('/', segments);
     }
 
     /// <summary>

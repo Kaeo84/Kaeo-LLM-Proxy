@@ -25,6 +25,7 @@ public sealed class TeamCityRepository
     private const string MaxWaitKey = "maxWaitSeconds";
     private const string MaxLogBytesKey = "maxLogBytes";
     private const string LogTailLinesKey = "logTailLines";
+    private const string MaxArtifactBytesKey = "maxArtifactBytes";
 
     private readonly IModuleDatabase _database;
 
@@ -50,6 +51,7 @@ public sealed class TeamCityRepository
             MaxWaitSeconds = Math.Clamp(ReadInt(values, MaxWaitKey, 900), 30, 3600),
             MaxLogBytes = Math.Clamp(ReadInt(values, MaxLogBytesKey, 200_000), 10_000, 2_000_000),
             LogTailLines = Math.Clamp(ReadInt(values, LogTailLinesKey, 500), 50, 5_000),
+            MaxArtifactBytes = Math.Clamp(ReadInt(values, MaxArtifactBytesKey, 200_000), 1_000, 2_000_000),
             BuildTypes = [.. LoadBuildTypes()],
         };
     }
@@ -69,6 +71,7 @@ public sealed class TeamCityRepository
             (MaxWaitKey, settings.MaxWaitSeconds.ToString()),
             (MaxLogBytesKey, settings.MaxLogBytes.ToString()),
             (LogTailLinesKey, settings.LogTailLines.ToString()),
+            (MaxArtifactBytesKey, settings.MaxArtifactBytes.ToString()),
         ];
 
         // One transaction so a failure cannot leave half a configuration (e.g. a new server URL

@@ -190,8 +190,19 @@ public sealed class TeamCityService
         TeamCityClient client, string project, CancellationToken cancellationToken)
         => client.GetQueueAsync(project, cancellationToken);
 
-    public Task<string> GetLogTailAsync(TeamCityClient client, long buildId, CancellationToken cancellationToken)
-        => client.GetLogTailAsync(buildId, cancellationToken);
+    public Task<TeamCityLogRead> GetLogAsync(
+        TeamCityClient client, long buildId, int startLine, int endLine, string? search, int tailLines,
+        CancellationToken cancellationToken)
+        => client.GetLogAsync(buildId, startLine, endLine, search, tailLines, cancellationToken);
+
+    public Task<IReadOnlyList<TeamCityArtifactEntry>> GetArtifactsAsync(
+        TeamCityClient client, long buildId, string? path, int depth, int maxEntries,
+        CancellationToken cancellationToken)
+        => client.GetArtifactEntriesAsync(buildId, path, depth, maxEntries, cancellationToken);
+
+    public Task<TeamCityArtifactContent> GetArtifactContentAsync(
+        TeamCityClient client, long buildId, string path, CancellationToken cancellationToken)
+        => client.GetArtifactContentAsync(buildId, path, cancellationToken);
 
     public Task<long> TriggerAsync(
         TeamCityClient client, string buildTypeId, string? comment,

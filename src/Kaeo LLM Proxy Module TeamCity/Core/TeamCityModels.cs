@@ -118,6 +118,13 @@ public sealed class TeamCityBuildList
     public List<TeamCityBuild> Builds { get; set; } = [];
 }
 
+/// <summary>Envelope for an artifact entry collection.</summary>
+public sealed class TeamCityArtifactEntryList
+{
+    [JsonPropertyName("entry")]
+    public List<TeamCityArtifactEntry> Entries { get; set; } = [];
+}
+
 /// <summary>Envelope for the build queue collection.</summary>
 public sealed class TeamCityQueueList
 {
@@ -227,6 +234,91 @@ public static class TeamCityResultMapper
         return TeamCityResult.Unknown;
     }
 }
+
+/// <summary>
+/// One node in a build's artifact tree. TeamCity reports files and directories with the same
+/// shape, so <see cref="IsDirectory"/> is what tells a caller whether to descend.
+/// </summary>
+public sealed class TeamCityArtifactEntry
+{
+    private string _path = string.Empty;
+
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = string.Empty;
+
+    [JsonPropertyName("version")]
+    public string? Version { get; set; }
+
+    [JsonPropertyName("size")]
+    public long Size { get; set; }
+
+    [JsonPropertyName("type")]
+    public string? Type { get; set; }
+
+    [JsonPropertyName("modificationTime")]
+    public string? ModificationTime { get; set; }
+
+    /// <summary>True for a folder; TeamCity marks these <c>DIR</c> rather than omitting the type.</summary>
+    [JsonIgnore]
+    public bool IsDirectory => string.Equals(Type, "DIR", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Path relative to the artifact root. The server only reports <see cref="Name"/>, so a
+    /// recursive listing fills this in; a single-directory listing leaves it equal to the name.
+    /// </summary>
+    [JsonIgnore]
+    public string Path
+    {
+        get => string.IsNullOrWhiteSpace(_path) ? Name : _path;
+        set => _path = value;
+    }
+
+    /// <summary>Human-readable size. A directory has no meaningful size of its own.</summary>
+    [JsonIgnore]
+    public string DescribedSize => IsDirectory ? "dir" : FormatBytes(Size);
+
+    /// <summary>Renders a byte count with a binary unit suffix, for tool output.</summary>
+    internal static string FormatBytes(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+
+        string[] units = ["KB", "MB", "GB", "TB"];
+        double value = bytes;
+        int unit = -1;
+        while (value >= 1024 && unit < units.Length - 1)
+        {
+            value /= 1024;
+            unit++;
+        }
+
+        return FormattableString.Invariant($"{value:0.#} {units[unit]}");
+    }
+}
+
+/// <summary>
+/// One read of a build log. The module reads at most the configured byte budget of any log, so a
+/// caller needs to know not just which lines it got back but how much of the log was actually seen
+/// and whether more of it exists beyond that.
+/// </summary>
+/// <param name="Lines">The lines the caller asked for, in order.</param>
+/// <param name="LinesScanned">Lines read from the stream before the read stopped.</param>
+/// <param name="StoppedAtByteLimit">True when the configured byte budget cut the read short.</param>
+/// <param name="OutputTruncated">True when the returned lines were themselves cut to fit the budget.</param>
+public sealed record TeamCityLogRead(
+    IReadOnlyList<string> Lines,
+    long LinesScanned,
+    bool StoppedAtByteLimit,
+    bool OutputTruncated);
+
+/// <summary>
+/// The start of one artifact file. Artifact content is whatever the build chose to publish, so it
+/// is capped, and a file that turns out to be binary is reported as such rather than dumped.
+/// </summary>
+public sealed record TeamCityArtifactContent(
+    string Text,
+    long BytesRead,
+    bool Truncated,
+    bool IsBinary);
 
 /// <summary>
 /// Parser for TeamCity's REST timestamps (<c>yyyyMMdd'T'HHmmss'+'0000</c>).

@@ -30,16 +30,17 @@ public sealed partial class TeamCityModule : IModuleSettingsSchema
 
             Group("Tools",
                 Bool("statusToolEnabled", "Status tools",
-                    "Expose ci_status, ci_builds, ci_build, ci_wait, ci_queue and ci_log."),
+                    "Expose ci_status, ci_builds, ci_build, ci_wait, ci_queue, ci_log and "
+                    + "ci_artifacts."),
                 Bool("triggerToolEnabled", "Allow triggering builds",
                     "Expose ci_trigger. Off by default: starting a build changes shared "
                     + "infrastructure, so it is opt-in."),
                 Bool("provisioningToolEnabled", "Allow changing configuration",
-                    "Expose ci_provision, ci_project_create, ci_vcs_root_create, ci_step_add, "
-                    + "ci_parameter_set, ci_trigger_add, ci_artifacts_set and ci_delete. Off by "
-                    + "default: these create and edit projects and build settings on the server, "
-                    + "which is a wider footprint than running a build. ci_projects and ci_config "
-                    + "stay read-only and follow the status tools.")),
+                    "Expose ci_provision, ci_project_create, ci_update, ci_vcs_root_create, "
+                    + "ci_step_add, ci_parameter_set, ci_trigger_add, ci_artifacts_set and "
+                    + "ci_delete. Off by default: these create and edit projects and build settings "
+                    + "on the server, which is a wider footprint than running a build. ci_projects "
+                    + "and ci_config stay read-only and follow the status tools.")),
 
             Group("Limits",
                 Int("timeoutSeconds", "Request timeout (seconds)", 5, 300,
@@ -47,10 +48,13 @@ public sealed partial class TeamCityModule : IModuleSettingsSchema
                 Int("maxWaitSeconds", "Maximum wait (seconds)", 30, 3600,
                     "Longest ci_wait may block, whatever the caller asks for."),
                 Int("logTailLines", "Log tail (lines)", 50, 5000,
-                    "Trailing log lines ci_log returns before the byte cap applies."),
-                Int("maxLogBytes", "Maximum log size (bytes)", 10_000, 2_000_000,
-                    "Largest log ci_log will read. A build whose log is bigger is reported as an "
-                    + "error rather than silently truncated.")),
+                    "Trailing log lines ci_log returns when the caller does not ask for a window."),
+                Int("maxLogBytes", "Maximum log read (bytes)", 10_000, 2_000_000,
+                    "Most of any one build log ci_log reads. A longer log is cut short and the "
+                    + "response says so; it is not an error."),
+                Int("maxArtifactBytes", "Maximum artifact read (bytes)", 1_000, 2_000_000,
+                    "Most of any one artifact file ci_artifacts returns. Application logs published "
+                    + "as artifacts are cut short at this size and the response says so.")),
 
             Group("Builds",
                 Records("buildTypes", "Known build types", "name",

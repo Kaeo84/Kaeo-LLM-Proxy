@@ -365,7 +365,217 @@ public sealed class TeamCityProvisioner
             .ConfigureAwait(false);
     }
 
-    // ── Deletion ─────────────────────────────────────────────────────────────
+    // ── Updates ──────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Reads an entity, applies <paramref name="edit"/> to what the server reported, and PUTs the
+    /// whole thing back. TeamCity's PUT replaces the resource rather than patching it, so every
+    /// field the caller did not mention has to be sent back unchanged or it would be lost.
+    /// </summary>
+    private async Task ApplyEditAsync(
+        string path, string fields, string what, Action<JsonObject> edit, CancellationToken cancellationToken)
+    {
+        string json = await _client.ReadAsync(
+            path, $"fields={TeamCityClient.Encode(fields)}", ConfigMaxBytes, cancellationToken)
+            .ConfigureAwait(false);
+
+        JsonObject entity;
+        try
+        {
+            entity = JsonNode.Parse(json) as JsonObject
+                ?? throw new TeamCityException($"TeamCity returned an unreadable definition for {what}.");
+        }
+        catch (JsonException)
+        {
+            throw new TeamCityException($"TeamCity returned something that is not JSON for {what}.");
+        }
+
+        edit(entity);
+
+        await _client.PutAsync(path, entity.ToJsonString(WriteOptions), $"updating {what}", cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Renames, re-describes or re-parents a project. Only the fields the caller named are touched.
+    /// </summary>
+    public Task UpdateProjectAsync(
+        string projectId, string? name, string? description, string? parentProject,
+        CancellationToken cancellationToken)
+        => ApplyEditAsync(
+            $"projects/id:{TeamCityClient.Encode(projectId)}",
+            "project(id,name,description,parentProject(id))",
+            $"the project '{projectId}'",
+            entity =>
+            {
+                if (name is not null) entity["name"] = name;
+                if (description is not null) entity["description"] = description;
+                if (!string.IsNullOrWhiteSpace(parentProject))
+                    entity["parentProject"] = new JsonObject { ["id"] = parentProject };
+            },
+            cancellationToken);
+
+    /// <summary>Renames, re-describes or pauses a build configuration.</summary>
+    public Task UpdateBuildTypeAsync(
+        string buildTypeId, string? name, string? description, bool? paused,
+        CancellationToken cancellationToken)
+        => ApplyEditAsync(
+            $"buildTypes/id:{TeamCityClient.Encode(buildTypeId)}",
+            "buildType(id,name,description,paused,project(id))",
+            $"the build configuration '{buildTypeId}'",
+            entity =>
+            {
+                if (name is not null) entity["name"] = name;
+                if (description is not null) entity["description"] = description;
+                if (paused is not null) entity["paused"] = paused.Value;
+            },
+            cancellationToken);
+
+    /// <summary>Changes a VCS root's name and properties, such as its URL or branch spec.</summary>
+    public Task UpdateVcsRootAsync(
+        string vcsRootId, string? name, string? description,
+        IReadOnlyList<KeyValuePair<string, string>> properties, IReadOnlyList<string> removeProperties,
+        CancellationToken cancellationToken)
+        => ApplyEditAsync(
+            $"vcs-roots/id:{TeamCityClient.Encode(vcsRootId)}",
+            "vcsRoot(id,name,description,properties(property(name,value)))",
+            $"the VCS root '{vcsRootId}'",
+            entity =>
+            {
+                if (name is not null) entity["name"] = name;
+                if (description is not null) entity["description"] = description;
+                MergeProperties(entity, properties, removeProperties);
+            },
+            cancellationToken);
+
+    /// <summary>Changes how a VCS root is checked out by one build configuration.</summary>
+    public Task UpdateVcsRootEntryAsync(
+        string buildTypeId, string entryId, string? checkoutRules, CancellationToken cancellationToken)
+        => ApplyEditAsync(
+            $"buildTypes/id:{TeamCityClient.Encode(buildTypeId)}/vcs-root-entries/{TeamCityClient.Encode(entryId)}",
+            "vcs-root-entry(id,checkout-rules,checkoutRulesMode,vcs-root(id))",
+            $"the VCS root entry '{entryId}'",
+            entity =>
+            {
+                if (checkoutRules is not null) entity["checkout-rules"] = checkoutRules;
+            },
+            cancellationToken);
+
+    /// <summary>Renames, enables or disables a build step, or replaces its command.</summary>
+    public Task UpdateStepAsync(
+        string buildTypeId, string stepId, string? name, bool? enabled, string? command,
+        IReadOnlyList<KeyValuePair<string, string>> properties, IReadOnlyList<string> removeProperties,
+        CancellationToken cancellationToken)
+        => ApplyEditAsync(
+            $"buildTypes/id:{TeamCityClient.Encode(buildTypeId)}/steps/{TeamCityClient.Encode(stepId)}",
+            "step(id,name,type,enabled,properties(property(name,value)))",
+            $"the step '{stepId}'",
+            entity =>
+            {
+                if (name is not null) entity["name"] = name;
+                if (enabled is not null) entity["enabled"] = enabled.Value;
+
+                List<KeyValuePair<string, string>> edits = new(properties);
+                if (command is not null)
+                {
+                    // The command-line runner runs an inline script when both of these are set,
+                    // which is the shape the module's own builds use.
+                    edits.Add(new("use.custom.script", "true"));
+                    edits.Add(new("script.content", command));
+                }
+
+                MergeProperties(entity, edits, removeProperties);
+            },
+            cancellationToken);
+
+    /// <summary>Renames, enables or disables a trigger, or changes its properties.</summary>
+    public Task UpdateTriggerAsync(
+        string buildTypeId, string triggerId, string? name, bool? enabled,
+        IReadOnlyList<KeyValuePair<string, string>> properties, IReadOnlyList<string> removeProperties,
+        CancellationToken cancellationToken)
+        => ApplyEditAsync(
+            $"buildTypes/id:{TeamCityClient.Encode(buildTypeId)}/triggers/{TeamCityClient.Encode(triggerId)}",
+            "trigger(id,name,type,disabled,properties(property(name,value)))",
+            $"the trigger '{triggerId}'",
+            entity =>
+            {
+                if (name is not null) entity["name"] = name;
+                // Triggers carry the inverse flag, so the caller's "enabled" has to be flipped.
+                if (enabled is not null) entity["disabled"] = !enabled.Value;
+                MergeProperties(entity, properties, removeProperties);
+            },
+            cancellationToken);
+
+    /// <summary>Removes a single build setting such as <c>buildNumberPattern</c>.</summary>
+    public Task RemoveSettingAsync(
+        string buildTypeId, string name, CancellationToken cancellationToken)
+        => _client.DeleteAsync(
+            $"buildTypes/id:{TeamCityClient.Encode(buildTypeId)}/settings/{TeamCityClient.Encode(name)}",
+            $"the setting '{name}'", cancellationToken);
+
+    /// <summary>Removes an agent requirement by the id shown by ci_config.</summary>
+    public Task RemoveAgentRequirementAsync(
+        string buildTypeId, string requirementId, CancellationToken cancellationToken)
+        => _client.DeleteAsync(
+            $"buildTypes/id:{TeamCityClient.Encode(buildTypeId)}/agent-requirements/{TeamCityClient.Encode(requirementId)}",
+            $"the agent requirement '{requirementId}'", cancellationToken);
+
+    /// <summary>
+    /// Detaches a VCS root from one build configuration. The root itself is left alone, so other
+    /// builds still using it are unaffected.
+    /// </summary>
+    public Task DetachVcsRootAsync(
+        string buildTypeId, string entryId, CancellationToken cancellationToken)
+        => _client.DeleteAsync(
+            $"buildTypes/id:{TeamCityClient.Encode(buildTypeId)}/vcs-root-entries/{TeamCityClient.Encode(entryId)}",
+            $"the VCS root entry '{entryId}'", cancellationToken);
+
+    /// <summary>
+    /// Applies name=value edits to a TeamCity <c>properties.property</c> array in place, creating
+    /// the array when the entity has none. Unmentioned entries are preserved.
+    /// </summary>
+    internal static void MergeProperties(
+        JsonObject entity,
+        IReadOnlyList<KeyValuePair<string, string>> set,
+        IReadOnlyList<string> remove)
+    {
+        JsonArray array = [];
+        if (entity["properties"] is JsonObject wrapper && wrapper["property"] is JsonArray existing)
+        {
+            foreach (JsonNode item in existing)
+            {
+                if (item is JsonObject entry) array.Add(entry.DeepClone());
+            }
+        }
+
+        foreach (string name in remove)
+        {
+            for (int i = array.Count - 1; i >= 0; i--)
+            {
+                if (string.Equals(NameOf(array[i]), name, StringComparison.Ordinal)) array.RemoveAt(i);
+            }
+        }
+
+        foreach ((string name, string value) in set)
+        {
+            JsonObject? match = array.OfType<JsonObject>()
+                .FirstOrDefault(entry => string.Equals(NameOf(entry), name, StringComparison.Ordinal));
+
+            if (match is not null) match["value"] = value;
+            else array.Add(new JsonObject { ["name"] = name, ["value"] = value });
+        }
+
+        entity["properties"] = new JsonObject { ["property"] = array };
+    }
+
+    /// <summary>Reads a node's string value without throwing when it holds something else.</summary>
+    private static string? NameOf(JsonNode? node)
+    {
+        JsonNode? name = node?["name"];
+        return name is not null && name.GetValueKind() == JsonValueKind.String ? name.GetValue<string>() : null;
+    }
+
+    // ── Deletion ──────────────────────────────────────────────────────────────
 
     public Task DeleteBuildTypeAsync(string buildTypeId, CancellationToken cancellationToken)
         => _client.DeleteAsync($"buildTypes/id:{TeamCityClient.Encode(buildTypeId)}",
