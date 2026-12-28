@@ -78,18 +78,31 @@ function Invoke-TcRest {
 		[string]$Accept = 'application/json',
 		[switch]$AllowNotFound
 	)
-	try {
-		$h = @{ Authorization = $headers.Authorization; Accept = $Accept }
-		if ($Body) {
-			return Invoke-RestMethod -Method $Method -Uri "$base$Path" -Headers $h -ContentType $ContentType -Body $Body
+	# The server occasionally drops a connection mid-response ("unexpected EOF or 0
+	# bytes from the transport stream"). Idempotent verbs are safe to retry; a POST
+	# create is not (a lost response may still have created the object), so it fails
+	# fast and the idempotent re-run picks the step back up.
+	$maxAttempts = if ($Method -eq 'Post') { 1 } else { 3 }
+	for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+		try {
+			$h = @{ Authorization = $headers.Authorization; Accept = $Accept }
+			if ($Body) {
+				return Invoke-RestMethod -Method $Method -Uri "$base$Path" -Headers $h -ContentType $ContentType -Body $Body
+			}
+			return Invoke-RestMethod -Method $Method -Uri "$base$Path" -Headers $h
 		}
-		return Invoke-RestMethod -Method $Method -Uri "$base$Path" -Headers $h
-	}
-	catch {
-		$code = $null
-		if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
-		if ($AllowNotFound -and $code -eq 404) { return $null }
-		throw
+		catch {
+			$code = $null
+			if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
+			if ($AllowNotFound -and $code -eq 404) { return $null }
+			# An HTTP status answer means the server saw the request; only transport
+			# failures (dropped stream, reset, timeout) are worth another attempt.
+			if (-not $_.Exception.Response -and $attempt -lt $maxAttempts) {
+				Start-Sleep -Seconds (2 * $attempt)
+				continue
+			}
+			throw
+		}
 	}
 }
 
