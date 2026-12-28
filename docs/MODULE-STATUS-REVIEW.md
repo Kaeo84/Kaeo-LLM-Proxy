@@ -117,7 +117,7 @@ describe a server it is not allowed to change.
 | 7 | **Kick off builds** | ✅ Present | `ci_trigger` (with parameter map), `ci_wait` for completion, `ci_queue` for the pending queue. |
 | 8 | **Pull back build logs** | ✅ Closed | `ci_log` returns a tail (default 400 lines), a `startLine`/`endLine` window, or every line matching `search`. Past the byte budget it now reports the shortfall and returns what it read instead of throwing. Log-tree / flow-node selection and cross-build search are still not exposed. |
 | 9 | **Pull back application logs** | ✅ Closed | New `ci_artifacts` tool lists a build's artifact tree (directories recurse, with sizes and modification times) and reads one file back as text, capped by the new `maxArtifactBytes` setting. Binary content is detected and refused rather than dumped. |
-| 10 | Agent requirements | ⚠️ Add and remove | `ci_provision runsOn` and `ci_provision kind=requirement` add; `ci_delete kind=requirement` removes. **Reading the list back is still not exposed** — `ci_config` shows settings, steps, triggers and features but not requirements. |
+| 10 | Agent requirements | ✅ Full CRUD | `ci_provision runsOn` and `ci_provision kind=requirement` add; `ci_delete kind=requirement` removes; `ci_config` already returns the list with each requirement's id, type and properties, so the id needed to remove one is always discoverable. |
 
 ### The two gaps that drove the work
 
@@ -157,7 +157,7 @@ module is the other way to reach it. **This assumption is still unconfirmed.**
 | 1 | New `ci_artifacts` tool: list a build's artifact files, and fetch one file's content (size-capped by a new `maxArtifactBytes` setting alongside `maxLogBytes`). The practical route to application logs. | Gap 9 | ✅ Done |
 | 2 | New `ci_update` tool covering project name/parent/description, build type name/description/paused, any build setting, VCS root `url`/`branchSpec`/properties, VCS root entry checkout rules, and step / trigger edits. One tool closed five gaps rather than shipping five more. | Gaps 2, 5 | ✅ Done |
 | 3 | Deepen `ci_log`: a `startLine`/`endLine` window and an in-log `search` term, plus graceful truncation instead of a hard error past the cap. | Gap 8 | ✅ Done |
-| 4 | Agent requirement remove, paired with the existing add. | Gap 10 | ⚠️ Remove done; **list still open** |
+| 4 | Agent requirement remove, paired with the existing add. | Gap 10 | ✅ Done — the read side needed no work: `ci_config` has projected `agent-requirements` since `5551820a`, asserted by `ConfigAndProjects_ReadWithoutTheProvisioningSwitch`. An earlier revision of this document claimed the list was unreadable; that claim was wrong. |
 | 5 | VCS root entry detach. | Gap 6 (minor) | ✅ Done |
 | 6 | ~~Chat: make the web test-send result list every channel like the console does.~~ | — | ✅ Done — see §1 |
 
@@ -183,5 +183,4 @@ places a limit has to be declared: `TeamCitySettings`, `TeamCityRepository` (per
 
 ### Still open
 
-- Listing a build's agent requirements (a one-field addition to the `ci_config` projection).
 - Log-tree / flow-node selection, and searching across builds rather than inside one log.
