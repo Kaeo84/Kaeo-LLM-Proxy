@@ -62,40 +62,62 @@ checking out the whole tree, whereas entry-level rules would starve `linux-build
 
 ### What each build actually compiles
 
-The nine builds are not nine copies of the same work, but there is one deliberate overlap:
+The nine builds are not nine copies of the same work, but the modules are deliberately
+compiled more than once:
 
 | Configuration | Platform | Compiles |
 |---|---|---|
-| `Build` | Windows | **every project in `Kaeo LLM Proxy.slnx`** — the host *and* all six modules (`ci/steps/build.ps1` skips only the VS extension) |
+| `Build` | Windows | **every project in `Kaeo LLM Proxy.slnx`** — the host *and* all six modules (`ci/steps/build.ps1` skips only the VS extension), and each module in **both** its target frameworks |
 | `Build (Linux)` | Linux | the headless host only, and through it `Core`, `Infrastructure`, `Services`, `Web` |
 | `Module: <name>` × 6 | Linux | that one module, `-p:TargetFrameworks=net11.0` |
 
-So the modules are compiled twice per push: once on Windows inside `Build`, once on Linux
-inside their own configuration. That duplication is intentional. A module multi-targets
-`net11.0` + `net11.0-windows` and the Windows flavour is the only one the `Build`
-configuration can evaluate; the Linux configurations are what prove the portable flavour
-still compiles. `Build (Linux)` passes the selector `host` and not `all` on purpose — the
-comment in `settings.kts` records why: one restore instead of seven, on the NuGet cache two
-Linux agents share.
+So each module is compiled three times per push: `net11.0` and `net11.0-windows10.0.22000.0`
+on Windows inside `Build`, then `net11.0` again on Linux inside its own configuration.
 
-### Cheaper: the `changed` selector, not weaker checkout rules
+That is not wasted effort, but the reason is narrower than "the other flavour". Every
+module is `net11.0;net11.0-windows10.0.22000.0`, and `build.ps1` passes no
+`-p:TargetFrameworks` override, so a Windows agent builds *both* flavours including the
+portable one. What the Linux configurations add is a **build-host** check rather than a
+target-framework check: they prove the portable flavour still compiles when the build agent
+is Linux, which is where case-sensitive paths, OS-conditional MSBuild properties, RID
+selection and native-asset restore behave differently. The `UI\**\*.cs` exclusion in every
+module project is exactly the kind of thing that is fine on Windows and can go wrong on a
+case-sensitive filesystem.
 
-`ci/steps/linux-build.sh` already accepts a `changed` selector that no configuration
-currently uses. It diffs `GIT_PREVIOUS_SUCCESSFUL_COMMIT..GIT_COMMIT` and, if only module
-folders moved, builds just those; if anything shared moved (`Core/`, `Infrastructure/`,
+`Build (Linux)` passes the selector `host` and not `all` on purpose — the comment in
+`settings.kts` records why: one restore instead of seven, on the NuGet cache two Linux
+agents share.
+
+### Two ways to get fewer builds per push
+
+`ci/steps/linux-build.sh` accepts a `changed` selector that no configuration currently
+uses. It diffs `GIT_PREVIOUS_SUCCESSFUL_COMMIT..GIT_COMMIT` and, if only module folders
+moved, builds just those; if anything shared moved (`Core/`, `Infrastructure/`,
 `Services/`, `Web/`, `Headless/`, `ci/`, `Dockerfile`, `global.json`,
 `src/ModuleBuild.targets`) it falls back to the host plus every module. With no usable
 range — a first build, or a shallow checkout — it treats everything as changed rather than
 risking a silent skip.
 
-Switching a module configuration's step from `linux-build.sh Release "<name>"` to
-`linux-build.sh Release changed` makes the *work* track the changeset while the checkout
-rules keep filtering *what triggers*. That is strictly better than deleting the shared
-paths from `moduleCheckoutRules()`, which would stop the trigger but also stop testing
-`Core`-only regressions. The trade-off is that a `Core` push then runs one build that
-compiles all six modules instead of six builds that each compile one — the same total
-compile, but a single red/green signal instead of six, which is what the split-out
-configurations were created to avoid.
+**Do not put `changed` on the per-module fan.** The shared-source fallback means every
+member of the fan would build the host *and* all six modules on a `Core` push — six
+configurations doing seven project builds each instead of one. The selector is designed for
+a single consolidated configuration, and the two real options are:
+
+1. **Keep the fan, narrow its triggers.** Drop the shared paths from
+   `moduleCheckoutRules()` so a module configuration fires only when its own directory
+   moves. A `Core`-only push then costs three builds instead of nine. What you give up is
+   narrow: `Build` still compiles every module in both flavours on Windows, so compile
+   breakage is still caught — what goes untested is the Linux *build-host* check until that
+   module's own files next change.
+
+2. **Collapse the fan into one configuration.** A single `Modules (Linux)` build running
+   `linux-build.sh Release changed` covers the host and every module on a shared change and
+   only the touched modules otherwise. Fewest builds, and the Linux-host check is never
+   skipped. What you give up is per-module red/green — which is the whole reason the modules
+   were split out, so this is the option that changes the CI's shape rather than trimming it.
+
+Both edits live in `.teamcity/settings.kts` *and* `scripts/setup-teamcity.ps1`, which must
+be kept in sync; only the latter has any effect while versioned settings is disabled.
 
 If you are seeing the **same configuration** run twice for one push, that is a different
 and real problem, not this fan-out. The known cause is documented under
