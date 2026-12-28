@@ -1033,6 +1033,96 @@ public sealed class WebDashboardEndpointTests
         Assert.Equal(15, models[1].GetProperty("totalTokens").GetInt64());
     }
 
+    /// <summary>
+    /// Pins the three Usage views against one shared row set: a model used on several days must
+    /// appear in the chart buckets, the per-user breakdown, and — the view this guards — every
+    /// By Day row's per-model breakdown, with no day or model dropped between them.
+    /// </summary>
+    [Fact]
+    public async Task Usage_ByDay_IncludesEveryModelOnEveryDay_ItWasUsed()
+    {
+        await using Bundle b = await CreateBundleAsync();
+        HttpResponseMessage created = await b.Client.PostAsJsonAsync("/api/users", new { name = "Qwen User" });
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
+        using JsonDocument createdDoc = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+        int userId = createdDoc.RootElement.GetProperty("id").GetInt32();
+
+        DateTime today = DateTime.Today.AddHours(9);
+        DateTime yesterday = DateTime.Today.AddDays(-1).AddHours(9);
+        SeedUsage(b.Database, yesterday, "QC Qwen 4 Max", userId, 100, 40, 140);
+        SeedUsage(b.Database, today, "QC Qwen 4 Max", userId, 50, 20, 70);
+        SeedUsage(b.Database, today, "other", userId, 10, 5, 15);
+
+        string from = DayString(DateTime.Today.AddDays(-1));
+        string to = DayString(DateTime.Today);
+        using JsonDocument doc = JsonDocument.Parse(
+            await b.Client.GetStringAsync($"/api/usage?from={from}&to={to}"));
+
+        // The Models filter dropdown lists the model.
+        Assert.Contains(doc.RootElement.GetProperty("models").EnumerateArray(),
+            m => m.GetString() == "QC Qwen 4 Max");
+
+        // The chart's buckets carry the model on both spans.
+        Assert.Equal(2, doc.RootElement.GetProperty("buckets").GetArrayLength());
+        Assert.All(doc.RootElement.GetProperty("buckets").EnumerateArray(),
+            bucket => Assert.Contains(bucket.GetProperty("byModel").EnumerateArray(),
+                m => m.GetProperty("model").GetString() == "QC Qwen 4 Max"));
+
+        // Usage by user lists the model under the user's expandable breakdown.
+        JsonElement user = Assert.Single(doc.RootElement.GetProperty("byUser").EnumerateArray(),
+            u => u.GetProperty("userId").GetInt32() == userId);
+        Assert.Contains(user.GetProperty("models").EnumerateArray(),
+            m => m.GetProperty("model").GetString() == "QC Qwen 4 Max");
+
+        // The By Day table's per-model breakdown lists the model on every day it was used.
+        Assert.Equal(2, doc.RootElement.GetProperty("days").GetArrayLength());
+        Assert.All(doc.RootElement.GetProperty("days").EnumerateArray(),
+            day => Assert.Contains(day.GetProperty("models").EnumerateArray(),
+                m => m.GetProperty("model").GetString() == "QC Qwen 4 Max"));
+    }
+
+    /// <summary>
+    /// The dashboard client sends its own UTC offset so a proxy hosted in a different timezone
+    /// (a UTC container, say) still buckets By Day rows on the viewer's calendar days. A row at
+    /// 02:00 UTC is Dec 26 evening for a UTC-6 viewer and Dec 27 for UTC, and the from/to window
+    /// must follow the same offset.
+    /// </summary>
+    [Fact]
+    public async Task Usage_TzOffsetBucketsDaysByViewerTimezone_AndRejectsInvalidOffsets()
+    {
+        await using Bundle b = await CreateBundleAsync();
+        HttpResponseMessage created = await b.Client.PostAsJsonAsync("/api/users", new { name = "Offset User" });
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
+        using JsonDocument createdDoc = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+        int userId = createdDoc.RootElement.GetProperty("id").GetInt32();
+
+        SeedUsage(b.Database, new DateTime(2026, 12, 27, 2, 0, 0, DateTimeKind.Utc), "QC Qwen 4 Max", userId, 100, 40, 140);
+
+        // UTC-6 viewer (getTimezoneOffset() = 360): the row is 2026-12-26 20:00 viewer-local, and
+        // the from/to window is interpreted in viewer time too.
+        using (JsonDocument doc = JsonDocument.Parse(await b.Client.GetStringAsync(
+            "/api/usage?from=2026-12-26&to=2026-12-26&tzOffset=360")))
+        {
+            JsonElement day = Assert.Single(doc.RootElement.GetProperty("days").EnumerateArray());
+            Assert.Equal("2026-12-26", day.GetProperty("day").GetString());
+            Assert.Contains(day.GetProperty("models").EnumerateArray(),
+                m => m.GetProperty("model").GetString() == "QC Qwen 4 Max");
+        }
+
+        // UTC viewer (getTimezoneOffset() = 0): the same row lands on Dec 27.
+        using (JsonDocument doc = JsonDocument.Parse(await b.Client.GetStringAsync(
+            "/api/usage?from=2026-12-27&to=2026-12-27&tzOffset=0")))
+        {
+            JsonElement day = Assert.Single(doc.RootElement.GetProperty("days").EnumerateArray());
+            Assert.Equal("2026-12-27", day.GetProperty("day").GetString());
+        }
+
+        HttpResponseMessage badOffset = await b.Client.GetAsync("/api/usage?from=2026-12-26&to=2026-12-27&tzOffset=banana");
+        Assert.Equal(HttpStatusCode.BadRequest, badOffset.StatusCode);
+        HttpResponseMessage hugeOffset = await b.Client.GetAsync("/api/usage?from=2026-12-26&to=2026-12-27&tzOffset=9999");
+        Assert.Equal(HttpStatusCode.BadRequest, hugeOffset.StatusCode);
+    }
+
     [Fact]
     public async Task Usage_UsageAllReadOnly_CountsEveryUser_AndGetsTheUserList()
     {

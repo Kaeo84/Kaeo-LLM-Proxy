@@ -21,7 +21,7 @@ internal static partial class DashboardEndpoints
 
     private static void MapUsage(WebApplication app, ProxyHostController controller)
     {
-        app.MapGet("/api/usage", (HttpContext context, string? from, string? to, string? groupBy, string? userId, string? model) =>
+        app.MapGet("/api/usage", (HttpContext context, string? from, string? to, string? groupBy, string? userId, string? model, string? tzOffset) =>
         {
             DateTime today = DateTime.Today;
             // Defaults to the current week (Monday-first, matching the week buckets below) because
@@ -36,6 +36,23 @@ internal static partial class DashboardEndpoints
                 return Results.Json(new { error = "from must not be after to." }, statusCode: StatusCodes.Status400BadRequest);
             if ((rangeTo - rangeFrom).TotalDays > MaxUsageRangeDays)
                 return Results.Json(new { error = $"The usage range is limited to {MaxUsageRangeDays} days." }, statusCode: StatusCodes.Status400BadRequest);
+
+            // The dashboard client sends its own UTC offset (getTimezoneOffset(): UTC minus local,
+            // in minutes) so "By Day" buckets land on the calendar days the viewer actually worked
+            // rather than the server's — a proxy hosted in a UTC container would otherwise shift
+            // every evening row onto the next day for a viewer in a different timezone. Absent the
+            // parameter (API callers, older clients) the range and grouping stay server-local.
+            int? viewerOffsetMinutes = null;
+            if (tzOffset is not null)
+            {
+                if (!int.TryParse(tzOffset, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedOffset)
+                    || parsedOffset is < -840 or > 840)
+                {
+                    return Results.Json(new { error = "tzOffset must be an integer between -840 and 840." }, statusCode: StatusCodes.Status400BadRequest);
+                }
+
+                viewerOffsetMinutes = parsedOffset;
+            }
 
             groupBy = string.IsNullOrWhiteSpace(groupBy) ? "day" : groupBy.ToLowerInvariant();
             if (groupBy is not ("day" or "week" or "month"))
@@ -79,11 +96,21 @@ internal static partial class DashboardEndpoints
 
             try
             {
+                // With a viewer offset the from/to calendar days are viewer-local: midnight of the
+                // first day in viewer time is (00:00 + offset) UTC, and the day grouping negates
+                // the offset again inside SQLite. Without one, both stay server-local.
+                DateTime fromUtc = viewerOffsetMinutes.HasValue
+                    ? DateTime.SpecifyKind(rangeFrom.AddMinutes(viewerOffsetMinutes.Value), DateTimeKind.Utc)
+                    : DateTime.SpecifyKind(rangeFrom, DateTimeKind.Local);
+                DateTime toUtc = viewerOffsetMinutes.HasValue
+                    ? DateTime.SpecifyKind(rangeTo.AddDays(1).AddMinutes(viewerOffsetMinutes.Value), DateTimeKind.Utc)
+                    : DateTime.SpecifyKind(rangeTo.AddDays(1), DateTimeKind.Local);
                 IReadOnlyList<TokenUsageRow> rows = controller.Database.QueryTokenUsage(
-                    DateTime.SpecifyKind(rangeFrom, DateTimeKind.Local),
-                    DateTime.SpecifyKind(rangeTo.AddDays(1), DateTimeKind.Local),
+                    fromUtc,
+                    toUtc,
                     filterUserId,
-                    string.IsNullOrWhiteSpace(model) ? null : model);
+                    string.IsNullOrWhiteSpace(model) ? null : model,
+                    viewerOffsetMinutes.HasValue ? -viewerOffsetMinutes.Value : null);
 
                 List<ProxyUser> users = fullVisibility ? [.. controller.Database.LoadProxyUsers()] : [];
                 Dictionary<int, string> userNames = users.ToDictionary(u => u.Id, u => u.Name);

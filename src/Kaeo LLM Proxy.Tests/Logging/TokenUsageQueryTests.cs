@@ -152,4 +152,29 @@ public class TokenUsageQueryTests
         TokenUsageRow row = Assert.Single(rows);
         Assert.Equal("at-from", row.Model);
     }
+
+    [Fact]
+    public void DayOffsetMinutesGroupsByViewerTimezone_InsteadOfServerLocal()
+    {
+        string path = NewDatabasePath();
+        using AppDatabase database = Open(path);
+        // 02:00 UTC is 2026-12-26 20:00 for a UTC-6 viewer and 2026-12-27 04:00 for a UTC+2
+        // viewer, so the same instant must land on different calendar days per offset. The
+        // offset is the negated browser getTimezoneOffset() value (UTC minus local).
+        DateTime instantUtc = new(2026, 12, 27, 2, 0, 0, DateTimeKind.Utc);
+        database.Insert(Row(instantUtc, "alpha", 1, prompt: 10, total: 10));
+
+        DateTime fromUtc = new(2026, 12, 26, 0, 0, 0, DateTimeKind.Utc);
+        DateTime toUtc = new(2026, 12, 29, 0, 0, 0, DateTimeKind.Utc);
+
+        TokenUsageRow utcMinus6 = Assert.Single(database.QueryTokenUsage(fromUtc, toUtc, dayOffsetMinutes: -360));
+        Assert.Equal("2026-12-26", utcMinus6.Day);
+        Assert.Equal(10, utcMinus6.TotalTokens);
+
+        TokenUsageRow utcPlus2 = Assert.Single(database.QueryTokenUsage(fromUtc, toUtc, dayOffsetMinutes: 120));
+        Assert.Equal("2026-12-27", utcPlus2.Day);
+
+        TokenUsageRow utc = Assert.Single(database.QueryTokenUsage(fromUtc, toUtc, dayOffsetMinutes: 0));
+        Assert.Equal("2026-12-27", utc.Day);
+    }
 }

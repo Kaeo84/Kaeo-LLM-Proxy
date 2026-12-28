@@ -1229,13 +1229,17 @@ internal sealed class AppDatabase : IDisposable
     }
 
     /// <summary>
-    /// Aggregates token-bearing proxy requests into (local day, model, user) rows for the
-    /// dashboard Usage view. The range is UTC inclusive/exclusive; days are server-local calendar
-    /// days so the grouping matches the timestamps shown in the GUI. Rows where no tokens were
-    /// reported at all are excluded — usage means token consumption, and zero-token probes would
+    /// Aggregates token-bearing proxy requests into (day, model, user) rows for the
+    /// dashboard Usage view. The range is UTC inclusive/exclusive. Days are server-local calendar
+    /// days by default so the grouping matches the timestamps shown in the GUI; when
+    /// <paramref name="dayOffsetMinutes"/> is supplied the days are instead grouped at a fixed
+    /// UTC offset of that many minutes — callers pass the negated browser <c>getTimezoneOffset()</c>
+    /// value (UTC minus local), so a dashboard served from a UTC container still buckets rows
+    /// under the calendar days the operator actually worked. Rows where no tokens were reported
+    /// at all are excluded — usage means token consumption, and zero-token probes would
     /// otherwise inflate every request count. <paramref name="userId"/> narrows to one user;
-    /// null aggregates everyone (including unattributed rows). <paramref name="model"/> narrows to
-    /// one model name (case-insensitive); null covers every model.
+    /// null aggregates everyone (including unattributed rows). <paramref name="model"/> narrows
+    /// to one model name (case-insensitive); null covers every model.
     /// </summary>
     /// <remarks>
     /// Filtering happens in SQL rather than in the caller so a model or user filter cannot pull the
@@ -1245,7 +1249,8 @@ internal sealed class AppDatabase : IDisposable
         DateTime fromUtcInclusive,
         DateTime toUtcExclusive,
         int? userId = null,
-        string? model = null)
+        string? model = null,
+        int? dayOffsetMinutes = null)
     {
         lock (_lock)
         {
@@ -1254,7 +1259,7 @@ internal sealed class AppDatabase : IDisposable
             command.CommandText =
                 """
                 SELECT
-                    date(timestamp_utc, 'localtime') AS day,
+                    date(timestamp_utc, COALESCE($dayOffset, 'localtime')) AS day,
                     model,
                     user_id,
                     COUNT(*),
@@ -1277,6 +1282,16 @@ internal sealed class AppDatabase : IDisposable
             command.Parameters.AddWithValue("$to", ToUtcText(toUtcExclusive));
             command.Parameters.AddWithValue("$userId", userId.HasValue ? userId.Value : DBNull.Value);
             command.Parameters.AddWithValue("$model", string.IsNullOrWhiteSpace(model) ? DBNull.Value : model);
+            // The modifier is "<dayOffsetMinutes> minutes": callers pass the negated browser
+            // getTimezoneOffset() value (UTC minus local), so a UTC-6 viewer arrives as -360 and
+            // the modifier subtracts 360 minutes to land on viewer-local time. A fixed offset
+            // ignores DST transitions inside the range — acceptable for a usage dashboard, and
+            // the same simplification the client's range picker already makes.
+            command.Parameters.AddWithValue(
+                "$dayOffset",
+                dayOffsetMinutes.HasValue
+                    ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{dayOffsetMinutes.Value} minutes")
+                    : DBNull.Value);
 
             using SqliteDataReader reader = command.ExecuteReader();
             List<TokenUsageRow> rows = [];

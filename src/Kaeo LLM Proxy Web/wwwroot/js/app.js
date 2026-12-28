@@ -3663,6 +3663,9 @@
     function loadUsage() {
         var range = usageRange(usageState.period);
         var url = '/api/usage?from=' + range.from + '&to=' + range.to + '&groupBy=' + usageState.group;
+        // The browser's UTC offset (UTC minus local, minutes) lets the server bucket "By Day"
+        // rows on the viewer's calendar days instead of the server's timezone.
+        url += '&tzOffset=' + (new Date().getTimezoneOffset());
         if (usageState.model) url += '&model=' + encodeURIComponent(usageState.model);
         if (can('Admin') && usageState.user) url += '&userId=' + encodeURIComponent(usageState.user);
         api('GET', url).then(renderUsage).catch(function () { /* toast already shown */ });
