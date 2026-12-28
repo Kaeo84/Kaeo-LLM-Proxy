@@ -34,8 +34,8 @@ CONFIGURATION="${1:-Release}"
 # host's IsAssignableFrom check then rejects. Every assembly built from one revision has to
 # agree on the version, which is what this block arranges.
 #
-# KAEO_BUILD_NUMBER is set by the TeamCity step from %build.counter% (or, for the module
-# configurations, from the host build they take their version from). BUILD_COUNTER is the
+# KAEO_BUILD_NUMBER is set by the TeamCity step from %build.counter%, on the host and module
+# configurations alike. BUILD_COUNTER is the
 # fallback for a configuration that exports it. A local run supplies neither and keeps the
 # date-derived number, so nothing about building in Visual Studio changes.
 # ---------------------------------------------------------------------------

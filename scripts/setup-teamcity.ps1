@@ -14,9 +14,11 @@
 	- Build configuration "Build": build number pattern 1.0.0.<counter>, four
 	  PowerShell steps (build / test / publish / stage), a VCS trigger on every
 	  push to main, TRX test-report import, and a Windows-agent requirement.
-	- Build configuration "Build (Linux)": cross-platform compile check
-	  (headless host + portable module flavors) on Linux agents, triggered on
-	  every push.
+	- Build configuration "Build (Linux)": cross-platform compile check of the
+	  headless host on Linux agents, triggered on every push.
+	- Build configurations "Module: <name>" for each of the six MCP modules:
+	  each compiles only that module against Core on the Linux agents, stamped
+	  with its own build counter, triggered on every push.
 	- Build configuration "Container Image": builds the Debian container image,
 	  smoke-tests it, and pushes it to the Gitea container registry. Triggered on
 	  every push like the other two, but held by a snapshot dependency until
@@ -298,7 +300,7 @@ $linuxBtId = $linuxBt.id
 
 Invoke-TcRest -Method Put -Path "/buildTypes/id:$linuxBtId/settings/buildNumberPattern" -Body '1.0.0.%build.counter%' -ContentType 'text/plain' -Accept 'text/plain' | Out-Null
 try {
-	Invoke-TcRest -Method Put -Path "/buildTypes/id:$linuxBtId/description" -Body 'Cross-platform compile check (headless host + portable modules) on the Linux agents; runs on every push.' -ContentType 'text/plain' -Accept 'text/plain' | Out-Null
+	Invoke-TcRest -Method Put -Path "/buildTypes/id:$linuxBtId/description" -Body 'Cross-platform compile check of the headless host on the Linux agents; runs on every push.' -ContentType 'text/plain' -Accept 'text/plain' | Out-Null
 }
 catch { }
 
@@ -309,9 +311,13 @@ if (-not $attached) {
 	Invoke-TcRest -Method Post -Path "/buildTypes/id:$linuxBtId/vcs-root-entries" -Body (@{ 'vcs-root' = @{ id = $vcsRoot.id } } | ConvertTo-Json -Depth 5) | Out-Null
 }
 
-# 5b. Steps.
+# 5b. Steps. The selector is "host" and not "all": the six modules have their own
+#     "Module: <name>" configurations below, and one restore instead of seven spares the
+#     NuGet cache the two Linux agents share. The counter is stamped inline so the host's
+#     assemblies carry the same 1.0.0.<counter> version the Windows build publishes; the
+#     module configurations take theirs from a configuration parameter instead.
 $linuxSteps = @(
-	@{ Name = 'Build (cross-platform)'; Content = 'bash ci/steps/linux-build.sh' }
+	@{ Name = 'Build (cross-platform)'; Content = 'KAEO_BUILD_NUMBER=%build.counter% bash ci/steps/linux-build.sh Release host' }
 )
 $existingSteps = Invoke-TcRest -Method Get -Path "/buildTypes/id:$linuxBtId/steps"
 if ($existingSteps.step) {
@@ -520,11 +526,129 @@ else {
 	Write-Host '  Agents must publish env.container=podman; see ci/agent/README.md.'
 }
 
+# 7. Module configurations: one per MCP module, each compiling only that module against the
+#    shared Core/Infrastructure/Services sources on the Linux agents. These were originally
+#    created by hand on the server and were never provisioned here, so nothing kept their
+#    steps honest: a step that runs ci/steps/linux-build.sh with no selector defaults to
+#    "all" and rebuilds the host and every module, which is why five of the six took as
+#    long as Build (Linux) while Web Search, the only one evidently passing its name, took
+#    seconds. Provisioning them here makes re-running this script the repair.
+#
+#    The selector is the module's display name, which linux-build.sh substring-matches
+#    against the discovered module project paths; each name below matches exactly one.
+#    The version stamp is not optional: an unstamped module carries the days-since-2024-01-01
+#    revision, which is *newer* than the counter-stamped host, and ModuleAssemblyLoadContext
+#    then refuses to unify and loads the module's own Core -- see ci/steps/linux-build.sh.
+#    Stamping costs incrementality (the Core/Infrastructure/Services chain recompiles every
+#    run), which is seconds per module and far cheaper than the full build it replaces.
+#
+#    VCS root entries are deliberately left alone: whatever roots a configuration already
+#    has decide what it checks out and, via root-level checkout rules, what triggers it.
+#    Only a configuration with no root at all gets the main root attached, so a freshly
+#    created one can check out.
+$modules = @(
+	@{ Name = 'Chat Interface' },
+	@{ Name = 'Code Vector Store' },
+	@{ Name = 'SSH' },
+	@{ Name = 'TeamCity' },
+	@{ Name = 'Web Browsing' },
+	@{ Name = 'Web Search' }
+)
+
+# The project-scoped locator only sees build types directly under the project, and module
+# configurations may live in a sub-project, so match by name across the whole server.
+$allBuildTypes = Invoke-TcRest -Method Get -Path '/buildTypes'
+foreach ($module in $modules) {
+	$name = "Module: $($module.Name)"
+	$moduleBt = @($allBuildTypes.buildType) | Where-Object { $_ -and $_.name -eq $name } | Select-Object -First 1
+	if (-not $moduleBt) {
+		$moduleBt = Invoke-TcRest -Method Post -Path "/projects/id:$ProjectId/buildTypes" -Body (@{ name = $name } | ConvertTo-Json)
+		Write-Host "Created build configuration $($moduleBt.id)"
+	}
+	else {
+		Write-Host "Build configuration $($moduleBt.id) already exists."
+	}
+	$moduleBtId = $moduleBt.id
+
+	Invoke-TcRest -Method Put -Path "/buildTypes/id:$moduleBtId/settings/buildNumberPattern" -Body '1.0.0.%build.counter%' -ContentType 'text/plain' -Accept 'text/plain' | Out-Null
+	try {
+		Invoke-TcRest -Method Put -Path "/buildTypes/id:$moduleBtId/description" -Body "Compiles the $($module.Name) MCP module against Core on the Linux agents; runs on every push." -ContentType 'text/plain' -Accept 'text/plain' | Out-Null
+	}
+	catch { }
+
+	$entries = Invoke-TcRest -Method Get -Path "/buildTypes/id:$moduleBtId/vcs-root-entries"
+	$attachedRoots = @($entries.'vcs-root-entry') | Where-Object { $_ }
+	if (-not $attachedRoots) {
+		Invoke-TcRest -Method Post -Path "/buildTypes/id:$moduleBtId/vcs-root-entries" -Body (@{ 'vcs-root' = @{ id = $vcsRoot.id } } | ConvertTo-Json -Depth 5) | Out-Null
+	}
+
+	$moduleSteps = @(
+		@{ Name = 'Build module'; Content = ('bash ci/steps/linux-build.sh Release "' + $module.Name + '"') }
+	)
+	$existingSteps = Invoke-TcRest -Method Get -Path "/buildTypes/id:$moduleBtId/steps"
+	if ($existingSteps.step) {
+		foreach ($s in @($existingSteps.step)) {
+			Invoke-TcRest -Method Delete -Path "/buildTypes/id:$moduleBtId/steps/$($s.id)" | Out-Null
+		}
+	}
+	foreach ($s in $moduleSteps) {
+		$body = @{
+			name = $s.Name
+			type = 'simpleRunner'
+			properties = @{ property = @(
+				@{ name = 'script.content'; value = $s.Content },
+				@{ name = 'use.custom.script'; value = 'true' }
+			) }
+		} | ConvertTo-Json -Depth 6
+		Invoke-TcRest -Method Post -Path "/buildTypes/id:$moduleBtId/steps" -Body $body | Out-Null
+	}
+
+	# The build counter as a plain integer; the props file rejects the resolved "1.0.0.N".
+	$existingParams = Invoke-TcRest -Method Get -Path "/buildTypes/id:$moduleBtId/parameters"
+	$stampParam = @($existingParams.property) | Where-Object { $_ -and $_.name -eq 'env.KAEO_BUILD_NUMBER' } | Select-Object -First 1
+	$stampBody = @{ name = 'env.KAEO_BUILD_NUMBER'; value = '%build.counter%' } | ConvertTo-Json
+	if ($stampParam) {
+		Invoke-TcRest -Method Put -Path "/buildTypes/id:$moduleBtId/parameters/env.KAEO_BUILD_NUMBER" -Body $stampBody | Out-Null
+	}
+	else {
+		Invoke-TcRest -Method Post -Path "/buildTypes/id:$moduleBtId/parameters" -Body $stampBody | Out-Null
+	}
+
+	# Trigger: build on every push (plain VCS trigger, no quiet period). Root-level checkout
+	# rules on the configuration's VCS roots, where present, still narrow what triggers it.
+	$triggers = Invoke-TcRest -Method Get -Path "/buildTypes/id:$moduleBtId/triggers"
+	if ($triggers.trigger) {
+		foreach ($t in @($triggers.trigger)) {
+			Invoke-TcRest -Method Delete -Path "/buildTypes/id:$moduleBtId/triggers/$($t.id)" | Out-Null
+		}
+	}
+	Invoke-TcRest -Method Post -Path "/buildTypes/id:$moduleBtId/triggers" -Body (@{
+		type = 'vcsTrigger'
+		properties = @{ property = @( @{ name = 'quietPeriod'; value = '0' } ) }
+	} | ConvertTo-Json -Depth 6) | Out-Null
+
+	# Agent requirement: Linux agents only.
+	$reqs = Invoke-TcRest -Method Get -Path "/buildTypes/id:$moduleBtId/agent-requirements"
+	if ($reqs.'agent-requirement') {
+		foreach ($r in @($reqs.'agent-requirement')) {
+			Invoke-TcRest -Method Delete -Path "/buildTypes/id:$moduleBtId/agent-requirements/$($r.id)" | Out-Null
+		}
+	}
+	Invoke-TcRest -Method Post -Path "/buildTypes/id:$moduleBtId/agent-requirements" -Body (@{
+		type = 'starts-with'
+		properties = @{ property = @(
+			@{ name = 'property-name'; value = 'teamcity.agent.jvm.os.name' },
+			@{ name = 'property-value'; value = 'Linux' }
+		) }
+	} | ConvertTo-Json -Depth 6) | Out-Null
+}
+
 Write-Host ''
 Write-Host 'Provisioning complete.'
 Write-Host "  Project:           $TeamCityUrl/admin/editProject.html?projectId=$ProjectId"
 Write-Host "  Build config:      $TeamCityUrl/buildConfiguration/$btId"
 Write-Host "  Linux build:       $TeamCityUrl/buildConfiguration/$linuxBtId"
+Write-Host '  Module builds:     one "Module: <name>" configuration per MCP module'
 Write-Host '  Output share root: ' -NoNewline
 Write-Host $ShareRoot
 Write-Host "  Output subfolder:  $OutputSubfolder"

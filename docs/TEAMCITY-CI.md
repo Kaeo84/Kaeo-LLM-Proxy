@@ -14,7 +14,7 @@ is a manual copy step you control.
 | Build configuration | `Build` (id `KaeoLlmProxy_Build`) |
 | Linux build | `Build (Linux)` (id `KaeoLlmProxy_BuildLinux`) — cross-platform compile check of the headless host on the Linux agents |
 | Container image | `Container Image` (id `KaeoLlmProxy_ContainerImage`) — queued on every push, but waits for `Build (Linux)` to succeed (snapshot dependency) |
-| Module builds | `Kaeo LLM Proxy Projects` (id `KaeoLlmProxy_Modules`), one configuration per MCP module — `Module: Chat Interface`, `Module: Code Vector Store`, `Module: SSH`, `Module: TeamCity`, `Module: Web Browsing`, `Module: Web Search` (`KaeoLlmProxy_Modules_Module<Name>`). Each queues only on changes that can affect it. |
+| Module builds | `Kaeo LLM Proxy Projects` (id `KaeoLlmProxy_Modules`), one configuration per MCP module — `Module: Chat Interface`, `Module: Code Vector Store`, `Module: SSH`, `Module: TeamCity`, `Module: Web Browsing`, `Module: Web Search` (`KaeoLlmProxy_Modules_Module<Name>`). Each compiles only that module against `Core` on the Linux agents and fires on every push; where a module's VCS root carries checkout rules, those rules narrow what triggers it (see below). |
 | Trigger | VCS trigger on `refs/heads/main` — fires on every push (quiet period 0) |
 | Build number | `1.0.0.<counter>` (matches `src/Version.props`) |
 | Agent requirement | Windows only (see [Windows agent](#windows-agent-required)) |
@@ -35,9 +35,10 @@ unfiltered `MainRepo` VCS root and each carries its own VCS trigger:
 - `Container Image` — queued every push, held by the snapshot dependency until
   `Build (Linux)` succeeds
 
-The six `Module: <name>` configurations fire when their own directory changes **or** when
-anything they compile against changes. Each module has a dedicated `ModulePaths` VCS root
-whose checkout rules include, alongside the module's own folder:
+In the `settings.kts` design the six `Module: <name>` configurations fire when their own
+directory changes **or** when anything they compile against changes: each module has a
+dedicated `ModulePaths` VCS root whose checkout rules include, alongside the module's own
+folder:
 
 ```
 +:src/Kaeo LLM Proxy Core/**
@@ -58,7 +59,10 @@ them genuinely invalidates every module DLL. **A push that touches `Core/` or
 reason a push looks over-eager. The rules sit on the VCS root rather than on the build
 type's checkout entry on purpose: root-level rules filter *what triggers* while still
 checking out the whole tree, whereas entry-level rules would starve `linux-build.sh` of
-`ci/` and `Core`.
+`ci/` and `Core`. `setup-teamcity.ps1` does not create these roots — it preserves whatever
+roots a module configuration already has and attaches the main root only to one that has
+none — so whether a given server's module configurations are narrowed depends on how they
+were created.
 
 ### What each build actually compiles
 
@@ -87,6 +91,38 @@ case-sensitive filesystem.
 `Build (Linux)` passes the selector `host` and not `all` on purpose — the comment in
 `settings.kts` records why: one restore instead of seven, on the NuGet cache two Linux
 agents share.
+
+### What the live server was running, and the repair
+
+Until recently `setup-teamcity.ps1` provisioned only three of the nine configurations —
+`Build`, `Build (Linux)` and `Container Image`. The six `Module: <name>` configurations
+were created by hand on the server, and nothing in the repository kept their steps honest.
+The provable symptom was in the script itself: its `Build (Linux)` step ran the bare
+`bash ci/steps/linux-build.sh` with no selector, and the script's default selector is
+`all` — the headless host **and every module**, seven restores and eleven project builds.
+That is what "a full Linux build" means, and `Build (Linux)`'s own description said so.
+
+The module configurations inherited the same problem from however they were created: five
+of the six took roughly as long as `Build (Linux)`, while `Module: Web Search` — the only
+one evidently passing its module name — finished in seconds. A module configuration
+running the bare command is indistinguishable from `Build (Linux)` in cost, which is
+exactly the timing pattern observed.
+
+`setup-teamcity.ps1` now provisions all nine: `Build (Linux)` runs
+`KAEO_BUILD_NUMBER=%build.counter% bash ci/steps/linux-build.sh Release host`, and each
+`Module: <name>` configuration is created if missing and repaired if not — its step passes
+the module's own name, its `env.KAEO_BUILD_NUMBER` parameter stamps assemblies with the
+configuration's own counter, and its trigger, agent requirement and build number pattern
+are reset to the standard shape. **Re-run the script to repair a server that still has
+the old steps**; until then its module configurations keep doing the full build. The
+repair leaves VCS root entries alone, so whatever trigger narrowing a configuration
+already has is preserved.
+
+Stamping costs the per-module builds their incrementality — the shared
+`Core`/`Infrastructure`/`Services` chain recompiles on every run instead of only when
+something changed. That is the correct trade: see
+[Version numbering](#version-numbering) for why an unstamped module is a real production
+defect, not a cosmetic difference.
 
 ### Two ways to get fewer builds per push
 
@@ -641,8 +677,9 @@ to Kaeo LLM Proxy — is declared.
 ## Re-provisioning
 
 `scripts/setup-teamcity.ps1` is idempotent — re-running it updates the existing
-project, VCS root, and build configuration in place (steps, trigger, feature,
-and agent requirements are replaced wholesale). Run it from any machine that
+project, VCS root, and all nine build configurations in place (steps, trigger,
+feature, and agent requirements are replaced wholesale), creating any `Module:
+<name>` configuration that is missing. Run it from any machine that
 can reach the server:
 
 ```powershell
