@@ -60,9 +60,42 @@ type's checkout entry on purpose: root-level rules filter *what triggers* while 
 checking out the whole tree, whereas entry-level rules would starve `linux-build.sh` of
 `ci/` and `Core`.
 
-To narrow this, drop the shared paths from `moduleCheckoutRules()` in
-`.teamcity/settings.kts` — but accept that a `Core`-only regression then goes untested
-until the next `Build` run.
+### What each build actually compiles
+
+The nine builds are not nine copies of the same work, but there is one deliberate overlap:
+
+| Configuration | Platform | Compiles |
+|---|---|---|
+| `Build` | Windows | **every project in `Kaeo LLM Proxy.slnx`** — the host *and* all six modules (`ci/steps/build.ps1` skips only the VS extension) |
+| `Build (Linux)` | Linux | the headless host only, and through it `Core`, `Infrastructure`, `Services`, `Web` |
+| `Module: <name>` × 6 | Linux | that one module, `-p:TargetFrameworks=net11.0` |
+
+So the modules are compiled twice per push: once on Windows inside `Build`, once on Linux
+inside their own configuration. That duplication is intentional. A module multi-targets
+`net11.0` + `net11.0-windows` and the Windows flavour is the only one the `Build`
+configuration can evaluate; the Linux configurations are what prove the portable flavour
+still compiles. `Build (Linux)` passes the selector `host` and not `all` on purpose — the
+comment in `settings.kts` records why: one restore instead of seven, on the NuGet cache two
+Linux agents share.
+
+### Cheaper: the `changed` selector, not weaker checkout rules
+
+`ci/steps/linux-build.sh` already accepts a `changed` selector that no configuration
+currently uses. It diffs `GIT_PREVIOUS_SUCCESSFUL_COMMIT..GIT_COMMIT` and, if only module
+folders moved, builds just those; if anything shared moved (`Core/`, `Infrastructure/`,
+`Services/`, `Web/`, `Headless/`, `ci/`, `Dockerfile`, `global.json`,
+`src/ModuleBuild.targets`) it falls back to the host plus every module. With no usable
+range — a first build, or a shallow checkout — it treats everything as changed rather than
+risking a silent skip.
+
+Switching a module configuration's step from `linux-build.sh Release "<name>"` to
+`linux-build.sh Release changed` makes the *work* track the changeset while the checkout
+rules keep filtering *what triggers*. That is strictly better than deleting the shared
+paths from `moduleCheckoutRules()`, which would stop the trigger but also stop testing
+`Core`-only regressions. The trade-off is that a `Core` push then runs one build that
+compiles all six modules instead of six builds that each compile one — the same total
+compile, but a single red/green signal instead of six, which is what the split-out
+configurations were created to avoid.
 
 If you are seeing the **same configuration** run twice for one push, that is a different
 and real problem, not this fan-out. The known cause is documented under
