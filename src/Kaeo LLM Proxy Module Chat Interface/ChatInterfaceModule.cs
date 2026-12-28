@@ -257,6 +257,14 @@ public sealed partial class ChatInterfaceModule : IKaeoModule, IMcpToolModule, I
         $"[test] Kaeo LLM Proxy Chat Interface test message from {Environment.MachineName} at {DateTime.Now:yyyy-MM-dd HH:mm:ss}.";
 
     /// <summary>
+    /// Body to send for a test action: whatever the operator typed, or the standard probe message when
+    /// they left the box blank. The blank case is deliberate - the dashboard and the settings page both
+    /// pre-fill the box with <see cref="BuildTestMessage"/>, so leaving it empty means "send the default".
+    /// </summary>
+    internal static string ResolveTestMessage(string? text) =>
+        string.IsNullOrWhiteSpace(text) ? BuildTestMessage() : text.Trim();
+
+    /// <summary>
     /// Baseline schema for the module's tables, applied during initialization. Idempotent:
     /// safe to run on every startup.
     /// </summary>

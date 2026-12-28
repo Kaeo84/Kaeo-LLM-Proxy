@@ -105,6 +105,12 @@ public class ModuleSettingsSchemaConformanceTests
             if (action.RecordListPath is not null)
                 Assert.True(recordLists.Contains(action.RecordListPath),
                     $"{name}: action '{action.Id}' targets '{action.RecordListPath}', which is not a record list in the schema.");
+
+            // Multi-select is a property of a record picker; with no list there is nothing to tick.
+            Assert.True(!action.AllowMultipleRecords || action.RecordListPath is not null,
+                $"{name}: action '{action.Id}' allows multiple records but is not bound to a record list.");
+            Assert.True(action.DefaultInput is null || !string.IsNullOrWhiteSpace(action.Prompt),
+                $"{name}: action '{action.Id}' pre-fills an input it never asks for.");
         }
     }
 

@@ -222,19 +222,14 @@ internal static partial class DashboardEndpoints
                 return Results.Json(new { error = "This module does not expose settings actions." },
                     statusCode: StatusCodes.Status501NotImplemented);
 
-            string body = await new StreamReader(context.Request.Body).ReadToEndAsync();
-            string actionId;
-            string? recordKey;
-            try
-            {
-                using var doc = JsonDocument.Parse(body);
-                actionId = doc.RootElement.TryGetProperty("action", out var a) ? a.GetString() ?? "" : "";
-                recordKey = doc.RootElement.TryGetProperty("recordKey", out var k) ? k.GetString() : null;
-            }
-            catch (System.Text.Json.JsonException)
-            {
+            ModuleActionRequest? request = ParseActionRequest(
+                await new StreamReader(context.Request.Body).ReadToEndAsync());
+            if (request is null)
                 return Results.BadRequest(new { error = "Request body must be a JSON object." });
-            }
+
+            string actionId = request.Value.ActionId;
+            string? parameter = request.Value.Parameter;
+            IReadOnlyList<string> recordKeys = request.Value.RecordKeys;
 
             if (string.IsNullOrWhiteSpace(actionId))
                 return Results.BadRequest(new { error = "An action id is required." });
@@ -244,7 +239,7 @@ internal static partial class DashboardEndpoints
             ModuleSettingsResult result;
             try
             {
-                result = await Task.Run(() => actions.RunAction(actionId, recordKey))
+                result = await Task.Run(() => actions.RunAction(actionId, parameter, recordKeys))
                     .WaitAsync(TimeSpan.FromMinutes(5), context.RequestAborted);
             }
             catch (TimeoutException)
@@ -284,9 +279,9 @@ internal static partial class DashboardEndpoints
     /// <summary>
     /// Flattens a schema into the plain object the dashboard renders. Done explicitly rather than
     /// by serializing the Core types so the wire shape stays a deliberate, documented contract and
-    /// Core stays free of serialization attributes.
+    /// Core stays free of serialization attributes. Internal so the tests can pin that contract.
     /// </summary>
-    private static object SerializeSchema(ModuleSettingsSchema schema) => new
+    internal static object SerializeSchema(ModuleSettingsSchema schema) => new
     {
         notice = schema.Notice,
         groups = schema.Groups.Select(g => new
@@ -302,10 +297,75 @@ internal static partial class DashboardEndpoints
             label = a.Label,
             hint = a.Hint,
             recordListPath = a.RecordListPath,
+            allowMultipleRecords = a.AllowMultipleRecords,
+            prompt = a.Prompt,
+            defaultInput = a.DefaultInput,
             confirm = a.Confirm,
             group = a.Group,
         }),
     };
+
+    /// <summary>
+    /// Ceiling on how many records one action request may name, so a hand-crafted body cannot ask a
+    /// module to fan out over an unbounded list.
+    /// </summary>
+    private const int MaxActionRecordKeys = 200;
+
+    /// <summary>Collects one selected record key, dropping blanks and anything past the ceiling.</summary>
+    private static void AddRecordKey(List<string> keys, JsonElement element)
+    {
+        if (keys.Count >= MaxActionRecordKeys || element.ValueKind != JsonValueKind.String)
+            return;
+
+        string? key = element.GetString();
+        if (!string.IsNullOrWhiteSpace(key))
+            keys.Add(key);
+    }
+
+    /// <summary>
+    /// What the dashboard sent for a settings action: which operation, the free text the operator
+    /// typed when the action asked for any, and the records to run it on in the order chosen.
+    /// </summary>
+    internal readonly record struct ModuleActionRequest(string ActionId, string? Parameter, IReadOnlyList<string> RecordKeys);
+
+    /// <summary>
+    /// Reads an action request body. A multi-record action sends the whole <c>recordKeys</c> array
+    /// and a single-record one sends <c>recordKey</c>; both are read either way, so an older
+    /// dashboard keeps working against a module that has since learned to take several records.
+    /// Anything that is not a JSON object — malformed JSON included — yields null so the caller can
+    /// answer 400 rather than fault inside the module.
+    /// </summary>
+    internal static ModuleActionRequest? ParseActionRequest(string body)
+    {
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(body);
+            JsonElement root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return null;
+
+            // GetString throws on a number or an object, so every property is type-checked first:
+            // a hand-crafted body must not be able to fault the endpoint.
+            string actionId = ReadString(root, "action") ?? "";
+            string? parameter = ReadString(root, "parameter");
+
+            List<string> keys = [];
+            if (root.TryGetProperty("recordKeys", out var list) && list.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement element in list.EnumerateArray())
+                    AddRecordKey(keys, element);
+            }
+
+            if (keys.Count == 0 && root.TryGetProperty("recordKey", out var single))
+                AddRecordKey(keys, single);
+
+            return new ModuleActionRequest(actionId, parameter, keys);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 
     private static object DescribeField(ModuleSettingsField field) => new
     {

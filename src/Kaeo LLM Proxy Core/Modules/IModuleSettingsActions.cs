@@ -22,6 +22,27 @@ public interface IModuleSettingsActions
     /// value), and null for a module-wide action.
     /// </summary>
     ModuleSettingsResult RunAction(string actionId, string? recordKey);
+
+    /// <summary>
+    /// Runs a declared action with every record the operator selected and any free text they were
+    /// asked for. <paramref name="recordKeys"/> holds the keys of the ticked records — empty for a
+    /// module-wide action, and more than one when the action declared
+    /// <see cref="ModuleSettingsAction.AllowMultipleRecords"/>. <paramref name="parameter"/> is the
+    /// text typed into the <see cref="ModuleSettingsAction.Prompt"/> box, or null when the action
+    /// asked for none.
+    /// </summary>
+    /// <remarks>
+    /// The default folds down onto the two-argument form, passing the first selected key (or the
+    /// typed text when no record was selected), so a module that only ever acts on one record needs
+    /// no change. Override this to see every selected key, or to read the operator's text.
+    /// <para>
+    /// The same rules apply as to the two-argument form: bound the duration, report expected
+    /// failures through <see cref="ModuleSettingsResult.Message"/> rather than throwing, and treat
+    /// every key and the text as untrusted input.
+    /// </para>
+    /// </remarks>
+    ModuleSettingsResult RunAction(string actionId, string? parameter, IReadOnlyList<string> recordKeys) =>
+        RunAction(actionId, recordKeys is { Count: > 0 } ? recordKeys[0] : parameter);
 }
 
 /// <summary>

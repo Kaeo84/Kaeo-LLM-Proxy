@@ -164,6 +164,23 @@ public static class ModuleField
             Id = id, Label = label, Hint = hint, Group = group, Confirm = confirm,
             RecordListPath = recordListPath,
         };
+
+    /// <summary>
+    /// Lets a record-bound action run against several records at once, so the dashboard offers a
+    /// tickable list of the list's entries instead of one dropdown choice. The module then receives
+    /// every ticked key through the three-argument
+    /// <see cref="IModuleSettingsActions.RunAction(string, string?, IReadOnlyList{string})"/>.
+    /// </summary>
+    public static ModuleSettingsAction MultipleRecords(this ModuleSettingsAction action)
+        => action with { AllowMultipleRecords = true };
+
+    /// <summary>
+    /// Asks the operator for free text before running, shown as <paramref name="prompt"/> over an
+    /// input pre-filled with <paramref name="defaultValue"/> — the message a test send should post,
+    /// say. The text arrives as the action's parameter.
+    /// </summary>
+    public static ModuleSettingsAction AskFor(this ModuleSettingsAction action, string prompt, string? defaultValue = null)
+        => action with { Prompt = prompt, DefaultInput = defaultValue };
 }
 
 /// <summary>Fixed choice lists, so two modules describing the same idea spell it the same way.</summary>

@@ -122,16 +122,20 @@ public sealed partial class ChatInterfaceModule : IModuleSettingsSchema
                              ],
                             Actions =
                             [
-                                // The desktop page has a tickable multi-select; the schema has no such control, so the
-                                // web equivalent is one button per channel plus one that covers the whole enabled set.
-                                ActionFor(TestChannelAction, "Send test message", "channels",
-                                    "Sends a test message to the selected channel through the same path chat_send uses.",
+                                // The dashboard ticks as many channels as it likes and offers the text to send;
+                                // leaving the text blank falls back to the standard probe message.
+                                ActionFor(TestChannelAction, "Send test message to selected channels", "channels",
+                                    "Sends a message to every ticked channel through the same path chat_send uses. " +
+                                    "A failing channel does not stop the rest.",
                                     "Channels",
-                                    confirm: "This posts a real message to the selected channel. Continue?"),
+                                    confirm: "This posts a real message to the ticked channels. Continue?")
+                                    .MultipleRecords()
+                                    .AskFor("Message text", BuildTestMessage()),
                                 Action(TestAllAction, "Test every enabled channel",
-                                    "Sends one test message to each enabled channel in turn; a failing channel does not stop the rest.",
+                                    "Sends one message to each enabled channel in turn; a failing channel does not stop the rest.",
                                     "Channels",
-                                    confirm: "This posts a real message to every enabled channel. Continue?"),
+                                    confirm: "This posts a real message to every enabled channel. Continue?")
+                                    .AskFor("Message text", BuildTestMessage()),
                             ],
                         };
                     }

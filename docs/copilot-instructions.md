@@ -142,6 +142,16 @@ know it exists. See `.github/copilot-instructions.md` for the hard rules; the me
   fatal. `ModuleLoadDiagnostics` converts `FileNotFoundException` / `TypeLoadException` /
   `BadImageFormatException` / `MissingMethodException` into an operator-facing headline that names
   the module and says which side is stale.
+- **Settings page**: `IModuleSettingsSchema` describes the page declaratively (`ModuleField.*`
+  factories) and the dashboard's shared `FORM` renderer draws it, so a module ships no markup and
+  every module's page behaves identically. `IModuleSettingsActions` runs the buttons the schema
+  declares via `POST /api/modules/{id}/config/action`. A record-bound action names the list it acts
+  on (`RecordListPath`); `.MultipleRecords()` turns that picker into a tick-list and delivers every
+  ticked key, and `.AskFor(prompt, default)` adds a free-text box whose contents arrive as the
+  action's parameter. Both land on the three-argument `RunAction`, which has a **default interface
+  implementation** folding down onto the two-argument form — so modules written before it existed
+  keep working, and only a module that needs the whole set overrides it. `DashboardEndpoints.SerializeSchema`
+  is the wire contract; keep it and `wwwroot/js/app.js` in step.
 - **Package**: `.kaeomod` (a ZIP containing `manifest.json`, optional `manifest.sig`, and the
   payload). `ModulePackageReader` verifies the manifest and hashes; `ModulePackageWriter` produces
   them. Packages are **framework-dependent** — module code and third-party dependencies, never the

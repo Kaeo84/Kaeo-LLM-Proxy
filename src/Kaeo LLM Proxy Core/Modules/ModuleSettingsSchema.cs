@@ -244,6 +244,28 @@ public sealed record ModuleSettingsAction
     /// </summary>
     public string? RecordListPath { get; init; }
 
+    /// <summary>
+    /// True when the action takes several records at once. The dashboard then offers a tickable list
+    /// of the <see cref="RecordListPath"/> entries instead of a one-at-a-time dropdown, and the
+    /// module receives every ticked key through
+    /// <see cref="IModuleSettingsActions.RunAction(string, string?, IReadOnlyList{string})"/>.
+    /// Meaningless without <see cref="RecordListPath"/>.
+    /// </summary>
+    public bool AllowMultipleRecords { get; init; }
+
+    /// <summary>
+    /// Caption for a free-text box the operator fills in before the action runs — the text a test
+    /// send should post, say. Unset means the action needs no input. Whatever is typed arrives as
+    /// the <c>parameter</c> of <see cref="IModuleSettingsActions.RunAction(string, string?, IReadOnlyList{string})"/>.
+    /// </summary>
+    public string? Prompt { get; init; }
+
+    /// <summary>
+    /// Starting value for the <see cref="Prompt"/> box, so a module can pre-fill a sensible probe
+    /// while still letting the operator change it. Ignored when <see cref="Prompt"/> is unset.
+    /// </summary>
+    public string? DefaultInput { get; init; }
+
     /// <summary>Ask for confirmation first. Shown verbatim, so make it say what will happen.</summary>
     public string? Confirm { get; init; }
 

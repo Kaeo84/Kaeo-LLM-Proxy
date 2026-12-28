@@ -133,6 +133,58 @@ public class ChatTestSendTests
     }
 
     [Fact]
+    public void RunAction_ThreeArgumentForm_WithNothingTicked_AsksWithoutSending()
+    {
+        using var fixture = new Fixture();
+        ChatInterfaceModule module = Load(fixture);
+        module.Repository.ReplaceChannels([Channel("work")]);
+
+        // The dashboard sends the typed text even when nothing is ticked; text is not a substitute
+        // for a target, so this must still be a refusal rather than a send to an arbitrary channel.
+        ModuleSettingsResult result = Actions(module).RunAction("test-channel", "hello", []);
+
+        Assert.False(result.Ok);
+        Assert.Contains("which channel", result.Message);
+        Assert.Empty(fixture.Activity.Entries);
+    }
+
+    [Fact]
+    public void RunAction_BlankTickedChannelName_IsRefusedWithoutSending()
+    {
+        using var fixture = new Fixture();
+        ChatInterfaceModule module = Load(fixture);
+        module.Repository.ReplaceChannels([Channel("work")]);
+
+        ModuleSettingsResult result = Actions(module).RunAction("test-channel", "hello", [""]);
+
+        Assert.False(result.Ok);
+        Assert.DoesNotContain("Sent to", result.Message);
+    }
+
+    [Fact]
+    public void RunAction_MultipleTickedChannels_TriesEveryOneOfThemInTickOrder()
+    {
+        using var fixture = new Fixture();
+        ChatInterfaceModule module = Load(fixture);
+        module.Repository.ReplaceChannels(
+        [
+            Channel("a", sendMode: "webhook"),
+            Channel("b", sendMode: "webhook"),
+        ]);
+
+        ModuleSettingsResult result = Actions(module).RunAction("test-channel", "ping", ["b", "a"]);
+
+        // The operator wants to know which of the ticked channels are down, so each one has to be
+        // attempted and each one has to appear in the MCP log the dashboard points them at.
+        Assert.False(result.Ok);
+        Assert.Contains("All 2 channel(s) failed", result.Message);
+        Assert.Contains("webhook", result.Message);
+        Assert.Contains("a", result.Message);
+        Assert.Contains("b", result.Message);
+        Assert.Equal(new[] { "b", "a" }, fixture.Activity.Entries.Select(entry => entry.Target));
+    }
+
+    [Fact]
     public void RunAction_TestChannelOnAnUnknownChannel_ReportsTheReason()
     {
         using var fixture = new Fixture();
@@ -200,12 +252,54 @@ public class ChatTestSendTests
     }
 
     [Fact]
+    public void Schema_ThePerChannelActionIsATickListAndBothAskForTheMessageText()
+    {
+        using var fixture = new Fixture();
+        ChatInterfaceModule module = Load(fixture);
+
+        ModuleSettingsAction perChannel = Assert.Single(
+            ((IModuleSettingsSchema)module).GetSettingsSchema().Actions,
+            action => action.Id == "test-channel");
+        ModuleSettingsAction all = Assert.Single(
+            ((IModuleSettingsSchema)module).GetSettingsSchema().Actions,
+            action => action.Id == "test-all-enabled");
+
+        // The dashboard only draws a tick-list when told to, and only draws the text box when asked.
+        Assert.True(perChannel.AllowMultipleRecords);
+        Assert.False(all.AllowMultipleRecords);
+        Assert.False(string.IsNullOrWhiteSpace(perChannel.Prompt));
+        Assert.False(string.IsNullOrWhiteSpace(all.Prompt));
+        // Pre-filling means a bare click still sends the recognisable probe message.
+        Assert.StartsWith("[test]", perChannel.DefaultInput);
+        Assert.StartsWith("[test]", all.DefaultInput);
+    }
+
+    [Fact]
     public void BuildTestMessage_IsMarkedAsATestAndNamesTheSendingMachine()
     {
         string message = ChatInterfaceModule.BuildTestMessage();
 
         Assert.StartsWith("[test]", message);
         Assert.Contains(Environment.MachineName, message);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void ResolveTestMessage_BlankText_FallsBackToTheStandardProbe(string? text)
+    {
+        string message = ChatInterfaceModule.ResolveTestMessage(text);
+
+        // Equality against BuildTestMessage() would race the clock, so check its shape instead.
+        Assert.StartsWith("[test]", message);
+        Assert.Contains(Environment.MachineName, message);
+    }
+
+    [Fact]
+    public void ResolveTestMessage_TypedText_IsSentAsWrittenMinusSurroundingWhitespace()
+    {
+        Assert.Equal("ship it", ChatInterfaceModule.ResolveTestMessage("  ship it\n"));
     }
 
     // ------------------------------------------------------------------ helpers

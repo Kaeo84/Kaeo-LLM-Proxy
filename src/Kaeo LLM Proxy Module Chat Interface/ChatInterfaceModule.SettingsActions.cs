@@ -21,23 +21,33 @@ public sealed partial class ChatInterfaceModule : IModuleSettingsActions
     internal const string TestAllAction = "test-all-enabled";
 
     ModuleSettingsResult IModuleSettingsActions.RunAction(string actionId, string? recordKey)
+        => Run(actionId, null, recordKey is null ? [] : [recordKey]);
+
+    /// <remarks>
+    /// The dashboard's tick-list lands here: every channel the operator ticked plus the text they
+    /// typed. The two-argument form above cannot carry both, so it defers here with no text.
+    /// </remarks>
+    ModuleSettingsResult IModuleSettingsActions.RunAction(string actionId, string? parameter, IReadOnlyList<string> recordKeys)
+        => Run(actionId, parameter, recordKeys);
+
+    private ModuleSettingsResult Run(string actionId, string? text, IReadOnlyList<string> recordKeys)
     {
         switch (actionId)
         {
             case TestChannelAction:
-                if (string.IsNullOrWhiteSpace(recordKey))
+                if (recordKeys.Count == 0)
                     return ModuleSettingsResult.Failure("Choose which channel to test.");
-                return TestAsync([recordKey]);
+                return TestAsync(recordKeys, text);
 
             case TestAllAction:
-                return TestAllEnabledAsync();
+                return TestAllEnabledAsync(text);
 
             default:
                 return ModuleSettingsResult.Failure($"Unknown action '{actionId}'.");
         }
     }
 
-    private ModuleSettingsResult TestAllEnabledAsync()
+    private ModuleSettingsResult TestAllEnabledAsync(string? text)
     {
         List<string> enabled;
         try
@@ -53,20 +63,25 @@ public sealed partial class ChatInterfaceModule : IModuleSettingsActions
         if (enabled.Count == 0)
             return ModuleSettingsResult.Failure("No channels are enabled to test.");
 
-        return TestAsync(enabled);
+        return TestAsync(enabled, text);
     }
 
     /// <remarks>
     /// Blocks on the send deliberately: <see cref="IModuleSettingsActions.RunAction"/> is synchronous
     /// and the dashboard already runs it off the request thread inside its own five-minute ceiling.
     /// Each provider caps an HTTP call at 30 seconds, so a batch cannot hang the request.
+    /// <para>
+    /// A blank <paramref name="text"/> means the operator typed nothing, so the standard probe is
+    /// sent instead — the action has to keep working for a dashboard that offers no text box.
+    /// </para>
     /// </remarks>
-    private ModuleSettingsResult TestAsync(IReadOnlyList<string> channelNames)
+    private ModuleSettingsResult TestAsync(IReadOnlyList<string> channelNames, string? text)
     {
+        string message = ResolveTestMessage(text);
         try
         {
             IReadOnlyList<ChatSendResult> results =
-                Bridge.TestSendAsync(channelNames, BuildTestMessage(), null, CancellationToken.None)
+                Bridge.TestSendAsync(channelNames, message, null, CancellationToken.None)
                     .GetAwaiter().GetResult();
 
             List<ChatSendResult> failed = [.. results.Where(result => !result.Success)];

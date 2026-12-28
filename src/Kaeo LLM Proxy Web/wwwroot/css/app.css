@@ -562,6 +562,33 @@ fieldset.group legend { font-weight: 700; padding: 0 6px; }
 .group-hint { display: block; font-size: 11px; color: var(--fg-muted); margin-bottom: 8px; }
 button.small { padding: 3px 10px; font-size: 12px; }
 
+/* ---- tick-lists of records an operation can fan out over ---- */
+/* Height is capped so a module with a long list (channels, repositories) cannot push the
+   rest of the dialog off screen; the box scrolls instead. */
+.checklist {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 168px;
+    overflow-y: auto;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg-inset);
+    padding: 6px 8px;
+}
+.checklist-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--fg);
+    cursor: pointer;
+}
+.checklist-item input[type="checkbox"] { margin: 0; flex: none; }
+.checklist-tools { display: flex; gap: 6px; }
+.checklist-tools button { padding: 1px 8px; font-size: 11px; }
+
 /* ---- secret fields (passwords, credentials, API keys) ---- */
 /* The eye sits inside the input's right edge so the field keeps exactly the same width and
    alignment as every other field, and the reserved padding stops typed text sliding under the

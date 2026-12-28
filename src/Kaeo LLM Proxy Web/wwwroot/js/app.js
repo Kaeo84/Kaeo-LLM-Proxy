@@ -2737,7 +2737,9 @@
     }
 
     // Operation buttons (test a connection, sync a repository, start an engine). An action bound to a
-    // record list gets a picker of that list's current entries, so the same bar works for every module.
+    // record list gets a picker of that list's current entries, so the same bar works for every
+    // module. Actions that allow several records get a tick-list instead of a dropdown, and an
+    // action that asks for text gets an input pre-filled with whatever default the module offered.
     function actionBar(m, schema, form) {
         var $bar = $('<fieldset class="group">').append($('<legend>').text('Operations'));
         var $grid = $('<div class="field-grid">');
@@ -2751,22 +2753,81 @@
             return found;
         }
 
+        // The current entries of a record list, keyed by the field the schema labels them with.
+        function recordKeys(listPath) {
+            var keyPath = labelPathFor(listPath);
+            var seen = [];
+            (getPath(form.values(), listPath) || []).forEach(function (item) {
+                var key = keyPath ? getPath(item, keyPath) : item;
+                var text = (key === undefined || key === null || key === '') ? '(unnamed)' : String(key);
+                if (seen.indexOf(text) < 0) seen.push(text);
+            });
+            return seen;
+        }
+
+        // A tick-list of the record list. Rebuilding the box would drop focus mid-click, so it is
+        // only rebuilt when the entries actually changed; ticks are carried over by key.
+        function checklist(a) {
+            var $tools = $('<div class="checklist-tools">');
+            var $box = $('<div class="checklist">');
+            var keys = [];
+
+            function fill() {
+                var next = recordKeys(a.recordListPath);
+                if (next.length === keys.length && next.every(function (k, i) { return k === keys[i]; })) return;
+                var ticked = {};
+                $box.find('input:checked').each(function () { ticked[this.value] = true; });
+                keys = next;
+                $box.empty();
+                keys.forEach(function (key) {
+                    var $cb = $('<input type="checkbox">').val(key);
+                    if (ticked[key]) $cb.prop('checked', true);
+                    $box.append($('<label class="checklist-item">').append($cb).append($('<span>').text(key)));
+                });
+                if (!keys.length) $box.append($('<span class="muted">').text('(nothing in the list yet)'));
+                $tools.prop('hidden', !keys.length);
+            }
+
+            function tickAll(on) { $box.find('input[type="checkbox"]').prop('checked', on); }
+
+            $tools.append(
+                $('<button type="button" class="small">').text('Select all')
+                    .on('click', function () { fill(); tickAll(true); }),
+                $('<button type="button" class="small">').text('Clear')
+                    .on('click', function () { tickAll(false); }));
+
+            // Refilled when focus returns, so entries added after the dialog opened are offered.
+            $box.on('focusin', fill);
+            fill();
+
+            return {
+                $el: $('<div>').append($tools, $box),
+                refill: fill,
+                values: function () {
+                    var out = [];
+                    $box.find('input[type="checkbox"]:checked').each(function () { out.push(this.value); });
+                    return out;
+                }
+            };
+        }
+
         (schema.actions || []).forEach(function (a) {
             var $field = $('<div class="field">').append($('<label>').text(a.label));
             if (a.hint) $field.append($('<span class="hint">').text(a.hint));
 
+            var multi = !!(a.recordListPath && a.allowMultipleRecords);
             var $select = null;
-            if (a.recordListPath) {
+            var $list = null;
+            if (multi) {
+                $list = checklist(a);
+                $field.append($list.$el);
+            } else if (a.recordListPath) {
                 $select = $('<select>');
                 // Refilled on focus so entries added to the list after the dialog opened are offered.
                 function fill() {
-                    var keyPath = labelPathFor(a.recordListPath);
-                    var entries = getPath(form.values(), a.recordListPath) || [];
                     $select.empty().append($('<option>').val('').text('(choose)'));
-                    entries.forEach(function (item) {
-                        var key = keyPath ? getPath(item, keyPath) : item;
-                        var text = (key === undefined || key === null || key === '') ? '(unnamed)' : String(key);
-                        $select.append($('<option>').val(text).text(text));
+                    recordKeys(a.recordListPath).forEach(function (key) {
+                        $select.append($('<option>').val(key).text(key));
                     });
                 }
                 $select.on('focus', fill);
@@ -2774,13 +2835,29 @@
                 $field.append($select);
             }
 
+            var $prompt = null;
+            if (a.prompt) {
+                $prompt = $('<input type="text">').attr('placeholder', a.defaultInput || '');
+                if (a.defaultInput) $prompt.val(a.defaultInput);
+                $field.append($('<span class="hint">').text(a.prompt), $prompt);
+            }
+
             var $btn = $('<button type="button" class="small">').text(a.label);
             $btn.on('click', function () {
                 if (a.confirm && !window.confirm(a.confirm)) return;
-                var recordKey = $select ? ($select.val() || null) : null;
-                if (a.recordListPath && !recordKey) { toast('Choose which entry to run this on.', true); return; }
+                var payload = { action: a.id };
+                if (multi) {
+                    $list.refill();
+                    var keys = $list.values();
+                    if (!keys.length) { toast('Tick at least one entry to run this on.', true); return; }
+                    payload.recordKeys = keys;
+                } else {
+                    payload.recordKey = $select ? ($select.val() || null) : null;
+                    if (a.recordListPath && !payload.recordKey) { toast('Choose which entry to run this on.', true); return; }
+                }
+                if ($prompt) payload.parameter = $prompt.val();
                 $btn.prop('disabled', true).text('Running…');
-                api('POST', '/api/modules/' + m.id + '/config/action', { action: a.id, recordKey: recordKey })
+                api('POST', '/api/modules/' + m.id + '/config/action', payload)
                     .then(function (result) {
                         $btn.prop('disabled', false).text(a.label);
                         toast(result.message || (result.ok ? 'Done.' : 'Failed.'), !result.ok);
