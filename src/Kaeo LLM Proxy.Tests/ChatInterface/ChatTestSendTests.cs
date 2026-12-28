@@ -302,6 +302,40 @@ public class ChatTestSendTests
         Assert.Equal("ship it", ChatInterfaceModule.ResolveTestMessage("  ship it\n"));
     }
 
+    [Fact]
+    public void DescribeSuccess_NamesEveryChannelBecauseTheMessageIdDiffersPerChannel()
+    {
+        // Detail carries the message id, so quoting only the first leg would tell the operator the
+        // send landed somewhere it did not. Every ticked channel has to appear, as it does in the
+        // desktop panel.
+        string message = ChatInterfaceModule.DescribeSuccess(
+        [
+            new ChatSendResult("ops", true, "1201", 410),
+            new ChatSendResult("audit", true, "1202", 305),
+        ]);
+
+        Assert.Contains("all 2 channel(s)", message);
+        Assert.Contains("ops", message);
+        Assert.Contains("1201", message);
+        Assert.Contains("audit", message);
+        Assert.Contains("1202", message);
+    }
+
+    [Fact]
+    public void DescribeSuccess_SingleChannel_ReadsAsOneSendNotABatch()
+    {
+        string message = ChatInterfaceModule.DescribeSuccess([new ChatSendResult("ops", true, "1201", 410)]);
+
+        Assert.StartsWith("Sent to ops", message);
+        Assert.DoesNotContain("channel(s)", message);
+    }
+
+    [Fact]
+    public void DescribeSuccess_NothingWasSent_SaysSoRatherThanClaimingSuccess()
+    {
+        Assert.Equal("Nothing to send.", ChatInterfaceModule.DescribeSuccess([]));
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private static IModuleSettingsActions Actions(ChatInterfaceModule module) => module;

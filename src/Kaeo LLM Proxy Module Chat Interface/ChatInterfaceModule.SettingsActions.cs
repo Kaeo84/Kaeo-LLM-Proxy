@@ -86,7 +86,7 @@ public sealed partial class ChatInterfaceModule : IModuleSettingsActions
 
             List<ChatSendResult> failed = [.. results.Where(result => !result.Success)];
             if (failed.Count == 0)
-                return ModuleSettingsResult.Success($"Sent to all {results.Count} channel(s): {results[0].Detail}");
+                return ModuleSettingsResult.Success(DescribeSuccess(results));
 
             string detail = string.Join("; ", failed.Select(result => $"{result.Name}: {result.Detail}"));
             return failed.Count == results.Count
@@ -104,5 +104,27 @@ public sealed partial class ChatInterfaceModule : IModuleSettingsActions
             Log.Warning(ex, "Chat Interface test send failed");
             return ModuleSettingsResult.Failure(ex.Message);
         }
+    }
+
+    /// <summary>
+    /// Names every channel that took the message, with its timing and message id, the way the desktop
+    /// panel's results box does. Reporting only the first leg would name the wrong message on a
+    /// multi-channel send, since the id is per channel.
+    /// </summary>
+    /// <remarks>
+    /// The legs are joined onto one line rather than one per line as the desktop prints them: the
+    /// dashboard surfaces this in a transient toast, not a scrolling results box.
+    /// </remarks>
+    internal static string DescribeSuccess(IReadOnlyList<ChatSendResult> results)
+    {
+        if (results.Count == 0)
+            return "Nothing to send.";
+
+        if (results.Count == 1)
+            return $"Sent to {results[0].Name} in {results[0].DurationMs:F0} ms: {results[0].Detail}";
+
+        string legs = string.Join("; ", results.Select(result =>
+            $"{result.Name} ({result.DurationMs:F0} ms): {result.Detail}"));
+        return $"Sent to all {results.Count} channel(s): {legs}";
     }
 }
