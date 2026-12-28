@@ -87,10 +87,10 @@ ISOLATED_ROOT="${KAEO_NUGET_ISOLATED_CACHE:-${TMPDIR:-/tmp}/kaeo-nuget-cache}"
 RESTORE_CACHE_ROOT=""	# set by restore() when it had to abandon the shared cache
 # How long a restore waits for the shared cache before giving up on it. Three minutes is longer
 # than a warm restore takes and shorter than it takes a human to notice the build is stuck.
-# It cannot be generous: stopping a build from the TeamCity UI kills the wrapper but leaves the
-# dotnet grandchild alive holding the lock, so every later build waits for a process nobody can
-# see. Past the wait the restore runs unlocked and the escalation ladder below absorbs any
-# half-written entry that results.
+# It cannot be generous: a lock held by a process nobody can see -- a build stopped from the
+# TeamCity UI, or a worker node that outlived the restore that spawned it -- would otherwise
+# stall every later build for as long as the wait. Past the wait the restore runs unlocked and
+# the escalation ladder below absorbs any half-written entry that results.
 LOCK_WAIT="${KAEO_RESTORE_LOCK_WAIT:-180}"
 # Where the current restore's output is mirrored so it can be re-read for cache repair after it
 # has already been shown. See restore_attempt.
@@ -135,7 +135,13 @@ restore_attempt() {
 	(
 		export NUGET_PACKAGES="$root"
 		lock_restore "$root"
-		exec dotnet restore "$@"
+		# 9>&- closes the lock descriptor for dotnet and everything it spawns. Without it the
+		# fd is inherited by the persistent MSBuild worker nodes a node-reuse restore leaves
+		# running for their ~15-minute lifetime, and they keep the flock held long after the
+		# restore itself is done -- every later build on the host then pays the full LOCK_WAIT
+		# (observed: one build per push ran ~10s, all the rest ~190s of pure lock timeout).
+		# The subshell keeps the lock itself until dotnet exits, so restores stay serialised.
+		dotnet restore "$@" 9>&-
 	) 2>&1 | tee "$RESTORE_LOG"
 }
 
