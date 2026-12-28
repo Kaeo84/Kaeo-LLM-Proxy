@@ -223,6 +223,13 @@ object ContainerImage : BuildType({
             onDependencyFailure = FailureAction.FAIL_TO_START
             onDependencyCancel = FailureAction.FAIL_TO_START
             runOnSameAgent = false
+            // The live server also sets take-started-build-with-same-revisions=true on this
+            // dependency (applied over REST by scripts/setup-teamcity.ps1, which is what
+            // actually provisioned it). Without it the image chain starts a *second*
+            // Build (Linux) at the same revision, so every push pays for the cross-platform
+            // compile twice. This DSL has no property for it that survives verification, so
+            // it is deliberately not guessed here: re-apply the property after enabling
+            // versioned settings, or this configuration silently regresses.
         }
     }
 

@@ -20,6 +20,56 @@ is a manual copy step you control.
 | Agent requirement | Windows only (see [Windows agent](#windows-agent-required)) |
 | Settings as code | `.teamcity/settings.kts` — a Kotlin DSL transcription of everything above; inert until versioned settings is enabled (see [Kotlin DSL](#kotlin-dsl)) |
 
+## One push, several builds
+
+There are **nine build configurations**, so a single push legitimately queues up to nine
+builds. "One push, one build" is not the topology and was never meant to be — each
+configuration is an independent pass/fail signal, which is the point of splitting the
+modules out instead of hiding them inside one monolithic build.
+
+Three of them fire on *every* push regardless of what changed, because they share the
+unfiltered `MainRepo` VCS root and each carries its own VCS trigger:
+
+- `Build` (Windows)
+- `Build (Linux)`
+- `Container Image` — queued every push, held by the snapshot dependency until
+  `Build (Linux)` succeeds
+
+The six `Module: <name>` configurations fire when their own directory changes **or** when
+anything they compile against changes. Each module has a dedicated `ModulePaths` VCS root
+whose checkout rules include, alongside the module's own folder:
+
+```
++:src/Kaeo LLM Proxy Core/**
++:src/Kaeo LLM Proxy Infrastructure/**
++:src/Kaeo LLM Proxy Services/**
++:src/ModuleBuild.targets
++:src/Version.props
++:Directory.Build.props
++:Directory.Packages.props
++:global.json
++:.editorconfig
++:ci/**
+```
+
+A module is compiled against `Core`, `Infrastructure` and `Services`, so a change to any of
+them genuinely invalidates every module DLL. **A push that touches `Core/` or
+`Infrastructure/` therefore rebuilds all six modules by design** — that is the commonest
+reason a push looks over-eager. The rules sit on the VCS root rather than on the build
+type's checkout entry on purpose: root-level rules filter *what triggers* while still
+checking out the whole tree, whereas entry-level rules would starve `linux-build.sh` of
+`ci/` and `Core`.
+
+To narrow this, drop the shared paths from `moduleCheckoutRules()` in
+`.teamcity/settings.kts` — but accept that a `Core`-only regression then goes untested
+until the next `Build` run.
+
+If you are seeing the **same configuration** run twice for one push, that is a different
+and real problem, not this fan-out. The known cause is documented under
+[Container image](#container-image): without `take-started-build-with-same-revisions=true`
+on the `Container Image` → `Build (Linux)` snapshot dependency, the image chain starts a
+second `Build (Linux)` at the same revision.
+
 ## Pipeline steps
 
 All steps are plain PowerShell scripts checked into the repo under `ci/steps/`,
