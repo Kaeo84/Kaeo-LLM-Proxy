@@ -41,7 +41,9 @@ table is unavailable.
 - [x] Fix: `GetOrCreateCollection` repairs stored dimension 0 from the active backend's dimension;
       `EnsureVecTable` infers the dimension from existing chunks and persists it. Committed as
       `1c3f151`.
-- [ ] User action: restart the app (running Local Test instance is an older binary; the cached
+- [x] User action: restart the app (running Local Test instance is an older binary; the cached
       `CodeVectorDatabase` instance predates the `_vecAvailable` field). After restart, the first
       index/search repairs the dimension, creates + backfills `cv_vec_{id}_2560`, and native KNN
       engages. Confirm via log: "sqlite-vec extension loaded" and "created native vector table".
+      (Done — native sqlite-vec search later verified working in production use, including on
+      macOS arm64; see the cross-platform plan's natives checklist.)

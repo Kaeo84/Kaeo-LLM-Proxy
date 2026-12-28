@@ -2,7 +2,7 @@
 
 **Repository:** `Kaeo84/Kaeo-LLM-Proxy` (C# / .NET 10)
 **Date:** 2026-12-10
-**Status:** Plan — not yet implemented
+**Status:** Implemented (commit 191b34b)
 
 ---
 

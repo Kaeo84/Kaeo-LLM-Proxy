@@ -2,7 +2,7 @@
 
 **Repository:** `Kaeo84/Kaeo-LLM-Proxy` (C# / .NET 10)
 **Date:** 2026-12-11
-**Status:** Plan — not yet implemented
+**Status:** Implemented (day view + per-user breakdown shipped with the dashboard sort/filter work; chart overflow fixed in app.css)
 
 ---
 
