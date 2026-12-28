@@ -184,10 +184,10 @@ Security notes already in this repository, and whether each flaw still exists.
 
 | Document | Flaw called out | Status today |
 |---|---|---|
-| `docs/Plans/PLAN-endpoint-security.md` | **P1** 🔴 proxy open by default (`RequireApiKey` defaulted to `false`) | **Fixed.** `AppSettings.cs:1275` now defaults `true`, with a confirm-to-disable guard in both GUIs (`ProxyUsersControl.cs:106`, `app.js` `confirmOff`) |
-| `docs/Plans/PLAN-endpoint-security.md` | **W1** 🟡 `GET /api/mappings` returned the full catalog to every signed-in role | **Fixed.** Scoped to the caller's `AllowedModels` unless their role is meant to see the catalog (`DashboardEndpoints.Mappings.cs:347-360`) |
-| `docs/Plans/PLAN-endpoint-security.md` | **W2** ⚪ `GET /api/mappings/discovery` still capability `None` | **Still present** — deliberately deferred. Scan metadata only, no model data |
-| `docs/Plans/PLAN-endpoint-security.md` | **P3** ⚪ `/scalar` and the OpenAPI spec served in the clear | **Still present** — deliberately deferred. `EnableApiExplorer` now defaults `false`, so it is off unless enabled |
+| `docs/Plans/Archive/PLAN-endpoint-security.md` | **P1** 🔴 proxy open by default (`RequireApiKey` defaulted to `false`) | **Fixed.** `AppSettings.cs:1275` now defaults `true`, with a confirm-to-disable guard in both GUIs (`ProxyUsersControl.cs:106`, `app.js` `confirmOff`) |
+| `docs/Plans/Archive/PLAN-endpoint-security.md` | **W1** 🟡 `GET /api/mappings` returned the full catalog to every signed-in role | **Fixed.** Scoped to the caller's `AllowedModels` unless their role is meant to see the catalog (`DashboardEndpoints.Mappings.cs:347-360`) |
+| `docs/Plans/Archive/PLAN-endpoint-security.md` | **W2** ⚪ `GET /api/mappings/discovery` still capability `None` | **Still present** — deliberately deferred. Scan metadata only, no model data |
+| `docs/Plans/Archive/PLAN-endpoint-security.md` | **P3** ⚪ `/scalar` and the OpenAPI spec served in the clear | **Still present** — deliberately deferred. `EnableApiExplorer` now defaults `false`, so it is off unless enabled |
 | `PerformanceSecurityReport.html` | **S1** 🔴 VS Extension agent file tools could read/write/delete any path | **Fixed and intact.** `ResolveToolPath` confinement at `BuiltInVsTools.cs:1424-1450`; debugger tools opt out deliberately |
 | `PerformanceSecurityReport.html` | **P2/P3** (perf, not security) | Still deferred, unchanged |
 | `CodeReviewReport.html` | 🔴 Command injection in `vs_run_command` | **Fixed and intact.** `BuiltInVsTools.cs:2199` uses `-EncodedCommand` with Base64 instead of string interpolation |
