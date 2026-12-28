@@ -43,12 +43,26 @@ public sealed class TeamCityClient : IDisposable
         "build(id,buildTypeId,state,status,running,cancelled,personal,branchName,statusText,webUrl,"
         + "queueDate,startDate,finishDate,buildType(id,name,projectName))";
 
+    /// <summary>
+    /// The same field list without the <c>build(...)</c> wrapper. Since 2026.x a single-object GET
+    /// that asks for a wrapped root silently returns an empty object, so direct addressing has to
+    /// request the fields bare; collections still take the wrapper.
+    /// </summary>
+    internal const string BuildFieldsBare =
+        "id,buildTypeId,state,status,running,cancelled,personal,branchName,statusText,webUrl,"
+        + "queueDate,startDate,finishDate,buildType(id,name,projectName)";
+
     internal const string QueueFields =
         "build(id,state,status,running,cancelled,branchName,startDate,waitingReason(text),"
         + "buildType(id,name,projectName))";
 
+    /// <summary>
+    /// Field list for the <c>artifacts/children</c> endpoint, which replaced <c>artifacts/entries</c>
+    /// in 2026.x. The array is called <c>file</c> for directories as well as files; a node is a
+    /// directory when it offers <c>children</c> and no <c>content</c>.
+    /// </summary>
     internal const string ArtifactEntryFields =
-        "entry(name,version,size,type,modificationTime)";
+        "file(name,size,modificationTime,content(href),children(href))";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -188,23 +202,37 @@ public sealed class TeamCityClient : IDisposable
         if (id.Length == 0) throw new TeamCityException("A build id is required.");
 
         // A bare number addresses the build directly; anything else is treated as a locator and
-        // percent-encoded so it cannot inject further locator terms.
+        // percent-encoded so it cannot inject further locator terms. The direct path needs bare
+        // field names (a wrapped root returns an empty object); the locator path answers with a
+        // collection envelope whose single element is the build.
         string path;
         string query;
+        bool enveloped;
         if (long.TryParse(id, out long numeric))
         {
             path = $"builds/id:{numeric}";
-            query = $"fields={Encode(BuildFields)}";
+            query = $"fields={Encode(BuildFieldsBare)}";
+            enveloped = false;
         }
         else
         {
             path = "builds";
             query = $"locator={Encode(id)}&fields={Encode(BuildFields)}";
+            enveloped = true;
         }
 
         using JsonDocument doc = await GetJsonAsync(path, query, 1_000_000, cancellationToken).ConfigureAwait(false);
 
-        TeamCityBuild? build = doc.RootElement.Deserialize<TeamCityBuild>(JsonOptions);
+        JsonElement body = doc.RootElement;
+        if (enveloped && body.ValueKind == JsonValueKind.Object
+            && body.TryGetProperty("build", out JsonElement wrapped))
+        {
+            if (wrapped.ValueKind != JsonValueKind.Array || wrapped.GetArrayLength() == 0)
+                throw new TeamCityException($"TeamCity has no build matching '{id}'. Check the id or locator.");
+            body = wrapped[0];
+        }
+
+        TeamCityBuild? build = body.Deserialize<TeamCityBuild>(JsonOptions);
         return build ?? throw new TeamCityException("TeamCity returned an unreadable build record.");
     }
 
@@ -235,11 +263,8 @@ public sealed class TeamCityClient : IDisposable
         long buildId, int startLine, int endLine, string? search, int tailLines,
         CancellationToken cancellationToken)
     {
-        using HttpResponseMessage response = await SendAsync(
-            HttpMethod.Get, $"builds/id:{buildId}/log", null, null, HttpCompletionOption.ResponseHeadersRead,
-            cancellationToken).ConfigureAwait(false);
-
-        await EnsureSuccessAsync(response, $"log for build {buildId}", cancellationToken).ConfigureAwait(false);
+        using HttpResponseMessage response = await OpenLogResponseAsync(buildId, cancellationToken)
+            .ConfigureAwait(false);
 
         bool windowed = startLine > 0 || endLine > 0;
         bool searching = !string.IsNullOrWhiteSpace(search);
@@ -309,6 +334,35 @@ public sealed class TeamCityClient : IDisposable
 
         IReadOnlyList<string> lines = windowed || searching ? selected : [.. tail];
         return new TeamCityLogRead(lines, number, stoppedAtLimit, outputTruncated);
+    }
+
+    /// <summary>
+    /// Requests a build log. 2026.x removed the REST log sub-resource; when the REST path answers
+    /// 404 the web UI's download endpoint is tried instead — it serves the same plain-text log and
+    /// accepts the same bearer token — rather than reporting a log that does exist as missing.
+    /// </summary>
+    private async Task<HttpResponseMessage> OpenLogResponseAsync(long buildId, CancellationToken cancellationToken)
+    {
+        HttpResponseMessage response = await SendAsync(
+            HttpMethod.Get, $"builds/id:{buildId}/log", null, null, HttpCompletionOption.ResponseHeadersRead,
+            cancellationToken).ConfigureAwait(false);
+
+        try
+        {
+            await EnsureSuccessAsync(response, $"log for build {buildId}", cancellationToken)
+                .ConfigureAwait(false);
+            return response;
+        }
+        catch (TeamCityException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            response.Dispose();
+            response = await SendAsync(
+                HttpMethod.Get, "../../downloadBuildLog.html", $"buildId={buildId}", null,
+                HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+            await EnsureSuccessAsync(response, $"log for build {buildId}", cancellationToken)
+                .ConfigureAwait(false);
+            return response;
+        }
     }
 
     // ── Artifacts ────────────────────────────────────────────────────────────
@@ -403,14 +457,21 @@ public sealed class TeamCityClient : IDisposable
     private async Task<IReadOnlyList<TeamCityArtifactEntry>> GetArtifactDirectoryAsync(
         long buildId, string path, CancellationToken cancellationToken)
     {
-        string query = $"fields={Encode(ArtifactEntryFields)}";
-        if (path.Length > 0) query = $"path={Encode(path)}&{query}";
+        // 2026.x replaced artifacts/entries with artifacts/children, which addresses the directory
+        // through the URL instead of a query parameter. Segments are encoded individually so a
+        // caller cannot escape the build's artifact tree.
+        string encoded = string.Join('/', path
+            .Split('/', StringSplitOptions.RemoveEmptyEntries)
+            .Select(segment => Encode(segment)));
 
         using JsonDocument doc = await GetJsonAsync(
-            $"builds/id:{buildId}/artifacts/entries", query, 1_000_000, cancellationToken).ConfigureAwait(false);
+            encoded.Length == 0
+                ? $"builds/id:{buildId}/artifacts/children"
+                : $"builds/id:{buildId}/artifacts/children/{encoded}",
+            $"fields={Encode(ArtifactEntryFields)}", 1_000_000, cancellationToken).ConfigureAwait(false);
 
         TeamCityArtifactEntryList? list = doc.RootElement.Deserialize<TeamCityArtifactEntryList>(JsonOptions);
-        return list?.Entries ?? [];
+        return list?.All ?? [];
     }
 
     /// <summary>

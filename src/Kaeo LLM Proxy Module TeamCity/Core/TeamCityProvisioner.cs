@@ -79,16 +79,22 @@ public sealed class TeamCityProvisioner
     }
 
     /// <summary>Returns the full configuration of one build configuration as JSON text.</summary>
+    /// <remarks>
+    /// The field list is bare: since 2026.x a single-object GET that asks for a <c>buildType(...)</c>
+    /// wrapped root silently returns an empty object. Sub-selectors keep their element names.
+    /// </remarks>
     public async Task<string> DescribeBuildTypeAsync(string buildTypeId, CancellationToken cancellationToken)
     {
         string query = "fields=" + TeamCityClient.Encode(
-            "buildType(id,name,description,projectId,paused,"
+            "id,name,description,projectId,paused,"
             + "settings(property(name,value)),"
             + "parameters(property(name,value)),"
             + "vcs-root-entries(vcs-root-entry(id,checkout-rules,vcs-root(id,name,vcsName,properties(property(name,value))))),"
             + "steps(step(id,name,type,enabled,properties(property(name,value)))),"
             + "triggers(trigger(id,type,name,disabled,properties(property(name,value)))),"
             + "features(feature(id,type,properties(property(name,value)))),"
+            + "snapshot-dependencies(snapshot-dependency(id,type,source-buildType(id,name,projectId))),"
+            + "artifact-dependencies(artifact-dependency(id,type,source-buildType(id,name,projectId),properties(property(name,value)))),"
             + "agent-requirements(agent-requirement(id,type,properties(property(name,value)))))");
 
         return await _client.ReadAsync(
@@ -375,8 +381,11 @@ public sealed class TeamCityProvisioner
     private async Task ApplyEditAsync(
         string path, string fields, string what, Action<JsonObject> edit, CancellationToken cancellationToken)
     {
+        // Callers name the entity type for readability, but 2026.x returns an empty object for a
+        // wrapped root on a single-entity GET — and PUTting an edited empty object back would wipe
+        // the entity — so the wrapper is stripped and the inner fields requested bare.
         string json = await _client.ReadAsync(
-            path, $"fields={TeamCityClient.Encode(fields)}", ConfigMaxBytes, cancellationToken)
+            path, $"fields={TeamCityClient.Encode(UnwrapFields(fields))}", ConfigMaxBytes, cancellationToken)
             .ConfigureAwait(false);
 
         JsonObject entity;
@@ -415,9 +424,9 @@ public sealed class TeamCityProvisioner
             },
             cancellationToken);
 
-    /// <summary>Renames, re-describes or pauses a build configuration.</summary>
+    /// <summary>Renames, re-describes, pauses or moves a build configuration.</summary>
     public Task UpdateBuildTypeAsync(
-        string buildTypeId, string? name, string? description, bool? paused,
+        string buildTypeId, string? name, string? description, bool? paused, string? parentProject,
         CancellationToken cancellationToken)
         => ApplyEditAsync(
             $"buildTypes/id:{TeamCityClient.Encode(buildTypeId)}",
@@ -428,8 +437,184 @@ public sealed class TeamCityProvisioner
                 if (name is not null) entity["name"] = name;
                 if (description is not null) entity["description"] = description;
                 if (paused is not null) entity["paused"] = paused.Value;
+                if (!string.IsNullOrWhiteSpace(parentProject))
+                    entity["project"] = new JsonObject { ["id"] = parentProject };
             },
             cancellationToken);
+
+    /// <summary>
+    /// Strips a <c>type(...)</c> wrapper from a field list, returning the inner selection. Field
+    /// lists without a wrapper are passed through unchanged.
+    /// </summary>
+    internal static string UnwrapFields(string fields)
+    {
+        int open = fields.IndexOf('(');
+        int close = fields.LastIndexOf(')');
+        return open > 0 && close > open ? fields[(open + 1)..close] : fields;
+    }
+
+    // ── Dependencies ──────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Adds a snapshot dependency: the dependent build waits for a matching revision of the source
+    /// build before it starts. The <c>type</c> field is required by the server; everything else
+    /// takes TeamCity's own defaults.
+    /// </summary>
+    public async Task<string> AddSnapshotDependencyAsync(
+        string dependentBuildTypeId, string sourceBuildTypeId, CancellationToken cancellationToken)
+    {
+        JsonObject body = new()
+        {
+            ["type"] = "snapshot_dependency",
+            ["source-buildType"] = new JsonObject { ["id"] = sourceBuildTypeId },
+        };
+
+        string json = await _client.PostAsync(
+            $"buildTypes/id:{TeamCityClient.Encode(dependentBuildTypeId)}/snapshot-dependencies",
+            body.ToJsonString(WriteOptions),
+            $"a snapshot dependency on {sourceBuildTypeId}", cancellationToken).ConfigureAwait(false);
+
+        return ReadCreatedId(json, "snapshot dependency");
+    }
+
+    /// <summary>
+    /// Adds an artifact dependency: the dependent build copies the source build's artifacts into its
+    /// working copy before running. 2026.x wants the rules and revision as properties rather than a
+    /// top-level artifactRules field; the revision defaults to the source's latest successful build.
+    /// </summary>
+    public async Task<string> AddArtifactDependencyAsync(
+        string dependentBuildTypeId, string sourceBuildTypeId, string? pathRules,
+        CancellationToken cancellationToken)
+    {
+        List<KeyValuePair<string, string>> props =
+        [
+            new("pathRules", string.IsNullOrWhiteSpace(pathRules) ? "=>" : pathRules.Trim()),
+            new("revisionName", "latest successful"),
+            new("revisionValue", sourceBuildTypeId),
+        ];
+
+        JsonObject body = new()
+        {
+            ["type"] = "artifact_dependency",
+            ["source-buildType"] = new JsonObject { ["id"] = sourceBuildTypeId },
+            ["properties"] = PropertyArray(props),
+        };
+
+        string json = await _client.PostAsync(
+            $"buildTypes/id:{TeamCityClient.Encode(dependentBuildTypeId)}/artifact-dependencies",
+            body.ToJsonString(WriteOptions),
+            $"an artifact dependency on {sourceBuildTypeId}", cancellationToken).ConfigureAwait(false);
+
+        return ReadCreatedId(json, "artifact dependency");
+    }
+
+    /// <summary>
+    /// Removes a dependency, addressed by either its own id or the source build's id. The two kinds
+    /// are deleted differently — snapshot dependencies by source build type, artifact dependencies by
+    /// their internal id — so the dependent's current list decides which endpoint takes the delete.
+    /// </summary>
+    public async Task<string> RemoveDependencyAsync(
+        string dependentBuildTypeId, string dependencyId, CancellationToken cancellationToken)
+    {
+        string query = "fields=" + TeamCityClient.Encode(
+            "id,snapshot-dependencies(snapshot-dependency(id,source-buildType(id))),"
+            + "artifact-dependencies(artifact-dependency(id,source-buildType(id)))");
+        string json = await _client.ReadAsync(
+            $"buildTypes/id:{TeamCityClient.Encode(dependentBuildTypeId)}",
+            query, ConfigMaxBytes, cancellationToken).ConfigureAwait(false);
+
+        bool isSnapshot = false;
+        string? artifactDepId = null;
+        using (JsonDocument doc = JsonDocument.Parse(json))
+        {
+            JsonElement root = doc.RootElement;
+            isSnapshot = DependencyMatches(root, "snapshot-dependencies", "snapshot-dependency", dependencyId);
+            if (!isSnapshot)
+                artifactDepId = FindArtifactDependencyId(root, dependencyId);
+        }
+
+        if (isSnapshot)
+        {
+            await _client.DeleteAsync(
+                $"buildTypes/id:{TeamCityClient.Encode(dependentBuildTypeId)}"
+                + $"/snapshot-dependencies/buildType:(id:{TeamCityClient.Encode(dependencyId)})",
+                $"the snapshot dependency on {dependencyId}", cancellationToken).ConfigureAwait(false);
+            return $"Removed the snapshot dependency of {dependentBuildTypeId} on {dependencyId}.";
+        }
+
+        if (artifactDepId is not null)
+        {
+            await _client.DeleteAsync(
+                $"buildTypes/id:{TeamCityClient.Encode(dependentBuildTypeId)}"
+                + $"/artifact-dependencies/id:{TeamCityClient.Encode(artifactDepId)}",
+                $"the artifact dependency {artifactDepId}", cancellationToken).ConfigureAwait(false);
+            return $"Removed the artifact dependency {artifactDepId} from {dependentBuildTypeId}.";
+        }
+
+        throw new TeamCityException(
+            $"{dependentBuildTypeId} has no dependency matching '{dependencyId}'. "
+            + "Read ci_config to see its current dependencies.");
+    }
+
+    /// <summary>True when a dependency node's own id or source build id equals <paramref name="id"/>.</summary>
+    private static bool DependencyMatches(JsonElement root, string collection, string element, string id)
+    {
+        if (!root.TryGetProperty(collection, out JsonElement wrapper)
+            || !wrapper.TryGetProperty(element, out JsonElement array)
+            || array.ValueKind != JsonValueKind.Array)
+        {
+            return false;
+        }
+
+        foreach (JsonElement item in array.EnumerateArray())
+        {
+            if (IdMatches(item, "id", id) || IdMatches(item, "source-buildType", id, "id")) return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Finds the internal id of the artifact dependency whose id or source build matches.</summary>
+    private static string? FindArtifactDependencyId(JsonElement root, string id)
+    {
+        if (!root.TryGetProperty("artifact-dependencies", out JsonElement wrapper)
+            || !wrapper.TryGetProperty("artifact-dependency", out JsonElement array)
+            || array.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        foreach (JsonElement item in array.EnumerateArray())
+        {
+            if (item.TryGetProperty("id", out JsonElement own) && own.ValueKind == JsonValueKind.String
+                && string.Equals(own.GetString(), id, StringComparison.OrdinalIgnoreCase))
+            {
+                return own.GetString();
+            }
+
+            if (IdMatches(item, "source-buildType", id, "id")
+                && item.TryGetProperty("id", out JsonElement fallback) && fallback.ValueKind == JsonValueKind.String)
+            {
+                return fallback.GetString();
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Compares a (possibly nested) string property against a value, case-insensitively.</summary>
+    private static bool IdMatches(JsonElement item, string property, string value, params string[] path)
+    {
+        JsonElement current = item;
+        foreach (string step in new[] { property }.Concat(path))
+        {
+            if (!current.TryGetProperty(step, out JsonElement next)) return false;
+            current = next;
+        }
+
+        return current.ValueKind == JsonValueKind.String
+            && string.Equals(current.GetString(), value, StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>Changes a VCS root's name and properties, such as its URL or branch spec.</summary>
     public Task UpdateVcsRootAsync(

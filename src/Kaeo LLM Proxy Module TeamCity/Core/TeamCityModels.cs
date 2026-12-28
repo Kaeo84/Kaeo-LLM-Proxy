@@ -118,11 +118,21 @@ public sealed class TeamCityBuildList
     public List<TeamCityBuild> Builds { get; set; } = [];
 }
 
-/// <summary>Envelope for an artifact entry collection.</summary>
+/// <summary>
+/// Envelope for an artifact collection. The older <c>entries</c> endpoint named the array
+/// <c>entry</c>; the 2026.x <c>children</c> endpoint names it <c>file</c> even for directories.
+/// </summary>
 public sealed class TeamCityArtifactEntryList
 {
     [JsonPropertyName("entry")]
     public List<TeamCityArtifactEntry> Entries { get; set; } = [];
+
+    [JsonPropertyName("file")]
+    public List<TeamCityArtifactEntry> Files { get; set; } = [];
+
+    /// <summary>Whichever array the endpoint used.</summary>
+    [JsonIgnore]
+    public IReadOnlyList<TeamCityArtifactEntry> All => Entries.Count > 0 ? Entries : Files;
 }
 
 /// <summary>Envelope for the build queue collection.</summary>
@@ -258,9 +268,21 @@ public sealed class TeamCityArtifactEntry
     [JsonPropertyName("modificationTime")]
     public string? ModificationTime { get; set; }
 
-    /// <summary>True for a folder; TeamCity marks these <c>DIR</c> rather than omitting the type.</summary>
+    /// <summary>Download link reported by the 2026.x children endpoint; absent for directories.</summary>
+    [JsonPropertyName("content")]
+    public TeamCityArtifactLink? Content { get; set; }
+
+    /// <summary>Sub-directory listing link reported by the 2026.x children endpoint; absent for files.</summary>
+    [JsonPropertyName("children")]
+    public TeamCityArtifactLink? Children { get; set; }
+
+    /// <summary>
+    /// True for a folder. The older endpoint marked these <c>DIR</c>; the 2026.x children endpoint
+    /// omits the type entirely and distinguishes them by offering <c>children</c> without <c>content</c>.
+    /// </summary>
     [JsonIgnore]
-    public bool IsDirectory => string.Equals(Type, "DIR", StringComparison.OrdinalIgnoreCase);
+    public bool IsDirectory => string.Equals(Type, "DIR", StringComparison.OrdinalIgnoreCase)
+        || (Type is null && Children?.Href is not null && Content?.Href is null);
 
     /// <summary>
     /// Path relative to the artifact root. The server only reports <see cref="Name"/>, so a
@@ -293,6 +315,16 @@ public sealed class TeamCityArtifactEntry
 
         return FormattableString.Invariant($"{value:0.#} {units[unit]}");
     }
+}
+
+/// <summary>A link node (<c>content</c> / <c>children</c>) on an artifact entry.</summary>
+public sealed class TeamCityArtifactLink
+{
+    [JsonPropertyName("href")]
+    public string? Href { get; set; }
+
+    [JsonPropertyName("hrefType")]
+    public string? HrefType { get; set; }
 }
 
 /// <summary>

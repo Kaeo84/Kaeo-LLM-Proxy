@@ -21,6 +21,8 @@ when two could do the job, and what to chain next.
 | You genuinely need an answer to continue | `chat_ask` | `chat_send` | Send-and-hope loses the answer entirely |
 | You want a build's outcome | `ci_wait` | polling `ci_build` | `ci_wait` polls for you and returns the final result |
 | You want to run a build once | `ci_trigger` | `ci_trigger_add` | `ci_trigger_add` creates a VCS trigger so future pushes build; it runs nothing now |
+| You want B to build after A finishes | `ci_dependency_add` (snapshot) | `ci_trigger_add` on B | A snapshot dependency orders B behind A in the queue; a VCS trigger only reacts to commits |
+| You want B to consume A's published files | `ci_dependency_add` with `kind: "artifact"` | scripting a copy | TeamCity fetches A's artifacts into B's checkout according to the path rules |
 | You want to change TeamCity itself | `ci_provision` / `ci_*_create` | editing the UI | The write tools are off by default; switch on "Allow changing configuration" first |
 
 ## The ship-and-notify loop
@@ -55,8 +57,34 @@ partial success; it will create duplicates.
 
 TeamCity derives ids from names, so the id you get back is not always the name you typed. Use
 the returned id in follow-up calls, and pass `buildId` to `ci_provision` when the exact id
-matters. `ci_config` is the way to see the ids of existing steps, triggers and features that
-`ci_delete` needs.
+matters. `ci_config` is the way to see the ids of existing steps, triggers, features and
+dependencies that `ci_delete` needs.
+
+## Wiring builds into a pipeline
+
+Pass `dependsOn` to `ci_provision` to order a new build behind existing ones, or add relations
+afterwards with `ci_dependency_add`:
+
+- `kind: "snapshot"` (the default) makes the build queue the dependent build after its source.
+  Chain A → B → C and you have a pipeline without touching the Build Chains feature.
+- `kind: "artifact"` additionally copies the source build's published files into the dependent
+  build's checkout; `artifactRules` uses TeamCity path rules (`dist=>` publishes `dist/` to the
+  checkout root). The source must actually publish artifacts (`ci_artifacts_set`).
+
+Both accept a build type id or name in `dependsOn`. Removing one is `ci_delete` with
+`kind: "dependency"`, `build` set to the dependent build and `id` set to the source build shown
+by `ci_config` — the module classifies snapshot vs artifact and deletes the right one.
+
+## Logs and artifacts of past builds
+
+`ci_log` accepts a build number or id and returns a tail (default), a line window, or only lines
+matching `search` — prefer `search` on long logs instead of paging through everything. On
+TeamCity 2026.x the REST log sub-resource is gone; the module falls back to the server's
+download endpoint transparently, so a 404 from `ci_log` means the build truly has no log.
+
+`ci_artifacts` walks the artifact tree breadth-first with a depth and entry cap, so a build that
+publishes thousands of files will not flood the response — narrow with `path` rather than
+raising the caps.
 
 ## Chat: what actually reaches you
 

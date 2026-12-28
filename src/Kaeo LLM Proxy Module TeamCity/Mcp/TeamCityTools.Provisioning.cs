@@ -53,7 +53,8 @@ internal sealed partial class TeamCityTools
     [McpServerTool(Name = "ci_provision"), Description(
         "Creates a complete TeamCity build configuration in one call: an optional new sub-project, a "
         + "Git VCS root, the build configuration, its checkout rules, parameters, build steps, "
-        + "artifact publishing, a VCS trigger, an agent OS requirement and a build number pattern. "
+        +        "artifact publishing, a VCS trigger, an agent OS requirement, a build number pattern and "
+        + "snapshot dependencies on existing builds. "
         + "Disabled unless \"Allow changing configuration\" is switched on in the module settings. "
         + "Reports every id it created; if a later stage fails, what already exists is still listed "
         + "so it can be finished by hand or removed with ci_delete.")]
@@ -83,6 +84,9 @@ internal sealed partial class TeamCityTools
         string? runsOn = null,
         [Description("Build number pattern, e.g. \"1.0.0.%build.counter%\". Optional.")]
         string? buildNumberPattern = null,
+        [Description("Build names or ids this build should wait for (snapshot dependencies), one per "
+            + "entry. Optional; each must already exist.")]
+        string[]? dependsOn = null,
         CancellationToken cancellationToken = default)
         => RunAsync(async (settings, client) =>
         {
@@ -191,6 +195,21 @@ internal sealed partial class TeamCityTools
                         buildTypeId, "buildNumberPattern", buildNumberPattern!, cancellationToken)
                         .ConfigureAwait(false);
                     created.Add($"build number pattern {buildNumberPattern}");
+                }
+
+                foreach (string entry in (dependsOn ?? Array.Empty<string>())
+                             .Where(entry => !string.IsNullOrWhiteSpace(entry)))
+                {
+                    string? source = _service.ResolveBuildType(settings, entry, out string sourceError);
+                    if (source is null)
+                    {
+                        created.Add($"snapshot dependency on '{entry}' skipped — {sourceError}");
+                        continue;
+                    }
+
+                    await provisioner.AddSnapshotDependencyAsync(
+                        buildTypeId, source!, cancellationToken).ConfigureAwait(false);
+                    created.Add($"snapshot dependency on {source}");
                 }
 
                 StringBuilder output = new();
@@ -450,7 +469,8 @@ internal sealed partial class TeamCityTools
         string? name = null,
         [Description("New description. Pass an empty string to clear it. Optional.")]
         string? description = null,
-        [Description("New parent project id, for kind \"project\" only. Optional.")]
+        [Description("New parent project id, for kind \"project\" or \"build\" (moves the build into "
+            + "another project). Optional.")]
         string? parent = null,
         [Description("Pause or resume the build, for kind \"build\" only. Optional.")]
         bool? paused = null,
@@ -490,8 +510,8 @@ internal sealed partial class TeamCityTools
 
             // Reject a field that belongs to a different kind rather than silently ignoring it; a
             // caller that thinks it paused a build and did not is worse off than one told no.
-            if (parent is not null && what != "project")
-                return "parent only applies to kind \"project\".";
+            if (parent is not null && what is not ("project" or "build"))
+                return "parent only applies to kinds \"project\" and \"build\".";
             if (paused is not null && what != "build")
                 return "paused only applies to kind \"build\". A step or trigger uses enabled.";
             if (enabled is not null && what is not ("step" or "trigger"))
@@ -531,10 +551,11 @@ internal sealed partial class TeamCityTools
                 string? buildTypeId = _service.ResolveBuildType(settings, trimmedId, out string resolveError);
                 if (buildTypeId is null) return resolveError;
 
-                if (renamed is not null || description is not null || paused is not null)
+                if (renamed is not null || description is not null || paused is not null
+                    || !string.IsNullOrWhiteSpace(parent))
                 {
                     await provisioner.UpdateBuildTypeAsync(
-                        buildTypeId!, renamed, description, paused, cancellationToken).ConfigureAwait(false);
+                        buildTypeId!, renamed, description, paused, parent, cancellationToken).ConfigureAwait(false);
                 }
 
                 foreach (KeyValuePair<string, string> entry in set)
@@ -549,7 +570,7 @@ internal sealed partial class TeamCityTools
                         .ConfigureAwait(false);
                 }
 
-                return DescribeChange($"the build configuration {buildTypeId}", renamed, description, null,
+                return DescribeChange($"the build configuration {buildTypeId}", renamed, description, parent,
                     paused, null, set, remove);
             }
 
@@ -630,20 +651,21 @@ internal sealed partial class TeamCityTools
 
     [McpServerTool(Name = "ci_delete"), Description(
         "Deletes TeamCity configuration: a project, a build configuration, a VCS root, a VCS root "
-        + "attachment, one step, trigger, setting or agent requirement of a build configuration, or a "
-        + "single build setting. Permanent and irreversible — confirm the id with ci_config or "
-        + "ci_projects first. Deleting a project removes everything inside it. Disabled unless "
-        + "\"Allow changing configuration\" is switched on in the module settings.")]
+        + "attachment, one step, trigger, dependency, setting or agent requirement of a build "
+        + "configuration, or a single build setting. Permanent and irreversible — confirm the id with "
+        + "ci_config or ci_projects first. Deleting a project removes everything inside it. Disabled "
+        + "unless \"Allow changing configuration\" is switched on in the module settings.")]
     public Task<string> DeleteAsync(
         [Description("What to delete: \"project\", \"build\", \"vcsRoot\", \"vcsRootEntry\", \"step\", "
-            + "\"trigger\", \"requirement\" or \"setting\".")]
+            + "\"trigger\", \"dependency\", \"requirement\" or \"setting\".")]
         string kind,
         [Description("Id to delete. For a step, trigger, VCS root entry or agent requirement this is the "
-            + "sub-resource id shown by ci_config, e.g. RUNNER_12. For kind \"setting\" it is the setting "
-            + "name, e.g. cleanCheckout.")]
+            + "sub-resource id shown by ci_config, e.g. RUNNER_12. For kind \"dependency\" it is the "
+            + "source build's id or the dependency id shown by ci_config. For kind \"setting\" it is the "
+            + "setting name, e.g. cleanCheckout.")]
         string id,
         [Description("Build the thing belongs to (name or build type id). Required for kind \"step\", "
-            + "\"trigger\", \"vcsRootEntry\", \"requirement\" and \"setting\".")]
+            + "\"trigger\", \"vcsRootEntry\", \"dependency\", \"requirement\" and \"setting\".")]
         string? build = null,
         CancellationToken cancellationToken = default)
         => RunAsync(async (settings, client) =>
@@ -671,6 +693,7 @@ internal sealed partial class TeamCityTools
                 case "step":
                 case "trigger":
                 case "vcsrootentry":
+                case "dependency":
                 case "requirement":
                 case "setting":
                 {
@@ -695,6 +718,9 @@ internal sealed partial class TeamCityTools
                                 .ConfigureAwait(false);
                             return $"Detached the VCS root entry {id.Trim()} from {buildTypeId}. "
                                 + "The VCS root itself still exists.";
+                        case "dependency":
+                            return await provisioner.RemoveDependencyAsync(
+                                buildTypeId!, id.Trim(), cancellationToken).ConfigureAwait(false);
                         case "requirement":
                             await provisioner.RemoveAgentRequirementAsync(buildTypeId!, id.Trim(), cancellationToken)
                                 .ConfigureAwait(false);
@@ -710,7 +736,67 @@ internal sealed partial class TeamCityTools
 
                 default:
                     return $"'{kind}' is not something this tool can delete. Use \"project\", \"build\", "
-                        + "\"vcsRoot\", \"vcsRootEntry\", \"step\", \"trigger\", \"requirement\" or \"setting\".";
+                        + "\"vcsRoot\", \"vcsRootEntry\", \"step\", \"trigger\", \"dependency\", "
+                        + "\"requirement\" or \"setting\".";
+            }
+        }, DisabledMessage);
+
+    [McpServerTool(Name = "ci_dependency_add"), Description(
+        "Adds a dependency between two build configurations: a snapshot dependency (the dependent "
+        + "build waits for a matching revision of the source build) or an artifact dependency (the "
+        + "dependent build copies the source build's artifacts into its working copy). This is how "
+        + "build chains are wired together. Read the chain back with ci_config. Disabled unless "
+        + "\"Allow changing configuration\" is switched on in the module settings.")]
+    public Task<string> DependencyAddAsync(
+        [Description("The build that depends on another (name or build type id).")]
+        string build,
+        [Description("The source build it depends on (name or build type id).")]
+        string dependsOn,
+        [Description("Dependency kind: \"snapshot\" (default) or \"artifact\".")]
+        string? kind = null,
+        [Description("Artifact paths to copy for an artifact dependency, in TeamCity rule form, e.g. "
+            + "\"dist=>\" copies the source's dist folder to the working copy root. Optional; "
+            + "defaults to copying all artifacts. Ignored for snapshot dependencies.")]
+        string? artifactRules = null,
+        CancellationToken cancellationToken = default)
+        => RunAsync(async (settings, client) =>
+        {
+            if (!settings.ProvisioningToolEnabled) return ProvisioningDisabledMessage;
+
+            string? dependent = _service.ResolveBuildType(settings, build, out string dependentError);
+            if (dependent is null) return dependentError;
+
+            string? source = _service.ResolveBuildType(settings, dependsOn, out string sourceError);
+            if (source is null) return sourceError;
+
+            if (string.Equals(dependent, source, StringComparison.OrdinalIgnoreCase))
+                return "A build cannot depend on itself.";
+
+            TeamCityProvisioner provisioner = new(client);
+            string what = (kind ?? "snapshot").Trim().ToLowerInvariant();
+
+            try
+            {
+                if (what is "artifact" or "artifacts")
+                {
+                    string depId = await provisioner.AddArtifactDependencyAsync(
+                        dependent!, source!, artifactRules, cancellationToken).ConfigureAwait(false);
+                    return $"Added an artifact dependency {depId}: {dependent} now copies the artifacts "
+                        + $"of {source}" + (string.IsNullOrWhiteSpace(artifactRules)
+                            ? " (all artifacts)." : $" ({artifactRules!.Trim()}).");
+                }
+
+                if (what is not ("snapshot" or ""))
+                    return $"'{kind}' is not a dependency kind. Use \"snapshot\" or \"artifact\".";
+
+                await provisioner.AddSnapshotDependencyAsync(
+                    dependent!, source!, cancellationToken).ConfigureAwait(false);
+                return $"Added a snapshot dependency: {dependent} now waits for {source} "
+                    + "to finish before it starts.";
+            }
+            catch (TeamCityException ex)
+            {
+                return ex.Message;
             }
         }, DisabledMessage);
 }
