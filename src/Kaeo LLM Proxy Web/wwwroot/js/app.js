@@ -830,6 +830,7 @@
         { key: 'completionTokens', label: 'Completion tokens', type: 'num', num: true, defaultDir: 'desc', get: function (r) { return r.completionTokens || 0; } },
         { key: 'totalTokens', label: 'Total tokens', type: 'num', num: true, defaultDir: 'desc', get: function (r) { return r.totalTokens || 0; } },
         { key: 'avgMs', label: 'Avg ms', type: 'num', num: true, defaultDir: 'desc', get: function (r) { return r.averageDurationMs || 0; } },
+        { key: 'avgPps', label: 'Avg P tok/s', type: 'num', num: true, defaultDir: 'desc', get: function (r) { return r.averagePromptTokensPerSecond || 0; } },
         { key: 'avgCps', label: 'Avg C tok/s', type: 'num', num: true, defaultDir: 'desc', get: function (r) { return r.averageCompletionTokensPerSecond || 0; } }
     ];
 
@@ -855,6 +856,7 @@
                 .append($('<td class="num">').text(fmt(row.completionTokens)))
                 .append($('<td class="num">').text(fmt(row.totalTokens)))
                 .append($('<td class="num">').text((row.averageDurationMs || 0).toFixed(0)))
+                .append($('<td class="num">').text((row.averagePromptTokensPerSecond || 0).toFixed(1)))
                 .append($('<td class="num">').text((row.averageCompletionTokensPerSecond || 0).toFixed(1))));
         });
         $wrap.append($('<div class="table-wrap">').append($table.append($head).append($tbody)));
@@ -3706,6 +3708,7 @@
             ['Prompt tokens', fmt(t.promptTokens || 0)],
             ['Completion tokens', fmt(t.completionTokens || 0)],
             ['Avg P tok/s', fmtPromptSpeed(t.averagePromptTokensPerSecond)],
+            ['Avg C tok/s', fmtPromptSpeed(t.averageCompletionTokensPerSecond)],
             ['Requests', fmt(t.requests || 0)],
             ['Cache hit', cacheHit(t.cachedPromptTokens, t.promptTokens)]
         ].forEach(function (pair) {
@@ -3817,6 +3820,7 @@
         { key: 'completionTokens', label: 'Completion', type: 'num', num: true, defaultDir: 'desc', get: function (u) { return u.completionTokens || 0; } },
         { key: 'totalTokens', label: 'Total', type: 'num', num: true, defaultDir: 'desc', get: function (u) { return u.totalTokens || 0; } },
         { key: 'avgP', label: 'Avg P tok/s', type: 'num', num: true, defaultDir: 'desc', get: function (u) { return u.averagePromptTokensPerSecond || 0; } },
+        { key: 'avgC', label: 'Avg C tok/s', type: 'num', num: true, defaultDir: 'desc', get: function (u) { return u.averageCompletionTokensPerSecond || 0; } },
         { key: 'cacheHit', label: 'Cache hit', type: 'num', num: true, defaultDir: 'desc', get: cacheRatio },
         { label: 'Share', cls: 'usage-share-col' }
     ];
@@ -3828,6 +3832,7 @@
         { key: 'completionTokens', label: 'Completion', type: 'num', num: true, defaultDir: 'desc', get: function (d) { return d.completionTokens || 0; } },
         { key: 'totalTokens', label: 'Total', type: 'num', num: true, defaultDir: 'desc', get: function (d) { return d.totalTokens || 0; } },
         { key: 'avgP', label: 'Avg P tok/s', type: 'num', num: true, defaultDir: 'desc', get: function (d) { return d.averagePromptTokensPerSecond || 0; } },
+        { key: 'avgC', label: 'Avg C tok/s', type: 'num', num: true, defaultDir: 'desc', get: function (d) { return d.averageCompletionTokensPerSecond || 0; } },
         { key: 'cacheHit', label: 'Cache hit', type: 'num', num: true, defaultDir: 'desc', get: cacheRatio }
     ];
     var USAGE_DAY_MODEL_COLUMNS = [
@@ -3838,6 +3843,7 @@
         { key: 'totalTokens', label: 'Total', type: 'num', num: true, defaultDir: 'desc', get: function (m) { return m.totalTokens || 0; } },
         { key: 'cachedPromptTokens', label: 'Cached prompt', type: 'num', num: true, defaultDir: 'desc', get: function (m) { return m.cachedPromptTokens || 0; } },
         { key: 'avgP', label: 'Avg P tok/s', type: 'num', num: true, defaultDir: 'desc', get: function (m) { return m.averagePromptTokensPerSecond || 0; } },
+        { key: 'avgC', label: 'Avg C tok/s', type: 'num', num: true, defaultDir: 'desc', get: function (m) { return m.averageCompletionTokensPerSecond || 0; } },
         { key: 'cacheHit', label: 'Cache hit', type: 'num', num: true, defaultDir: 'desc', get: cacheRatio },
         { key: 'reasoningTokens', label: 'Reasoning', type: 'num', num: true, defaultDir: 'desc', get: function (m) { return m.reasoningTokens || 0; } }
     ];
@@ -3848,10 +3854,11 @@
         { key: 'completionTokens', label: 'Completion', type: 'num', num: true, defaultDir: 'desc', get: function (u) { return u.completionTokens || 0; } },
         { key: 'totalTokens', label: 'Total', type: 'num', num: true, defaultDir: 'desc', get: function (u) { return u.totalTokens || 0; } },
         { key: 'avgP', label: 'Avg P tok/s', type: 'num', num: true, defaultDir: 'desc', get: function (u) { return u.averagePromptTokensPerSecond || 0; } },
+        { key: 'avgC', label: 'Avg C tok/s', type: 'num', num: true, defaultDir: 'desc', get: function (u) { return u.averageCompletionTokensPerSecond || 0; } },
         { key: 'cacheHit', label: 'Cache hit', type: 'num', num: true, defaultDir: 'desc', get: cacheRatio }
     ];
 
-    // One inner-breakdown row: a model row (9 cells) or a user row (7 cells).
+    // One inner-breakdown row: a model row (10 cells) or a user row (8 cells).
     function usageModelRow(m) {
         return $('<tr>')
             .append($('<td>').text(m.model))
@@ -3861,6 +3868,7 @@
             .append($('<td class="num">').text(fmt(m.totalTokens)))
             .append($('<td class="num">').text(fmt(m.cachedPromptTokens)))
             .append($('<td class="num">').text(fmtPromptSpeed(m.averagePromptTokensPerSecond)))
+            .append($('<td class="num">').text(fmtPromptSpeed(m.averageCompletionTokensPerSecond)))
             .append($('<td class="num">').text(cacheHit(m.cachedPromptTokens, m.promptTokens)))
             .append($('<td class="num">').text(fmt(m.reasoningTokens)));
     }
@@ -3872,6 +3880,7 @@
             .append($('<td class="num">').text(fmt(u.completionTokens)))
             .append($('<td class="num">').text(fmt(u.totalTokens)))
             .append($('<td class="num">').text(fmtPromptSpeed(u.averagePromptTokensPerSecond)))
+            .append($('<td class="num">').text(fmtPromptSpeed(u.averageCompletionTokensPerSecond)))
             .append($('<td class="num">').text(cacheHit(u.cachedPromptTokens, u.promptTokens)));
     }
 
@@ -3894,17 +3903,18 @@
                 .append($('<td class="num">').text(fmt(u.completionTokens)))
                 .append($('<td class="num">').text(fmt(u.totalTokens)))
                 .append($('<td class="num">').text(fmtPromptSpeed(u.averagePromptTokensPerSecond)))
+                .append($('<td class="num">').text(fmtPromptSpeed(u.averageCompletionTokensPerSecond)))
                 .append($('<td class="num">').text(cacheHit(u.cachedPromptTokens, u.promptTokens)))
                 .append($('<td class="usage-share-col">').append($('<div class="usage-share">')
                     .append($('<div class="usage-share-fill">').css('width', pct + '%'))));
             // Expandable per-model breakdown for this user (u.models comes from /api/usage).
-            var $detail = $('<tr class="usage-day-detail hidden">').append($('<td colspan="9">'));
+            var $detail = $('<tr class="usage-day-detail hidden">').append($('<td colspan="10">'));
             var $inner = $('<table class="usage-model-table">').append($('<thead>').append($('<tr>')
-                .append('<th>Model</th><th>Requests</th><th>Prompt</th><th>Completion</th><th>Total</th><th>Cached prompt</th><th>Avg P tok/s</th><th>Cache hit</th><th>Reasoning</th>')));
+                .append('<th>Model</th><th>Requests</th><th>Prompt</th><th>Completion</th><th>Total</th><th>Cached prompt</th><th>Avg P tok/s</th><th>Avg C tok/s</th><th>Cache hit</th><th>Reasoning</th>')));
             var $innerBody = $('<tbody>');
             var models = u.models || [];
             if (models.length) models.forEach(function (m) { $innerBody.append(usageModelRow(m)); });
-            else $innerBody.append($('<tr>').append($('<td colspan="9" class="muted">').text('No model breakdown in this range.')));
+            else $innerBody.append($('<tr>').append($('<td colspan="10" class="muted">').text('No model breakdown in this range.')));
             $detail.find('td').append($inner.append($innerBody));
             $row.on('click', function () {
                 var wasOpen = !$detail.hasClass('hidden');
@@ -3931,7 +3941,7 @@
         var $tbody = $table.children('tbody').empty();
         var days = data.days || [];
         if (!days.length) {
-            $tbody.append($('<tr>').append($('<td colspan="8" class="muted">').text('No token usage in this range.')));
+            $tbody.append($('<tr>').append($('<td colspan="9" class="muted">').text('No token usage in this range.')));
             return;
         }
         var showUsers = viewMode === 'users';
@@ -3948,8 +3958,9 @@
                 .append($('<td class="num">').text(fmt(d.completionTokens)))
                 .append($('<td class="num">').text(fmt(d.totalTokens)))
                 .append($('<td class="num">').text(fmtPromptSpeed(d.averagePromptTokensPerSecond)))
+                .append($('<td class="num">').text(fmtPromptSpeed(d.averageCompletionTokensPerSecond)))
                 .append($('<td class="num">').text(cacheHit(d.cachedPromptTokens, d.promptTokens)));
-            var $detail = $('<tr class="usage-day-detail hidden">').append($('<td colspan="8">'));
+            var $detail = $('<tr class="usage-day-detail hidden">').append($('<td colspan="9">'));
             var $inner = $('<table class="usage-model-table">').append($('<thead>').append($('<tr>'))).append($('<tbody>'));
             var innerRows = showUsers ? (d.users || []) : (d.models || []);
             // The inner breakdown is sortable too; a header click re-renders the whole day table

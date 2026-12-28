@@ -1269,7 +1269,9 @@ internal sealed class AppDatabase : IDisposable
                     SUM(cached_prompt_tokens),
                     SUM(reasoning_tokens),
                     SUM(CASE WHEN prompt_tokens_per_second > 0 THEN prompt_tokens_per_second ELSE 0 END),
-                    SUM(CASE WHEN prompt_tokens_per_second > 0 THEN 1 ELSE 0 END)
+                    SUM(CASE WHEN prompt_tokens_per_second > 0 THEN 1 ELSE 0 END),
+                    SUM(CASE WHEN completion_tokens_per_second > 0 THEN completion_tokens_per_second ELSE 0 END),
+                    SUM(CASE WHEN completion_tokens_per_second > 0 THEN 1 ELSE 0 END)
                 FROM requests
                 WHERE timestamp_utc >= $from AND timestamp_utc < $to
                     AND (prompt_tokens > 0 OR completion_tokens > 0 OR total_tokens > 0)
@@ -1308,7 +1310,9 @@ internal sealed class AppDatabase : IDisposable
                     reader.GetInt64(7),
                     reader.GetInt64(8),
                     reader.GetDouble(9),
-                    reader.GetInt64(10)));
+                    reader.GetInt64(10),
+                    reader.GetDouble(11),
+                    reader.GetInt64(12)));
             }
 
             return rows;
@@ -1345,6 +1349,7 @@ internal sealed class AppDatabase : IDisposable
                             COALESCE(SUM(completion_tokens), 0),
                             COALESCE(SUM(CASE WHEN total_tokens > 0 THEN total_tokens ELSE prompt_tokens + completion_tokens END), 0),
                             COALESCE(AVG(duration_ms), 0),
+                            COALESCE(AVG(CASE WHEN prompt_tokens_per_second > 0 THEN prompt_tokens_per_second END), 0),
                             COALESCE(AVG(CASE WHEN completion_tokens_per_second > 0 THEN completion_tokens_per_second END), 0)
                         FROM {{RequestTable(source)}}
                         WHERE timestamp_utc >= $from;
@@ -1363,7 +1368,8 @@ internal sealed class AppDatabase : IDisposable
                             reader.GetInt64(3),
                             reader.GetInt64(4),
                             reader.GetDouble(5),
-                            reader.GetDouble(6)));
+                            reader.GetDouble(6),
+                            reader.GetDouble(7)));
                     }
                 }
             }

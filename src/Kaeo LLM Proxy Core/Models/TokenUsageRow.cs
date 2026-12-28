@@ -7,8 +7,9 @@ namespace Kaeo.LlmProxy.Core.Models;
 /// offset, in which case they are the viewer's calendar days; <see cref="UserId"/> is null for
 /// requests that carried no known API key (open proxy, or rows written before attribution
 /// existed). <see cref="TotalTokens"/> falls back to prompt + completion when the upstream
-/// did not report a usage total. Prompt-speed sum and sample count preserve correct weighting
-/// when the dashboard combines these rows into wider date, model, or user aggregates.
+/// did not report a usage total. The prompt and completion speed sums and sample counts
+/// preserve correct weighting when the dashboard combines these rows into wider date, model,
+/// or user aggregates; both average to zero when no row in the group reported that rate.
 /// </summary>
 internal sealed record TokenUsageRow(
     string Day,
@@ -21,4 +22,6 @@ internal sealed record TokenUsageRow(
     long CachedPromptTokens,
     long ReasoningTokens,
     double PromptTokensPerSecondSum,
-    long PromptTokensPerSecondSamples);
+    long PromptTokensPerSecondSamples,
+    double CompletionTokensPerSecondSum,
+    long CompletionTokensPerSecondSamples);

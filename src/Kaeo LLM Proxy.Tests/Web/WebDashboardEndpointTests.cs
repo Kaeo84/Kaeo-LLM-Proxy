@@ -203,10 +203,17 @@ public sealed class WebDashboardEndpointTests
         string appJs = await b.Client.GetStringAsync("/js/app.js");
 
         Assert.Contains("Avg P tok/s", html);
+        Assert.Contains("Avg C tok/s", html);
         Assert.Contains("fmtPromptSpeed(t.averagePromptTokensPerSecond)", appJs);
         Assert.Contains("fmtPromptSpeed(u.averagePromptTokensPerSecond)", appJs);
         Assert.Contains("fmtPromptSpeed(d.averagePromptTokensPerSecond)", appJs);
         Assert.Contains("fmtPromptSpeed(m.averagePromptTokensPerSecond)", appJs);
+        Assert.Contains("fmtPromptSpeed(t.averageCompletionTokensPerSecond)", appJs);
+        Assert.Contains("fmtPromptSpeed(u.averageCompletionTokensPerSecond)", appJs);
+        Assert.Contains("fmtPromptSpeed(d.averageCompletionTokensPerSecond)", appJs);
+        Assert.Contains("fmtPromptSpeed(m.averageCompletionTokensPerSecond)", appJs);
+        Assert.Contains("row.averagePromptTokensPerSecond", appJs);
+        Assert.Contains("row.averageCompletionTokensPerSecond", appJs);
     }
 
     [Fact]
@@ -943,7 +950,8 @@ public sealed class WebDashboardEndpointTests
     }
 
     private static void SeedUsage(AppDatabase database, DateTime timestamp, string model, int? userId,
-             int prompt, int completion, int total, int cached = 0, double promptTokensPerSecond = 0) =>
+             int prompt, int completion, int total, int cached = 0, double promptTokensPerSecond = 0,
+             double completionTokensPerSecond = 0) =>
              database.Insert(new RequestLog
              {
                  Timestamp = timestamp,
@@ -958,6 +966,7 @@ public sealed class WebDashboardEndpointTests
                      TotalTokens = total,
                      CachedPromptTokens = cached,
                      PromptTokensPerSecond = promptTokensPerSecond,
+                     CompletionTokensPerSecond = completionTokensPerSecond,
                  });
 
     private static string DayString(DateTime day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -1382,6 +1391,56 @@ public sealed class WebDashboardEndpointTests
         JsonElement bucketM1 = Assert.Single(bucket.GetProperty("byModel").EnumerateArray(),
             m => m.GetProperty("model").GetString() == "m1");
         Assert.Equal(150, bucketM1.GetProperty("averagePromptTokensPerSecond").GetDouble());
+    }
+
+    [Fact]
+    public async Task Usage_ReportsWeightedAverageCompletionSpeedAtEveryAggregationLevel()
+    {
+        await using Bundle b = await CreateBundleAsync();
+        HttpResponseMessage created = await b.Client.PostAsJsonAsync("/api/users", new { name = "Speed Consumer" });
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
+        using JsonDocument createdDoc = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+        int consumerId = createdDoc.RootElement.GetProperty("id").GetInt32();
+        ProxyUser admin = b.Database.LoadProxyUsers().Single(u => u.DashboardUsername == DashboardTestSession.AdminUsername);
+
+        DateTime today = DateTime.Today.AddHours(9);
+        SeedUsage(b.Database, today, "m1", admin.Id, 100, 10, 110, completionTokensPerSecond: 100);
+        SeedUsage(b.Database, today.AddMinutes(1), "m1", admin.Id, 100, 10, 110, completionTokensPerSecond: 300);
+        SeedUsage(b.Database, today, "m1", consumerId, 100, 10, 110, completionTokensPerSecond: 50);
+        SeedUsage(b.Database, today, "m2", consumerId, 100, 10, 110);
+
+        using JsonDocument doc = JsonDocument.Parse(await b.Client.GetStringAsync("/api/usage"));
+        JsonElement root = doc.RootElement;
+        Assert.Equal(150, root.GetProperty("totals").GetProperty("averageCompletionTokensPerSecond").GetDouble());
+
+        JsonElement adminRow = Assert.Single(root.GetProperty("byUser").EnumerateArray(),
+            u => u.GetProperty("userId").GetInt32() == admin.Id);
+        Assert.Equal(200, adminRow.GetProperty("averageCompletionTokensPerSecond").GetDouble());
+        JsonElement consumerRow = Assert.Single(root.GetProperty("byUser").EnumerateArray(),
+            u => u.GetProperty("userId").GetInt32() == consumerId);
+        Assert.Equal(50, consumerRow.GetProperty("averageCompletionTokensPerSecond").GetDouble());
+        JsonElement consumerM1 = Assert.Single(consumerRow.GetProperty("models").EnumerateArray(),
+            m => m.GetProperty("model").GetString() == "m1");
+        Assert.Equal(50, consumerM1.GetProperty("averageCompletionTokensPerSecond").GetDouble());
+
+        JsonElement day = Assert.Single(root.GetProperty("days").EnumerateArray());
+        Assert.Equal(150, day.GetProperty("averageCompletionTokensPerSecond").GetDouble());
+        JsonElement dayM1 = Assert.Single(day.GetProperty("models").EnumerateArray(),
+            m => m.GetProperty("model").GetString() == "m1");
+        Assert.Equal(150, dayM1.GetProperty("averageCompletionTokensPerSecond").GetDouble());
+        JsonElement dayM2 = Assert.Single(day.GetProperty("models").EnumerateArray(),
+            m => m.GetProperty("model").GetString() == "m2");
+        Assert.Equal(0, dayM2.GetProperty("averageCompletionTokensPerSecond").GetDouble());
+        JsonElement dayConsumer = Assert.Single(day.GetProperty("users").EnumerateArray(),
+            u => u.GetProperty("userId").GetInt32() == consumerId);
+        Assert.Equal(50, dayConsumer.GetProperty("averageCompletionTokensPerSecond").GetDouble());
+
+        JsonElement bucket = Assert.Single(root.GetProperty("buckets").EnumerateArray(),
+            x => x.GetProperty("key").GetString() == DayString(DateTime.Today));
+        Assert.Equal(150, bucket.GetProperty("averageCompletionTokensPerSecond").GetDouble());
+        JsonElement bucketM1 = Assert.Single(bucket.GetProperty("byModel").EnumerateArray(),
+            m => m.GetProperty("model").GetString() == "m1");
+        Assert.Equal(150, bucketM1.GetProperty("averageCompletionTokensPerSecond").GetDouble());
     }
 
     [Fact]
@@ -2208,7 +2267,26 @@ public sealed class WebDashboardEndpointTests
             Assert.Equal(0, source.GetProperty("promptTokens").GetInt64());
             Assert.Equal(0, source.GetProperty("completionTokens").GetInt64());
             Assert.Equal(0, source.GetProperty("totalTokens").GetInt64());
+            Assert.Equal(0, source.GetProperty("averagePromptTokensPerSecond").GetDouble());
+            Assert.Equal(0, source.GetProperty("averageCompletionTokensPerSecond").GetDouble());
         }
+    }
+
+    [Fact]
+    public async Task Traffic_ReportsBothTokenSpeedAverages_PerSource()
+    {
+        await using Bundle b = await CreateBundleAsync();
+        DateTime now = DateTime.UtcNow;
+        SeedUsage(b.Database, now, "m1", null, 100, 10, 110, promptTokensPerSecond: 100, completionTokensPerSecond: 20);
+        SeedUsage(b.Database, now.AddMinutes(-1), "m1", null, 100, 10, 110, promptTokensPerSecond: 300, completionTokensPerSecond: 40);
+        SeedUsage(b.Database, now.AddMinutes(-2), "m1", null, 100, 10, 110);
+
+        using JsonDocument doc = JsonDocument.Parse(await b.Client.GetStringAsync("/api/traffic"));
+        JsonElement proxy = Assert.Single(doc.RootElement.GetProperty("sources").EnumerateArray(),
+            s => s.GetProperty("source").GetString() == "proxy");
+        // Zero-rate rows are excluded from both averages, so the two seeded rates average to 200/30.
+        Assert.Equal(200, proxy.GetProperty("averagePromptTokensPerSecond").GetDouble());
+        Assert.Equal(30, proxy.GetProperty("averageCompletionTokensPerSecond").GetDouble());
     }
 
     [Fact]

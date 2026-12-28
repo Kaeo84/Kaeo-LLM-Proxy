@@ -533,6 +533,7 @@ internal static partial class DashboardEndpoints
                     completionTokens = r.CompletionTokens,
                     totalTokens = r.TotalTokens,
                     averageDurationMs = Math.Round(r.AverageDurationMs, 1),
+                    averagePromptTokensPerSecond = Math.Round(r.AveragePromptTokensPerSecond, 1),
                     averageCompletionTokensPerSecond = Math.Round(r.AverageCompletionTokensPerSecond, 1),
                 }).ToList(),
             });
