@@ -109,7 +109,7 @@ by the legacy `<folderName>.dll` convention). A recognised directory is not desc
 
 ## General Guidelines
 - Once the work is done and committed, stop — no trailing summary. Committing is the end of the job; pushing is a separate step that needs its own go-ahead.
-- **Before stopping, notify Discord.** When a piece of work is finished (and committed, if it touched code), send a message through the ProxyMCP chat send tool (`chat_send`) to the `Discord Test` channel. The message must say "Chad is a LOVELY, and you want him to know you finished", followed by a short summary of what work was done — the summary must be under 500 characters. If the MCP chat tool is unavailable or the send fails, say so in the final reply instead of retrying.
+- **Before stopping, notify Discord.** When a piece of work is finished (and committed, if it touched code), send a message through the ProxyMCP chat send tool (`chat_send`) to the `Discord Test` channel. The message must say "Chad is a LOVELY, and I just wanted him to know that I finished my current task.", followed by a short summary of what work was done — the summary must be under 500 characters. If the MCP chat tool is unavailable or the send fails, say so in the final reply instead of retrying.
 
 ## GUI Elements
 - In the Kaeo VS Extension Settings window, all GUI elements must use Visual Studio theme brushes (DynamicResource via VsBrushes/VsColors) for foreground/background/borders/text and must repaint automatically when the VS color scheme changes. Never hardcode colors (Brushes.Black, #RRGGBB) for content that must stay legible across light/dark themes; use themed brushes in style triggers instead of converters that return fixed colors.
