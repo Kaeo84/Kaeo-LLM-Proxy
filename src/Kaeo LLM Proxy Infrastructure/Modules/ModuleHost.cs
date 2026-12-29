@@ -35,6 +35,13 @@ internal sealed class ModuleHost
     // report them as load failures. Populated and read only from LoadRegisteredModules.
     private readonly HashSet<string> _prunedPaths = new(StringComparer.OrdinalIgnoreCase);
 
+    // Capability-probe results for modules that are not loaded, keyed by registry id. The stamp is
+    // the assembly file's write time and length, so replacing a module file invalidates its entry.
+    // Cached because the dashboard polls the module list periodically and a probe loads the
+    // assembly; failures are cached too so a broken module is not reloaded on every poll.
+    private readonly Dictionary<int, (string Stamp, bool SupportsJson, bool SupportsSchema)> _capabilityCache = new();
+    private readonly object _capabilityLock = new();
+
     private SemaphoreSlim GetModuleGate(int id)
     {
         lock (_moduleGatesLock)
@@ -713,6 +720,151 @@ internal sealed class ModuleHost
             {
                 Log.Warning(ex, "Error stopping module {Name} during shutdown", loaded.Entry.Name);
             }
+        }
+    }
+
+    /// <summary>
+    /// Whether a module exposes a JSON or schema settings surface. Answered from the live instance
+    /// when loaded; otherwise from a throwaway probe instance, cached until the module file changes.
+    /// A failed probe is cached as "no settings" so a broken assembly is not reloaded every time the
+    /// dashboard polls the module list.
+    /// </summary>
+    public async Task<(bool SupportsJson, bool SupportsSchema)> GetSettingsCapabilitiesAsync(ModuleRegistryEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+
+        lock (_modulesLock)
+        {
+            LoadedModule? live = _loadedModules.FirstOrDefault(m => m.Entry.Id == entry.Id);
+            if (live is not null)
+                return (live.Module is IModuleSettingsJson, live.Module is IModuleSettingsSchema);
+        }
+
+        string stamp = AssemblyStamp(entry.AssemblyPath);
+        lock (_capabilityLock)
+        {
+            if (_capabilityCache.TryGetValue(entry.Id, out (string Stamp, bool SupportsJson, bool SupportsSchema) hit)
+                && hit.Stamp == stamp)
+            {
+                return (hit.SupportsJson, hit.SupportsSchema);
+            }
+        }
+
+        (bool SupportsJson, bool SupportsSchema) caps;
+        try
+        {
+            caps = await ProbeAsync(entry, m => (m is IModuleSettingsJson, m is IModuleSettingsSchema))
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Log.Debug(ex, "Settings capability probe failed for module {Module}", entry.Name ?? entry.AssemblyPath);
+            caps = (false, false);
+        }
+
+        lock (_capabilityLock)
+        {
+            _capabilityCache[entry.Id] = (stamp, caps.SupportsJson, caps.SupportsSchema);
+        }
+        return caps;
+    }
+
+    private static string AssemblyStamp(string path)
+    {
+        try
+        {
+            FileInfo info = new(path);
+            return info.Exists ? $"{info.LastWriteTimeUtc.Ticks}:{info.Length}" : "missing";
+        }
+        catch (IOException)
+        {
+            return "unknown";
+        }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="probe"/> against a throwaway, initialized instance of a registered
+    /// module that is not currently loaded, then disposes the instance and unloads its assembly.
+    /// This is what lets a disabled module's settings page be viewed and edited: the schema and the
+    /// persisted settings are static data, and <see cref="IKaeoModule.Initialize"/> is contractually
+    /// forbidden from starting services, so nothing about a disabled module becomes active by
+    /// looking at its settings. When the module is loaded its live instance is used instead.
+    /// Failures (missing file, failed verification, contract mismatch, throwing constructor or
+    /// Initialize) propagate to the caller.
+    /// </summary>
+    public async Task<T> ProbeAsync<T>(ModuleRegistryEntry entry, Func<IKaeoModule, T> probe)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        ArgumentNullException.ThrowIfNull(probe);
+
+        // Serialize with enable/disable/remove so the assembly cannot be swapped or deleted while
+        // the probe holds it.
+        SemaphoreSlim gate = GetModuleGate(entry.Id);
+        await gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            LoadedModule? live;
+            lock (_modulesLock)
+            {
+                live = _loadedModules.FirstOrDefault(m => m.Entry.Id == entry.Id);
+            }
+            if (live is not null)
+                return probe(live.Module);
+
+            if (!File.Exists(entry.AssemblyPath))
+                throw new FileNotFoundException(
+                    $"The registered module file no longer exists:\n{entry.AssemblyPath}", entry.AssemblyPath);
+
+            // The same tamper/load-policy check a real load performs; the probe is not a bypass.
+            _packageLoader.VerifyRegisteredAssembly(entry.AssemblyPath);
+
+            ModuleAssemblyLoadContext loadContext = new(entry.AssemblyPath);
+            IKaeoModule? module = null;
+            try
+            {
+                Assembly assembly = loadContext.LoadFromAssemblyPath(entry.AssemblyPath);
+                if (ModuleLoadDiagnostics.CheckContract(assembly, ModuleLabel(entry), out bool contractFatal) is string contractNote
+                    && contractFatal)
+                {
+                    throw new InvalidOperationException(contractNote);
+                }
+
+                module = await CreateModuleBoundedAsync(entry.Name ?? entry.AssemblyPath, assembly).ConfigureAwait(false);
+                string dataDirectory = Path.GetDirectoryName(_database.DatabasePath) ?? AppContext.BaseDirectory;
+                ModuleContext context = new(_databaseGateway, _secretProvider, BuildHostInfo(), _activityLog, dataDirectory);
+                bool initialized = await TryRunLifecycleAsync(
+                    entry.Name ?? entry.AssemblyPath, "Initialize",
+                    () => { module.Initialize(context); return Task.CompletedTask; }).ConfigureAwait(false);
+                if (!initialized)
+                    throw new TimeoutException($"Module '{entry.Name ?? entry.AssemblyPath}' Initialize did not complete within 30s.");
+
+                return probe(module);
+            }
+            finally
+            {
+                // The probe instance must leave nothing behind: dispose it the way unload does,
+                // then release the collectible context, or merely viewing a disabled module's
+                // settings would pin its assembly for the life of the process.
+                if (module is not null)
+                {
+                    try
+                    {
+                        if (module is IAsyncDisposable asyncDisposable)
+                            await asyncDisposable.DisposeAsync().ConfigureAwait(false);
+                        else if (module is IDisposable disposable)
+                            disposable.Dispose();
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Warning(ex, "Error disposing probe instance of module {Name}", entry.Name);
+                    }
+                }
+                loadContext.UnloadWithVerification();
+            }
+        }
+        finally
+        {
+            gate.Release();
         }
     }
 

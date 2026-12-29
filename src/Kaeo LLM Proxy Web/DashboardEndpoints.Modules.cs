@@ -14,29 +14,46 @@ internal static partial class DashboardEndpoints
     private static void MapModules(WebApplication app, AppSettings settings, ProxyHostController controller)
     {
         // The registry is the list of *installed* modules, which is what the operator asked to be
-        // shown. Everything settings-related is answered from the loaded set instead: a module that
-        // is disabled or failed to load has no live object to describe or configure, and offering a
-        // form for it would mean inventing a settings surface the module never shipped.
-        app.MapGet("/api/modules", () => Results.Json(controller.ModuleHost.GetRegistryEntries().Select(e =>
+        // shown. Installing a module makes it viewable and configurable; Enable is what turns it on
+        // for use. A disabled module has no live instance, so its settings surface is answered from
+        // a throwaway probe of its assembly (cached until the file changes) — the form describes
+        // what the module actually shipped, never something invented here.
+        app.MapGet("/api/modules", async () =>
         {
-            LoadedModule? loaded = controller.ModuleHost.LoadedModules.FirstOrDefault(l => l.Entry.Id == e.Id);
-            return new
+            List<object> cards = [];
+            foreach (ModuleRegistryEntry e in controller.ModuleHost.GetRegistryEntries())
             {
-                id = e.Id,
-                name = e.Name,
-                moduleId = e.ModuleId,
-                version = e.Version,
-                assemblyPath = e.AssemblyPath,
-                isEnabled = e.IsEnabled,
-                registeredUtc = e.RegisteredUtc,
-                lastError = e.LastError,
-                signatureState = e.SignatureState,
-                signerKeyId = e.SignerKeyId,
-                isRunning = RunningState(controller, e.Id),
-                isLoaded = loaded is not null,
-                hasSettings = loaded?.Module is IModuleSettingsJson or IModuleSettingsSchema,
-            };
-        }).ToList()));
+                LoadedModule? loaded = controller.ModuleHost.LoadedModules.FirstOrDefault(l => l.Entry.Id == e.Id);
+                bool hasSettings;
+                if (loaded is not null)
+                {
+                    hasSettings = loaded.Module is IModuleSettingsJson or IModuleSettingsSchema;
+                }
+                else
+                {
+                    (bool json, bool schema) = await controller.ModuleHost.GetSettingsCapabilitiesAsync(e);
+                    hasSettings = json || schema;
+                }
+
+                cards.Add(new
+                {
+                    id = e.Id,
+                    name = e.Name,
+                    moduleId = e.ModuleId,
+                    version = e.Version,
+                    assemblyPath = e.AssemblyPath,
+                    isEnabled = e.IsEnabled,
+                    registeredUtc = e.RegisteredUtc,
+                    lastError = e.LastError,
+                    signatureState = e.SignatureState,
+                    signerKeyId = e.SignerKeyId,
+                    isRunning = RunningState(controller, e.Id),
+                    isLoaded = loaded is not null,
+                    hasSettings,
+                });
+            }
+            return Results.Json(cards);
+        });
 
         app.MapPost("/api/modules/{id:int}/toggle", async (int id, ModuleToggle body) =>
         {
@@ -208,29 +225,55 @@ internal static partial class DashboardEndpoints
             });
         });
 
-        app.MapGet("/api/modules/{id:int}/config", (int id) =>
+        // Settings are read and written for disabled modules too: the write goes through a
+        // throwaway instance that persists to the module's own store, and takes effect the next
+        // time the module is enabled. Configure is about what the module is set to; Enable is
+        // about whether it runs.
+        app.MapGet("/api/modules/{id:int}/config", async (int id) =>
         {
             LoadedModule? loaded = controller.ModuleHost.LoadedModules.FirstOrDefault(l => l.Entry.Id == id);
-            if (loaded is null)
-                return Results.NotFound(new { error = $"Module {id} is not loaded." });
-            if (loaded.Module is not IModuleSettingsJson json)
+            if (loaded?.Module is IModuleSettingsJson live)
+                return Results.Content(live.GetSettingsJson(), "application/json");
+            if (loaded is not null)
                 return Results.Json(new { error = "This module does not expose JSON settings." }, statusCode: StatusCodes.Status501NotImplemented);
-            return Results.Content(json.GetSettingsJson(), "application/json");
+
+            ModuleRegistryEntry? entry = controller.ModuleHost.GetRegistryEntries().FirstOrDefault(e => e.Id == id);
+            if (entry is null)
+                return Results.NotFound(new { error = $"Module {id} not found." });
+
+            try
+            {
+                string? settings = await controller.ModuleHost.ProbeAsync(
+                    entry, m => (m as IModuleSettingsJson)?.GetSettingsJson());
+                if (settings is null)
+                    return Results.Json(new { error = "This module does not expose JSON settings." }, statusCode: StatusCodes.Status501NotImplemented);
+                return Results.Content(settings, "application/json");
+            }
+            catch (Exception ex) when (IsProbeFailure(ex))
+            {
+                return ProbeFailureResult(id, ex);
+            }
         });
 
         app.MapPut("/api/modules/{id:int}/config", async (int id, HttpContext context) =>
         {
             LoadedModule? loaded = controller.ModuleHost.LoadedModules.FirstOrDefault(l => l.Entry.Id == id);
-            if (loaded is null)
-                return Results.NotFound(new { error = $"Module {id} is not loaded." });
-            if (loaded.Module is not IModuleSettingsJson json)
+            ModuleRegistryEntry? entry = loaded?.Entry
+                ?? controller.ModuleHost.GetRegistryEntries().FirstOrDefault(e => e.Id == id);
+            if (entry is null)
+                return Results.NotFound(new { error = $"Module {id} not found." });
+            if (loaded is not null && loaded.Module is not IModuleSettingsJson)
                 return Results.Json(new { error = "This module does not expose JSON settings." }, statusCode: StatusCodes.Status501NotImplemented);
 
             using var reader = new StreamReader(context.Request.Body);
             string body = await reader.ReadToEndAsync();
             try
             {
-                json.ApplySettingsJson(body);
+                bool applied = loaded is not null
+                    ? ApplyToLoaded(loaded.Module, body)
+                    : await controller.ModuleHost.ProbeAsync(entry, m => ApplyToLoaded(m, body));
+                if (!applied)
+                    return Results.Json(new { error = "This module does not expose JSON settings." }, statusCode: StatusCodes.Status501NotImplemented);
             }
             catch (Exception ex) when (ex is System.Text.Json.JsonException or ArgumentException)
             {
@@ -242,6 +285,10 @@ internal static partial class DashboardEndpoints
                 return Results.Json(new { error = $"Could not persist module settings: {ex.Message}" },
                     statusCode: StatusCodes.Status503ServiceUnavailable);
             }
+            catch (Exception ex) when (IsProbeFailure(ex))
+            {
+                return ProbeFailureResult(id, ex);
+            }
             return Results.Ok();
         });
 
@@ -249,16 +296,32 @@ internal static partial class DashboardEndpoints
         // from this and writes the same JSON back through PUT /config, so a module never has to
         // ship markup and every module's page behaves identically. Modules without a schema get a
         // clear answer rather than an empty form, and the dashboard falls back to its JSON editor.
-        app.MapGet("/api/modules/{id:int}/config/schema", (int id) =>
+        app.MapGet("/api/modules/{id:int}/config/schema", async (int id) =>
         {
             LoadedModule? loaded = controller.ModuleHost.LoadedModules.FirstOrDefault(l => l.Entry.Id == id);
-            if (loaded is null)
-                return Results.NotFound(new { error = $"Module {id} is not loaded." });
-            if (loaded.Module is not IModuleSettingsSchema schema)
+            if (loaded?.Module is IModuleSettingsSchema live)
+                return Results.Json(SerializeSchema(live.GetSettingsSchema()), SchemaJsonOptions);
+            if (loaded is not null)
                 return Results.Json(new { error = "This module does not describe a settings schema." },
                     statusCode: StatusCodes.Status501NotImplemented);
 
-            return Results.Json(SerializeSchema(schema.GetSettingsSchema()), SchemaJsonOptions);
+            ModuleRegistryEntry? entry = controller.ModuleHost.GetRegistryEntries().FirstOrDefault(e => e.Id == id);
+            if (entry is null)
+                return Results.NotFound(new { error = $"Module {id} not found." });
+
+            try
+            {
+                ModuleSettingsSchema? schema = await controller.ModuleHost.ProbeAsync(
+                    entry, m => (m as IModuleSettingsSchema)?.GetSettingsSchema());
+                if (schema is null)
+                    return Results.Json(new { error = "This module does not describe a settings schema." },
+                        statusCode: StatusCodes.Status501NotImplemented);
+                return Results.Json(SerializeSchema(schema), SchemaJsonOptions);
+            }
+            catch (Exception ex) when (IsProbeFailure(ex))
+            {
+                return ProbeFailureResult(id, ex);
+            }
         });
 
         // Operations a module exposes on its settings page (test a connection, sync a repository,
@@ -267,7 +330,7 @@ internal static partial class DashboardEndpoints
         {
             LoadedModule? loaded = controller.ModuleHost.LoadedModules.FirstOrDefault(l => l.Entry.Id == id);
             if (loaded is null)
-                return Results.NotFound(new { error = $"Module {id} is not loaded." });
+                return Results.NotFound(new { error = $"Module {id} is not enabled. Enable it to run actions." });
             if (loaded.Module is not IModuleSettingsActions actions)
                 return Results.Json(new { error = "This module does not expose settings actions." },
                     statusCode: StatusCodes.Status501NotImplemented);
@@ -313,6 +376,32 @@ internal static partial class DashboardEndpoints
             return Results.Json(result, SchemaJsonOptions);
         });
     }
+
+    /// <summary>
+    /// Applies a settings document when the module exposes the JSON surface. Returns false when it
+    /// does not, so the caller can answer 501 without the probe lambda needing to.
+    /// </summary>
+    private static bool ApplyToLoaded(object module, string body)
+    {
+        if (module is not IModuleSettingsJson json)
+            return false;
+        json.ApplySettingsJson(body);
+        return true;
+    }
+
+    /// <summary>
+    /// Failures that mean "the module assembly could not be probed" rather than "the request was
+    /// bad": a missing or tampered file, a contract mismatch, or a module that threw while being
+    /// constructed or initialized. Their messages are already operator-facing headlines.
+    /// </summary>
+    private static bool IsProbeFailure(Exception ex) =>
+        ex is FileNotFoundException or InvalidOperationException or TimeoutException
+            or BadImageFormatException or TypeLoadException or MissingMethodException
+            or System.IO.InvalidDataException;
+
+    private static IResult ProbeFailureResult(int id, Exception ex) =>
+        Results.Json(new { error = $"Module {id} could not be inspected: {ex.Message}" },
+            statusCode: StatusCodes.Status503ServiceUnavailable);
 
     /// <summary>
     /// Serializes schema and action payloads: camelCase, nulls omitted, enums as lowerCamel words.

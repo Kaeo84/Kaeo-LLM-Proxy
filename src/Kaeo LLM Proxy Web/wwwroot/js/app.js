@@ -46,10 +46,14 @@
     }
 
     function getPath(obj, path) {
+        // Schema fields that carry no value (notes, read-only status lines) have no path at all;
+        // reading one is undefined, not an error.
+        if (!path) return undefined;
         return path.split('.').reduce(function (o, k) { return o == null ? undefined : o[k]; }, obj);
     }
 
     function setPath(obj, path, value) {
+        if (!path) return;
         var parts = path.split('.');
         var cur = obj;
         for (var i = 0; i < parts.length - 1; i++) {
@@ -2574,9 +2578,10 @@
                     api('POST', '/api/modules/' + m.id + '/toggle', { enabled: !m.isEnabled })
                         .then(function () { toast('Module ' + (m.isEnabled ? 'disabled' : 'enabled') + '.'); loadModules(); });
                 }).appendTo($actions);
-                // A module's settings page is part of the module. Nothing is loaded, so there is
-                // nothing to configure and no surface to invent for it.
-                if (m.isLoaded && m.hasSettings) {
+                // A module's settings page is part of the module. Installing a module makes it
+                // viewable and configurable; Enable is what turns it on for use. The server answers
+                // schema/config for a disabled module from a transient instance of its assembly.
+                if (m.hasSettings) {
                     $('<button type="button">').text('Configure').on('click', function () { moduleConfigDialog(m); }).appendTo($actions);
                 }
                 $('<button type="button" class="danger">').text('Remove').on('click', function () {
@@ -4504,7 +4509,7 @@
                 var controls = [];
                 (group.fields || []).forEach(function (spec) {
                     var f = normalize(spec);
-                    var c = control(f, getPath(values, f.path), ctx);
+                    var c = control(f, f.path ? getPath(values, f.path) : undefined, ctx);
                     controls.push(c);
                     $grid.append(c.$field);
                 });
