@@ -2735,6 +2735,20 @@
             var ctx = {
                 notice: schema.notice,
                 choices: results[1],
+                actions: schema.actions || [],
+                // A per-row operation button (install this browser, remove this channel) posts its
+                // action with just that row's key. A settings change reopens the dialog so derived
+                // rows — installed browsers, say — come back current.
+                runAction: function (actionId, recordKey) {
+                    return api('POST', '/api/modules/' + m.id + '/config/action',
+                        { action: actionId, recordKey: recordKey })
+                        .then(function (result) {
+                            toast(result.message || (result.ok ? 'Done.' : 'Failed.'), !result.ok);
+                            if (result.settingsChanged) moduleConfigDialog(m);
+                            return result;
+                        })
+                        .catch(function (err) { toast(err.message, true); throw err; });
+                },
                 refresh: function (kind) {
                     if (kind === 'credential') return api('GET', '/api/credentials', undefined, { silent: true })
                         .then(function (l) { return (l || []).map(function (c) { return c.name; }); });
@@ -2746,7 +2760,8 @@
 
             var form = FORM.build(schema.groups || [], config || {}, ctx);
             var $body = $('<div>').append(form.$el);
-            if ((schema.actions || []).length) $body.append(actionBar(m, schema, form));
+            var barActions = (schema.actions || []).filter(function (a) { return !a.inlineRecords; });
+            if (barActions.length) $body.append(actionBar(m, schema, form));
 
             function save() {
                 api('PUT', '/api/modules/' + m.id + '/config', form.read())
@@ -2839,6 +2854,8 @@
         }
 
         (schema.actions || []).forEach(function (a) {
+            // Inline actions are drawn beside the rows of their record list instead.
+            if (a.inlineRecords) return;
             var $field = $('<div class="field">').append($('<label>').text(a.label));
             if (a.hint) $field.append($('<span class="hint">').text(a.hint));
 
@@ -4461,6 +4478,28 @@
                     });
                 if (f.fixedList) $remove.prop('disabled', true).attr('title', 'This list is defined by the module.');
                 $head.append($remove);
+
+                // Actions the schema marks inline sit beside the row they act on, keyed by what the
+                // row is labelled with — the same key the Operations bar would have sent.
+                (ctx.actions || []).forEach(function (a) {
+                    if (!a.inlineRecords || a.recordListPath !== f.path) return;
+                    var $btn = $('<button type="button" class="small">').text(a.label);
+                    if (a.hint) $btn.attr('title', a.hint);
+                    $btn.on('click', function () {
+                        if (a.confirm && !window.confirm(a.confirm)) return;
+                        var key = titleOf(entry);
+                        if (key === '(unnamed)') {
+                            toast('Give this row a ' + (f.itemLabelPath || 'name') + ' first.', true);
+                            return;
+                        }
+                        $btn.prop('disabled', true).text('Running…');
+                        ctx.runAction(a.id, key).catch(function () { }).then(function () {
+                            $btn.prop('disabled', false).text(a.label);
+                        });
+                    });
+                    $head.append($btn);
+                });
+
                 $box.append($head).append($itemGrid);
                 $list.append($box);
                 items.push(entry);

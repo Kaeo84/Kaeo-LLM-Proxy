@@ -10,20 +10,20 @@ namespace Kaeo.LlmProxy.Module.WebBrowsing;
 /// properties that say what this host actually has installed.
 /// </summary>
 /// <remarks>
-/// The two status properties are derived, not stored. They are there because the failure mode of a
-/// container that shipped without browsers is a browse call that says "no browser installed", which
-/// tells an operator nothing about where to look.
+/// The <c>browsers</c> rows and the browser folder are derived, not stored. They are there because
+/// the failure mode of a container that shipped without browsers is a browse call that says "no
+/// browser installed", which tells an operator nothing about where to look.
 /// </remarks>
 public sealed partial class WebBrowsingModule : IModuleSettingsJson
 {
-    internal const string BrowserStatusProperty = "browserStatus";
+    internal const string BrowsersProperty = "browsers";
     internal const string BrowsersDirectoryProperty = "browsersDirectory";
 
     string IModuleSettingsJson.GetSettingsJson()
     {
         JsonObject doc = ModuleSettingsJson.SerializeObject(Repository.LoadSettings());
 
-        doc[BrowserStatusProperty] = DescribeInstalledBrowsers();
+        doc[BrowsersProperty] = BuildBrowsersArray();
         doc[BrowsersDirectoryProperty] = BrowserInstaller.BrowsersDirectory;
 
         return ModuleSettingsJson.ToJson(doc);
@@ -50,11 +50,11 @@ public sealed partial class WebBrowsingModule : IModuleSettingsJson
         settings.AllowedDomains = [.. NormalizeDomains(settings.AllowedDomains, nameof(settings.AllowedDomains))];
         settings.DeniedDomains = [.. NormalizeDomains(settings.DeniedDomains, nameof(settings.DeniedDomains))];
 
-        foreach (string domain in settings.AllowedDomains.Concat(settings.DeniedDomains))
+        foreach (DomainRule rule in settings.AllowedDomains.Concat(settings.DeniedDomains))
         {
-            if (UrlGuard.IsWellFormedDomainPattern(domain)) continue;
+            if (UrlGuard.IsWellFormedDomainPattern(rule.Pattern)) continue;
             throw new ArgumentException(
-                $"'{domain}' is not a domain. Give a host name like example.com, or *.example.com "
+                $"'{rule.Pattern}' is not a domain. Give a host name like example.com, or *.example.com "
                 + "for its subdomains — no scheme, path, port or user info.",
                 nameof(settings.AllowedDomains));
         }
@@ -70,33 +70,55 @@ public sealed partial class WebBrowsingModule : IModuleSettingsJson
     }
 
     /// <summary>
-    /// Trims, lower-cases and de-duplicates a domain list, dropping blanks. Order is preserved so
-    /// the page shows what the operator typed.
+    /// Trims, lower-cases and de-duplicates a domain list, dropping blanks and keeping each
+    /// pattern's enabled state. Order is preserved so the page shows what the operator typed.
     /// </summary>
-    private static List<string> NormalizeDomains(IEnumerable<string>? entries, string name)
+    private static List<DomainRule> NormalizeDomains(IEnumerable<DomainRule>? entries, string name)
     {
-        List<string> cleaned = [];
-        foreach (string entry in entries ?? [])
+        List<DomainRule> cleaned = [];
+        foreach (DomainRule? rule in entries ?? [])
         {
-            string host = (entry ?? string.Empty).Trim().ToLowerInvariant().TrimEnd('.');
+            if (rule is null) continue;
+            string host = (rule.Pattern ?? string.Empty).Trim().ToLowerInvariant().TrimEnd('.');
             if (host.Length == 0) continue;
             if (host.Contains(' '))
                 throw new ArgumentException($"'{host}' in {name} contains a space.");
-            if (!cleaned.Contains(host, StringComparer.OrdinalIgnoreCase)) cleaned.Add(host);
+            if (cleaned.Any(existing => existing.Pattern.Equals(host, StringComparison.OrdinalIgnoreCase))) continue;
+            cleaned.Add(rule with { Pattern = host });
         }
 
         return cleaned;
     }
 
     /// <summary>
-    /// A one-line summary of which engines this host can launch, for the settings page.
+    /// One row per engine the module can launch, whether or not it is installed, so the settings
+    /// page always shows the install/remove buttons beside something. The status text is the same
+    /// one the <c>browse_browsers</c> tool reports.
     /// </summary>
-    private static string DescribeInstalledBrowsers()
+    private JsonArray BuildBrowsersArray()
     {
-        string[] present = BrowserKinds.All.Where(BrowserInstaller.IsBrowserInstalled).ToArray();
+        IReadOnlyList<BrowserInventory> inventory = BrowserInstaller.DescribeBrowsers();
+        Dictionary<string, BrowserInventory> byEngine = inventory
+            .GroupBy(i => i.Engine, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
-        return present.Length == 0
-            ? "None — use the download button below."
-            : string.Join(", ", present);
+        JsonArray rows = [];
+        foreach (string engine in BrowserKinds.All)
+        {
+            BrowserInventory entry = byEngine.TryGetValue(engine, out BrowserInventory? found)
+                ? found
+                : new BrowserInventory { Engine = engine, Installed = false, NeedsUpdate = true };
+
+            rows.Add(new JsonObject
+            {
+                ["engine"] = entry.Engine,
+                ["status"] = entry.Describe(),
+                ["installed"] = entry.Installed,
+                ["revision"] = entry.InstalledRevision,
+                ["needsUpdate"] = entry.NeedsUpdate,
+            });
+        }
+
+        return rows;
     }
 }

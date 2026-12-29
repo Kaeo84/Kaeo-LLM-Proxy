@@ -109,6 +109,9 @@ public class ModuleSettingsSchemaConformanceTests
             // Multi-select is a property of a record picker; with no list there is nothing to tick.
             Assert.True(!action.AllowMultipleRecords || action.RecordListPath is not null,
                 $"{name}: action '{action.Id}' allows multiple records but is not bound to a record list.");
+            // An inline action renders beside each row, so it needs the rows to sit beside.
+            Assert.True(!action.InlineRecords || action.RecordListPath is not null,
+                $"{name}: action '{action.Id}' is inline but is not bound to a record list.");
             Assert.True(action.DefaultInput is null || !string.IsNullOrWhiteSpace(action.Prompt),
                 $"{name}: action '{action.Id}' pre-fills an input it never asks for.");
         }

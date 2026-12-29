@@ -437,6 +437,7 @@ internal static partial class DashboardEndpoints
             hint = a.Hint,
             recordListPath = a.RecordListPath,
             allowMultipleRecords = a.AllowMultipleRecords,
+            inlineRecords = a.InlineRecords,
             prompt = a.Prompt,
             defaultInput = a.DefaultInput,
             confirm = a.Confirm,

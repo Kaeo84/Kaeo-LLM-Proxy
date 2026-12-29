@@ -175,6 +175,14 @@ public static class ModuleField
         => action with { AllowMultipleRecords = true };
 
     /// <summary>
+    /// Renders the action's button beside every row of its record list instead of in the Operations
+    /// bar, so a per-row operation (install this browser, remove this channel) sits with the row it
+    /// acts on. The dashboard sends just that row's key when the button is pressed.
+    /// </summary>
+    public static ModuleSettingsAction InlineRecords(this ModuleSettingsAction action)
+        => action with { InlineRecords = true };
+
+    /// <summary>
     /// Asks the operator for free text before running, shown as <paramref name="prompt"/> over an
     /// input pre-filled with <paramref name="defaultValue"/> — the message a test send should post,
     /// say. The text arrives as the action's parameter.

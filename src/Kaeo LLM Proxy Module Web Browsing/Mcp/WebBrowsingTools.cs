@@ -202,6 +202,24 @@ internal sealed class WebBrowsingTools(
             return "Closed this session's browser context. Cookies and page state were discarded.";
         }, "close", string.Empty, cancellationToken);
 
+    [McpServerTool(Name = "browse_browsers"), Description(
+        "Reports which browser engines this host has installed, which revision each is, and " +
+        "whether the bundled driver expects a different one. Use it when a browse call says no " +
+        "browser is installed, or before relying on an engine other than the default. Does not " +
+        "open a page and does not need one.")]
+    public Task<string> BrowsersAsync(CancellationToken cancellationToken = default)
+        => RunAsync(async () =>
+        {
+            IReadOnlyList<BrowserInventory> inventory = BrowserInstaller.DescribeBrowsers();
+
+            StringBuilder output = new();
+            output.Append("Browser folder: ").Append(BrowserInstaller.BrowsersDirectory).Append('\n');
+            foreach (BrowserInventory entry in inventory)
+                output.Append("- ").Append(entry.Engine).Append(": ").Append(entry.Describe()).Append('\n');
+
+            return output.ToString().TrimEnd();
+        }, "browsers", string.Empty, cancellationToken);
+
     // ── Plumbing ─────────────────────────────────────────────────────────────
 
     private const string InteractionDisabledMessage =

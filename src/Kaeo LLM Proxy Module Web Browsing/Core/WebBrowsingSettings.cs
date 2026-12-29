@@ -59,15 +59,16 @@ public sealed class WebBrowsingSettings
 
     /// <summary>
     /// Hosts the module may visit. Empty means any host that passes the network guard. A leading
-    /// <c>*.</c> covers subdomains.
+    /// <c>*.</c> covers subdomains. A rule may be parked by disabling it, which keeps the pattern
+    /// on the list without enforcing it.
     /// </summary>
-    public List<string> AllowedDomains { get; set; } = [];
+    public List<DomainRule> AllowedDomains { get; set; } = [];
 
     /// <summary>
     /// Hosts the module may never visit, even when <see cref="AllowedDomains"/> names them or the
-    /// allow list is empty. Always wins.
+    /// allow list is empty. Always wins. A disabled deny rule is not enforced.
     /// </summary>
-    public List<string> DeniedDomains { get; set; } = [];
+    public List<DomainRule> DeniedDomains { get; set; } = [];
 
     /// <summary>
     /// The browser executable to launch, for a host that cannot download Playwright's own build

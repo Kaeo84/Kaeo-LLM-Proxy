@@ -113,24 +113,26 @@ internal static class UrlGuard
 
     /// <summary>
     /// Applies the allow/deny lists. Deny always wins, including over an explicit allow entry, so
-    /// an operator can carve an exception out of a wildcard.
+    /// an operator can carve an exception out of a wildcard. A rule that has been disabled is kept
+    /// on its list but not enforced, and an allow list whose every rule is disabled behaves like an
+    /// empty one — anywhere public.
     /// </summary>
     /// <exception cref="WebBrowsingException">The host is not on the allow list, or is denied.</exception>
     public static void ApplyDomainPolicy(string host, WebBrowsingSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
 
-        foreach (string pattern in settings.DeniedDomains)
+        foreach (DomainRule rule in settings.DeniedDomains)
         {
-            if (MatchesDomain(host, pattern))
+            if (rule.IsEnabled && MatchesDomain(host, rule.Pattern))
                 throw new WebBrowsingException($"'{host}' is on the module's denied host list.");
         }
 
-        if (settings.AllowedDomains.Count == 0) return;
+        if (!settings.AllowedDomains.Any(rule => rule.IsEnabled)) return;
 
-        foreach (string pattern in settings.AllowedDomains)
+        foreach (DomainRule rule in settings.AllowedDomains)
         {
-            if (MatchesDomain(host, pattern)) return;
+            if (rule.IsEnabled && MatchesDomain(host, rule.Pattern)) return;
         }
 
         throw new WebBrowsingException(

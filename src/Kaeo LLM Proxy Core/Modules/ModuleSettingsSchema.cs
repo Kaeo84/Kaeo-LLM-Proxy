@@ -266,6 +266,14 @@ public sealed record ModuleSettingsAction
     /// </summary>
     public string? DefaultInput { get; init; }
 
+    /// <summary>
+    /// True when the button belongs beside each row of <see cref="RecordListPath"/> rather than in
+    /// the Operations bar — a per-row operation like installing or removing one browser. The
+    /// dashboard then sends that single row's key when the button is pressed. Meaningless without
+    /// <see cref="RecordListPath"/>.
+    /// </summary>
+    public bool InlineRecords { get; init; }
+
     /// <summary>Ask for confirmation first. Shown verbatim, so make it say what will happen.</summary>
     public string? Confirm { get; init; }
 

@@ -57,8 +57,8 @@ public sealed class WebBrowsingRepository
             ScreenshotToolEnabled = ReadBool(values, ScreenshotKey, true),
             BlockImagesAndMedia = ReadBool(values, BlockMediaKey, true),
             UserAgent = ReadString(values, UserAgentKey, string.Empty),
-            AllowedDomains = [.. ReadList(values, AllowedDomainsKey)],
-            DeniedDomains = [.. ReadList(values, DeniedDomainsKey)],
+            AllowedDomains = [.. ReadRules(values, AllowedDomainsKey)],
+            DeniedDomains = [.. ReadRules(values, DeniedDomainsKey)],
             BrowserExecutablePath = ReadString(values, ExecutablePathKey, string.Empty),
         };
     }
@@ -91,8 +91,8 @@ public sealed class WebBrowsingRepository
             foreach ((string key, string value) in values)
                 UpsertKeyValue(connection, transaction, key, value);
 
-            UpsertKeyValue(connection, transaction, AllowedDomainsKey, WriteList(settings.AllowedDomains));
-            UpsertKeyValue(connection, transaction, DeniedDomainsKey, WriteList(settings.DeniedDomains));
+            UpsertKeyValue(connection, transaction, AllowedDomainsKey, WriteRules(settings.AllowedDomains));
+            UpsertKeyValue(connection, transaction, DeniedDomainsKey, WriteRules(settings.DeniedDomains));
         });
     }
 
@@ -136,27 +136,29 @@ public sealed class WebBrowsingRepository
         values.TryGetValue(key, out string? value) && int.TryParse(value, out int parsed) ? parsed : fallback;
 
     /// <summary>
-    /// Reads a domain list. Stored as a JSON array; a hand-edited row of newline- or comma-separated
-    /// hosts is also accepted, because that is what an operator reaches for before they read the code.
-    /// Entries are trimmed, lower-cased and de-duplicated, and blanks are dropped.
+    /// Reads a domain list. Stored as a JSON array of rules — each a <c>{pattern, isEnabled}</c>
+    /// object, or a bare string left by an older build or a hand edit, which reads as an enabled
+    /// rule. A hand-edited row of newline- or comma-separated hosts is also accepted, because that
+    /// is what an operator reaches for before they read the code. Entries are trimmed, lower-cased
+    /// and de-duplicated, and blanks are dropped.
     /// </summary>
-    private static IReadOnlyList<string> ReadList(Dictionary<string, string> values, string key)
+    private static IReadOnlyList<DomainRule> ReadRules(Dictionary<string, string> values, string key)
     {
         if (!values.TryGetValue(key, out string? raw) || string.IsNullOrWhiteSpace(raw))
             return [];
 
-        List<string> entries = [];
+        List<DomainRule> entries = [];
 
         string text = raw.Trim();
         if (text.StartsWith('['))
         {
             try
             {
-                List<string>? parsed = JsonSerializer.Deserialize<List<string>>(text, ListJsonOptions);
+                List<DomainRule>? parsed = JsonSerializer.Deserialize<List<DomainRule>>(text, ListJsonOptions);
                 if (parsed is not null)
                 {
                     entries.AddRange(parsed);
-                    return Clean(entries);
+                    return CleanRules(entries);
                 }
             }
             catch (JsonException)
@@ -165,46 +167,42 @@ public sealed class WebBrowsingRepository
             }
         }
 
-        entries.AddRange(text.Split([',', ';', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries));
+        entries.AddRange(text.Split([',', ';', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(entry => (DomainRule)entry));
 
-        return Clean(entries);
+        return CleanRules(entries);
     }
 
     /// <summary>
-    /// Trims, lower-cases and de-duplicates raw entries, dropping blanks. An empty result is a
+    /// Trims, lower-cases and de-duplicates raw rules, dropping blanks. An empty result is a
     /// genuinely empty list — it must never be re-read as text, or a stored <c>[]</c> would come
     /// back as a domain named <c>[]</c>. Brackets and quotes are also shed so a hand-edited
-    /// <c>[example.com, other.test]</c>, which is not valid JSON, still reads as two hosts.
+    /// <c>[example.com, other.test]</c>, which is not valid JSON, still reads as two hosts. The
+    /// first occurrence of a pattern wins, including whether it is enabled.
     /// </summary>
-    private static List<string> Clean(IEnumerable<string> entries)
+    private static List<DomainRule> CleanRules(IEnumerable<DomainRule?> entries)
     {
-        List<string> cleaned = [];
-        foreach (string entry in entries)
+        List<DomainRule> cleaned = [];
+        foreach (DomainRule? rule in entries)
         {
-            string host = entry
+            if (rule is null) continue;
+            string host = rule.Pattern
                 .Trim()
                 .Trim('[', ']', '"', '\'')
                 .Trim()
                 .ToLowerInvariant()
                 .TrimEnd('.');
             if (host.Length == 0) continue;
-            if (!cleaned.Contains(host, StringComparer.OrdinalIgnoreCase)) cleaned.Add(host);
+            if (cleaned.Any(existing => existing.Pattern.Equals(host, StringComparison.OrdinalIgnoreCase))) continue;
+            cleaned.Add(rule with { Pattern = host });
         }
 
         return cleaned;
     }
 
-    private static string WriteList(IReadOnlyList<string>? entries)
+    private static string WriteRules(IReadOnlyList<DomainRule>? entries)
     {
-        List<string> cleaned = [];
-        foreach (string entry in entries ?? [])
-        {
-            string host = (entry ?? string.Empty).Trim().ToLowerInvariant().TrimEnd('.');
-            if (host.Length == 0) continue;
-            if (!cleaned.Contains(host, StringComparer.OrdinalIgnoreCase)) cleaned.Add(host);
-        }
-
-        return JsonSerializer.Serialize(cleaned, ListJsonOptions);
+        return JsonSerializer.Serialize(CleanRules(entries ?? []), ListJsonOptions);
     }
 
     /// <summary>Creates and adds a parameter in a provider-agnostic way.</summary>

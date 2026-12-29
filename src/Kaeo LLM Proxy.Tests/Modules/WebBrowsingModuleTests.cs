@@ -253,6 +253,40 @@ public sealed class WebBrowsingModuleTests : IDisposable
         Assert.Throws<WebBrowsingException>(() => UrlGuard.ApplyDomainPolicy("internal.example.com", settings));
     }
 
+    [Fact]
+    public void ApplyDomainPolicy_SkipsADisabledAllowRule()
+    {
+        // A parked rule is kept on the list but not enforced, so its host is no longer reachable
+        // while any other rule still bounds the list.
+        WebBrowsingSettings settings = Settings();
+        settings.AllowedDomains = ["example.com", new DomainRule { Pattern = "other.test", IsEnabled = false }];
+
+        UrlGuard.ApplyDomainPolicy("example.com", settings);
+        Assert.Throws<WebBrowsingException>(() => UrlGuard.ApplyDomainPolicy("other.test", settings));
+    }
+
+    [Fact]
+    public void ApplyDomainPolicy_SkipsADisabledDenyRule()
+    {
+        WebBrowsingSettings settings = Settings();
+        settings.AllowedDomains = ["*.example.com"];
+        settings.DeniedDomains = [new DomainRule { Pattern = "secrets.example.com", IsEnabled = false }];
+
+        Assert.Equal(
+            "secrets.example.com",
+            UrlGuard.Parse("https://secrets.example.com/", settings).Host);
+    }
+
+    [Fact]
+    public void ApplyDomainPolicy_TreatsAnAllDisabledAllowListAsAnywherePublic()
+    {
+        // The empty-list gate asks whether any rule is in force, not whether rows exist.
+        WebBrowsingSettings settings = Settings();
+        settings.AllowedDomains = [new DomainRule { Pattern = "example.com", IsEnabled = false }];
+
+        UrlGuard.ApplyDomainPolicy("anything.at.all", settings);
+    }
+
     [Theory]
     [InlineData("example.com", "example.com", true)]
     [InlineData("EXAMPLE.com", "example.com", true)]
@@ -424,8 +458,9 @@ public sealed class WebBrowsingModuleTests : IDisposable
         Assert.False(loaded.ScreenshotToolEnabled);
         Assert.False(loaded.BlockImagesAndMedia);
         Assert.Equal("custom-agent/1.0", loaded.UserAgent);
-        Assert.Equal(["example.com", "*.sub.example.com"], loaded.AllowedDomains);
-        Assert.Equal(["internal.example.com"], loaded.DeniedDomains);
+        Assert.Equal(["example.com", "*.sub.example.com"], loaded.AllowedDomains.Select(r => r.Pattern));
+        Assert.All(loaded.AllowedDomains, rule => Assert.True(rule.IsEnabled));
+        Assert.Equal(["internal.example.com"], loaded.DeniedDomains.Select(r => r.Pattern));
         Assert.Equal(@"C:\browsers\firefox.exe", loaded.BrowserExecutablePath);
     }
 
@@ -462,7 +497,9 @@ public sealed class WebBrowsingModuleTests : IDisposable
             AllowedDomains = ["  Example.COM. ", "example.com", "", "   ", "*.Example.net"],
         });
 
-        Assert.Equal(["example.com", "*.example.net"], _fixture.Repository.LoadSettings().AllowedDomains);
+        Assert.Equal(
+            ["example.com", "*.example.net"],
+            _fixture.Repository.LoadSettings().AllowedDomains.Select(r => r.Pattern));
     }
 
     [Fact]
@@ -473,7 +510,7 @@ public sealed class WebBrowsingModuleTests : IDisposable
 
         Assert.Equal(
             ["example.com", "*.sub.example.com", "another.test", "last.test"],
-            _fixture.Repository.LoadSettings().AllowedDomains);
+            _fixture.Repository.LoadSettings().AllowedDomains.Select(r => r.Pattern));
     }
 
     [Fact]
@@ -481,7 +518,52 @@ public sealed class WebBrowsingModuleTests : IDisposable
     {
         SetRow("allowedDomains", "[example.com, other.test]");
 
-        Assert.Equal(["example.com", "other.test"], _fixture.Repository.LoadSettings().AllowedDomains);
+        Assert.Equal(["example.com", "other.test"], _fixture.Repository.LoadSettings().AllowedDomains.Select(r => r.Pattern));
+    }
+
+    [Fact]
+    public void LoadSettings_ReadsALegacyStringArrayAsEnabledRules()
+    {
+        // Older builds stored a bare string per entry; a string means an enabled rule.
+        SetRow("allowedDomains", "[\"example.com\",\"*.sub.example.com\"]");
+
+        IReadOnlyList<DomainRule> loaded = _fixture.Repository.LoadSettings().AllowedDomains;
+
+        Assert.Equal(["example.com", "*.sub.example.com"], loaded.Select(r => r.Pattern));
+        Assert.All(loaded, rule => Assert.True(rule.IsEnabled));
+    }
+
+    [Fact]
+    public void SaveSettings_RoundTripsADisabledRule()
+    {
+        WebBrowsingSettings settings = new()
+        {
+            AllowedDomains = ["example.com", new DomainRule { Pattern = "parked.test", IsEnabled = false }],
+            DeniedDomains = [new DomainRule { Pattern = "bad.example.com", IsEnabled = false }],
+        };
+
+        _fixture.Repository.SaveSettings(settings);
+        WebBrowsingSettings loaded = _fixture.Repository.LoadSettings();
+
+        Assert.Equal(
+            [("example.com", true), ("parked.test", false)],
+            loaded.AllowedDomains.Select(r => (r.Pattern, r.IsEnabled)));
+        Assert.Equal(
+            [("bad.example.com", false)],
+            loaded.DeniedDomains.Select(r => (r.Pattern, r.IsEnabled)));
+    }
+
+    [Fact]
+    public void LoadSettings_KeepsTheFirstOccurrenceOfAPatternIncludingItsEnabledState()
+    {
+        SetRow("allowedDomains",
+            "[{\"pattern\":\"example.com\",\"isEnabled\":false},{\"pattern\":\"EXAMPLE.com\",\"isEnabled\":true}]");
+
+        IReadOnlyList<DomainRule> loaded = _fixture.Repository.LoadSettings().AllowedDomains;
+
+        DomainRule rule = Assert.Single(loaded);
+        Assert.Equal("example.com", rule.Pattern);
+        Assert.False(rule.IsEnabled);
     }
 
     [Theory]
@@ -544,7 +626,7 @@ public sealed class WebBrowsingModuleTests : IDisposable
     // ── Settings document ────────────────────────────────────────────────────
 
     [Fact]
-    public void GetSettingsJson_ExposesTheScalarsAndTheBrowserStatus()
+    public void GetSettingsJson_ExposesTheScalarsAndTheBrowserInventory()
     {
         JsonObject doc = JsonNode.Parse(SettingsJson.GetSettingsJson())!.AsObject();
 
@@ -554,8 +636,16 @@ public sealed class WebBrowsingModuleTests : IDisposable
         Assert.Equal(30, (int?)doc["navigationTimeoutSeconds"]);
         Assert.True(doc.ContainsKey("allowedDomains"));
         Assert.True(doc.ContainsKey("deniedDomains"));
-        Assert.True(doc.ContainsKey(WebBrowsingModule.BrowserStatusProperty));
         Assert.True(doc.ContainsKey(WebBrowsingModule.BrowsersDirectoryProperty));
+
+        // One row per launchable engine, whether or not it is installed, so the page always has
+        // something to put its install/remove buttons beside.
+        JsonArray browsers = doc[WebBrowsingModule.BrowsersProperty]!.AsArray();
+        Assert.Equal(BrowserKinds.All.Length, browsers.Count);
+        Assert.Equal(
+            BrowserKinds.All.Select(e => e.ToLowerInvariant()),
+            browsers.Select(row => (string?)row!["engine"]));
+        Assert.All(browsers, row => Assert.NotNull(row!["status"]));
     }
 
     [Fact]
@@ -578,8 +668,11 @@ public sealed class WebBrowsingModuleTests : IDisposable
         Assert.True((bool?)again["interactionToolsEnabled"]);
         Assert.Equal(
             ["example.com", "*.blog.example.net"],
-            again["allowedDomains"]!.AsArray().Select(n => (string?)n));
-        Assert.Equal(["admin.example.com"], again["deniedDomains"]!.AsArray().Select(n => (string?)n));
+            again["allowedDomains"]!.AsArray().Select(rule => (string?)rule!["pattern"]));
+        Assert.All(again["allowedDomains"]!.AsArray(), rule => Assert.True((bool?)rule!["isEnabled"]));
+        Assert.Equal(
+            ["admin.example.com"],
+            again["deniedDomains"]!.AsArray().Select(rule => (string?)rule!["pattern"]));
 
         WebBrowsingSettings live = _fixture.Module.CurrentSettings();
         Assert.Equal("firefox", live.Browser);
@@ -595,7 +688,9 @@ public sealed class WebBrowsingModuleTests : IDisposable
         doc["allowedDomains"] = new JsonArray("example.com");
         SettingsJson.ApplySettingsJson(doc.ToJsonString());
 
-        Assert.Equal(["example.com"], _fixture.Module.CurrentSettings().AllowedDomains);
+        Assert.Equal(
+            ["example.com"],
+            _fixture.Module.CurrentSettings().AllowedDomains.Select(r => r.Pattern));
     }
 
     [Theory]
@@ -665,7 +760,34 @@ public sealed class WebBrowsingModuleTests : IDisposable
 
         SettingsJson.ApplySettingsJson(doc.ToJsonString());
 
-        Assert.Equal([pattern], _fixture.Module.CurrentSettings().AllowedDomains);
+        Assert.Equal([pattern], _fixture.Module.CurrentSettings().AllowedDomains.Select(r => r.Pattern));
+    }
+
+    [Fact]
+    public void ApplySettingsJson_KeepsADisabledRuleDisabled()
+    {
+        JsonObject doc = JsonNode.Parse(SettingsJson.GetSettingsJson())!.AsObject();
+        doc["allowedDomains"] = new JsonArray(
+            new JsonObject { ["pattern"] = "example.com", ["isEnabled"] = false });
+
+        SettingsJson.ApplySettingsJson(doc.ToJsonString());
+
+        DomainRule rule = Assert.Single(_fixture.Module.CurrentSettings().AllowedDomains);
+        Assert.Equal("example.com", rule.Pattern);
+        Assert.False(rule.IsEnabled);
+    }
+
+    [Fact]
+    public void ApplySettingsJson_ReadsALegacyStringEntryAsAnEnabledRule()
+    {
+        JsonObject doc = JsonNode.Parse(SettingsJson.GetSettingsJson())!.AsObject();
+        doc["deniedDomains"] = new JsonArray("internal.example.com");
+
+        SettingsJson.ApplySettingsJson(doc.ToJsonString());
+
+        DomainRule rule = Assert.Single(_fixture.Module.CurrentSettings().DeniedDomains);
+        Assert.Equal("internal.example.com", rule.Pattern);
+        Assert.True(rule.IsEnabled);
     }
 
     [Fact]
@@ -689,6 +811,62 @@ public sealed class WebBrowsingModuleTests : IDisposable
         SettingsJson.ApplySettingsJson(full.ToJsonString());
 
         Assert.NotEmpty(_fixture.Module.CurrentSettings().BrowserExecutablePath);
+    }
+
+    // ── Settings actions: the per-row browser buttons ────────────────────────
+
+    [Fact]
+    public void RunAction_RefusesAnUnknownAction()
+    {
+        ModuleSettingsResult result = ((IModuleSettingsActions)_fixture.Module).RunAction("bogus", null, []);
+
+        Assert.False(result.Ok);
+        Assert.Contains("Unknown action", result.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(WebBrowsingModule.InstallBrowserAction, "safari")]
+    [InlineData(WebBrowsingModule.RemoveBrowserAction, "edge")]
+    [InlineData(WebBrowsingModule.InstallBrowserAction, "")]
+    public void RunAction_RefusesAnEngineItCannotLaunch(string actionId, string recordKey)
+    {
+        // The row key is untrusted input; anything but a launchable engine is refused before any
+        // process is started, so no test here ever downloads or deletes a browser.
+        ModuleSettingsResult result = ((IModuleSettingsActions)_fixture.Module).RunAction(actionId, null, [recordKey]);
+
+        Assert.False(result.Ok);
+        Assert.Contains("Choose which browser", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RunAction_TwoArgumentOverloadForwardsTheRowKey()
+    {
+        ModuleSettingsResult result = ((IModuleSettingsActions)_fixture.Module).RunAction(
+            WebBrowsingModule.InstallBrowserAction, "not-an-engine");
+
+        Assert.False(result.Ok);
+        Assert.Contains("Choose which browser", result.Message, StringComparison.Ordinal);
+    }
+
+    // ── browse_browsers tool ─────────────────────────────────────────────────
+
+    [Fact]
+    public async Task BrowsersTool_NamesEachEngineAndTheFolderItUses()
+    {
+        await using BrowserSessionManager manager = new(() => _fixture.Module.CurrentSettings());
+        WebBrowsingTools tools = new(
+            manager,
+            _fixture.Repository,
+            new McpSessionInfo("session-browsers", "127.0.0.1"),
+            new NoopActivityLog(),
+            _fixture.Context.DataDirectory);
+
+        string output = await tools.BrowsersAsync();
+
+        Assert.StartsWith("Browser folder: ", output, StringComparison.Ordinal);
+        Assert.Contains(BrowserInstaller.BrowsersDirectory, output, StringComparison.Ordinal);
+        foreach (string engine in BrowserKinds.All)
+            Assert.Contains($"- {engine}: ", output, StringComparison.Ordinal);
     }
 
     // ── Page rendering and failure text ──────────────────────────────────────

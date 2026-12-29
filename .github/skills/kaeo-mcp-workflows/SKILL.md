@@ -107,8 +107,16 @@ writes a PNG to the proxy host's disk.
 Call `browse_close` when finished. It clears cookies and stored state; leaving a session open
 carries that state into the next task on the same session.
 
-Chromium is not installed in the Linux container image, so browsing works on a Windows proxy
-host but not in the container deployment.
+`browse_browsers` reports what the host can actually launch — one line per engine saying whether
+it is installed, which revision is on disk, and whether the bundled driver expects a different
+one. Call it when a browse says no browser is installed, or before relying on an engine other
+than the default. It opens no page and needs no session.
+
+Browsers are not shipped with the proxy; the first one is downloaded from Playwright's CDN. If
+`browse_browsers` says an engine is missing or out of date, an operator installs or removes it
+from the Web Browsing module settings — the Installed browsers list has an Install and a Remove
+button beside each engine row. The same page holds the allowed/denied domain lists, each row
+tickable, so a host can be parked without deleting its pattern.
 
 ## Verifying a deploy remotely
 

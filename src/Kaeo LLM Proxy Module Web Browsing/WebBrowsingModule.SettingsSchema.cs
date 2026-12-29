@@ -14,8 +14,11 @@ namespace Kaeo.LlmProxy.Module.WebBrowsing;
 /// </remarks>
 public sealed partial class WebBrowsingModule : IModuleSettingsSchema, IModuleSettingsActions
 {
-    /// <summary>Action id of the browser download button.</summary>
+    /// <summary>Action id of the per-row browser install button.</summary>
     internal const string InstallBrowserAction = "installBrowser";
+
+    /// <summary>Action id of the per-row browser remove button.</summary>
+    internal const string RemoveBrowserAction = "removeBrowser";
 
     ModuleSettingsSchema IModuleSettingsSchema.GetSettingsSchema() => new()
     {
@@ -34,9 +37,16 @@ public sealed partial class WebBrowsingModule : IModuleSettingsSchema, IModuleSe
                 Text("browserExecutablePath", "Browser executable (optional)",
                     "Full path to a browser already on this machine, for a host that cannot reach "
                     + "Playwright's download CDN. Leave blank to use the Playwright build."),
-                ReadOnlyText("browserStatus", "Installed browsers",
-                    "What this host has available right now. Nothing here means the download below "
-                    + "has not run, or failed."),
+                Records("browsers", "Installed browsers", "engine",
+                    "What this host has available right now, and whether the bundled driver expects "
+                    + "a different revision than what is on disk. Install or remove an engine with "
+                    + "the buttons beside its row.",
+                    fixedList: true,
+                    fields:
+                    [
+                        ReadOnlyText("engine", "Engine"),
+                        ReadOnlyText("status", "Status"),
+                    ]),
                 ReadOnlyText("browsersDirectory", "Browser folder",
                     "Where the download puts its browsers. Set PLAYWRIGHT_BROWSERS_PATH to move it "
                     + "onto a persistent volume in a container.")),
@@ -47,14 +57,25 @@ public sealed partial class WebBrowsingModule : IModuleSettingsSchema, IModuleSe
                     + "loopback, private and link-local addresses unless the option below is turned "
                     + "on, so it cannot be pointed at your internal services by a prompt that says "
                     + "\"check http://169.254.169.254\"."),
-                StringList("allowedDomains", "Allowed domains",
+                Records("allowedDomains", "Allowed domains", "pattern",
                     "Hosts the browser may visit. Empty means anywhere public. A leading *. covers "
-                    + "subdomains: *.example.com matches a.example.com but not example.com.",
-                    addLabel: "Add domain", placeholder: "*.example.com"),
-                StringList("deniedDomains", "Denied domains",
+                    + "subdomains: *.example.com matches a.example.com but not example.com. Untick a "
+                    + "row to keep the pattern but stop enforcing it.",
+                    addLabel: "Add domain",
+                    fields:
+                    [
+                        Text("pattern", "Domain pattern", placeholder: "*.example.com"),
+                        Bool("isEnabled", "Enabled"),
+                    ]),
+                Records("deniedDomains", "Denied domains", "pattern",
                     "Hosts the browser may never visit, even when the allow list names them. Always "
-                    + "wins.",
-                    addLabel: "Add domain", placeholder: "internal.example.com"),
+                    + "wins. Untick a row to keep the pattern but stop enforcing it.",
+                    addLabel: "Add domain",
+                    fields:
+                    [
+                        Text("pattern", "Domain pattern", placeholder: "internal.example.com"),
+                        Bool("isEnabled", "Enabled"),
+                    ]),
                 Bool("allowLocalNetworks", "Allow local networks",
                     "Permit loopback, private and link-local addresses. Only turn this on when the "
                     + "model genuinely needs to reach something on this machine or LAN — it turns "
@@ -89,31 +110,50 @@ public sealed partial class WebBrowsingModule : IModuleSettingsSchema, IModuleSe
         ],
         Actions =
         [
-            Action(InstallBrowserAction, "Download browser",
-                "Fetches the engine chosen above into the browser folder. Needs a route from this "
-                + "host to Playwright's CDN and can take a few minutes.",
+            ActionFor(InstallBrowserAction, "Install", "browsers",
+                "Fetches this engine into the browser folder. Needs a route from this host to "
+                + "Playwright's CDN and can take a few minutes.",
                 group: "Browser",
-                confirm: "Download the selected browser now?"),
+                confirm: "Download this browser now?").InlineRecords(),
+            ActionFor(RemoveBrowserAction, "Remove", "browsers",
+                "Deletes this engine's browser folders from the browser folder to reclaim space. "
+                + "A later install re-downloads it.",
+                group: "Browser",
+                confirm: "Remove this browser from this host?").InlineRecords(),
         ],
     };
 
     /// <summary>
-    /// Runs the browser download. Bounded by <see cref="BrowserInstaller"/>'s own timeout, and
-    /// reported as a message rather than an exception so the page can show it inline.
+    /// Runs the per-row browser install and remove buttons. Bounded by
+    /// <see cref="BrowserInstaller"/>'s own timeout, and reported as a message rather than an
+    /// exception so the page can show it inline.
     /// </summary>
     ModuleSettingsResult IModuleSettingsActions.RunAction(string actionId, string? recordKey)
-    {
-        if (!string.Equals(actionId, InstallBrowserAction, StringComparison.Ordinal))
-            return ModuleSettingsResult.Failure($"Unknown action '{actionId}'.");
+            => ((IModuleSettingsActions)this).RunAction(actionId, null, recordKey is null ? [] : [recordKey]);
 
-        string engine = CurrentSettings().Browser;
+    ModuleSettingsResult IModuleSettingsActions.RunAction(string actionId, string? parameter, IReadOnlyList<string> recordKeys)
+    {
+        if (!string.Equals(actionId, InstallBrowserAction, StringComparison.Ordinal)
+            && !string.Equals(actionId, RemoveBrowserAction, StringComparison.Ordinal))
+        {
+            return ModuleSettingsResult.Failure($"Unknown action '{actionId}'.");
+        }
+
+        // The row key is the engine name as the page shows it; treat it as untrusted input.
+        string? engine = BrowserKinds.Normalize(recordKeys.FirstOrDefault(k => !string.IsNullOrWhiteSpace(k)) ?? string.Empty);
+        if (engine is null)
+            return ModuleSettingsResult.Failure("Choose which browser to act on.");
+
+        bool install = string.Equals(actionId, InstallBrowserAction, StringComparison.Ordinal);
 
         try
         {
             // The dashboard waits on this call, so it cannot be left running indefinitely;
             // BrowserInstaller bounds the download itself and kills the process if it overruns.
-            Task<(bool Ok, string Message)> install = BrowserInstaller.InstallAsync(engine, CancellationToken.None);
-            (bool ok, string message) = install.GetAwaiter().GetResult();
+            Task<(bool Ok, string Message)> work = install
+                ? BrowserInstaller.InstallAsync(engine, CancellationToken.None)
+                : BrowserInstaller.RemoveAsync(engine, CancellationToken.None);
+            (bool ok, string message) = work.GetAwaiter().GetResult();
 
             return ok
                 ? ModuleSettingsResult.Success(message, settingsChanged: true)
@@ -121,8 +161,8 @@ public sealed partial class WebBrowsingModule : IModuleSettingsSchema, IModuleSe
         }
         catch (Exception ex)
         {
-            Serilog.Log.Warning(ex, "Web Browsing browser download action failed.");
-            return ModuleSettingsResult.Failure($"Browser download failed: {ex.Message}");
+            Serilog.Log.Warning(ex, "Web Browsing browser {Action} action failed.", install ? "install" : "remove");
+            return ModuleSettingsResult.Failure($"Browser {(install ? "install" : "remove")} failed: {ex.Message}");
         }
     }
 }
