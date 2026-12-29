@@ -17,6 +17,10 @@
 			 its own on-disk assembly path. Embedding the DLL into the module DLL would leave it
 			 with an empty Location and break driver discovery, so ModuleBuild.targets keeps
 			 Microsoft.Playwright as a separate file alongside this one. -->
+		<!-- Playwright's NuGet targets copy the Node driver for the build machine's platform only,
+			 which leaves a Linux container with a Windows node.exe and no way to run the install
+			 CLI or drive a browser. Ship both platforms; macOS is not a supported proxy host. -->
+		<PlaywrightPlatform>win;linux</PlaywrightPlatform>
 	</PropertyGroup>
 
 	<ItemGroup>

@@ -68,6 +68,19 @@ public sealed partial class WebBrowsingModule : IKaeoModule, IMcpToolModule
             Serilog.Log.Warning(ex, "Web Browsing module could not initialize its database schema; it will retry on demand.");
         }
 
+        // Point Playwright's browser downloads at the proxy's data directory when nothing has
+        // already chosen a location, so installs survive container restarts and land where the
+        // operator expects them. A failure here only changes where browsers go, so it must not
+        // stop the module from loading.
+        try
+        {
+            BrowserInstaller.ApplyDataDirectoryDefault(context.DataDirectory);
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "Web Browsing module could not set its browser download location; using Playwright's default.");
+        }
+
         _sessions = new BrowserSessionManager(CurrentSettings);
     }
 

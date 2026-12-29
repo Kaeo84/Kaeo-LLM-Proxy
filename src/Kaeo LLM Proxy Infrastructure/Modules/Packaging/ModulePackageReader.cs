@@ -17,7 +17,11 @@ internal static class ModulePackageReader
 
     public const long MaxPackageBytes = 256L * 1024 * 1024;
     public const int MaxEntryCount = 4096;
-    public const long MaxEntryBytes = 128L * 1024 * 1024;
+    // One legitimate file can be large on its own: the Web Browsing module ships Playwright's
+    // Node runtime for two platforms and the Linux binary alone is ~147 MB uncompressed. The
+    // per-entry cap only has to sit above that; the total-uncompressed cap below is what
+    // actually bounds a zip bomb.
+    public const long MaxEntryBytes = 192L * 1024 * 1024;
     public const long MaxTotalUncompressedBytes = 512L * 1024 * 1024;
 
     /// <summary>A fully verified package, ready to extract.</summary>
