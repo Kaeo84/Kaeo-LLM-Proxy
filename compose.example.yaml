@@ -95,11 +95,16 @@ services:
       # The image carries no modules — they are plugins you install at
       # runtime. Drop .kaeomod packages or module folders into the seed
       # folder on the data volume (/data/modules), or upload them from the
-      # dashboard's Modules tab (those land in /data and persist on their
-      # own). You can also set the folder from the dashboard's Settings
-      # tab, which wins over this variable. Removing a module in the
-      # dashboard is permanent unless the seed folder still holds its file
-      # or folder — delete it there too to retire it for good.
+      # dashboard's Modules tab. Either way everything lands on this volume:
+      # the registry rows in the SQLite database (/data/Database/) and each
+      # module's extracted copy at /data/Database/Modules/<id>/<version>/ —
+      # the path shown as "Location" on the module's card. That is why
+      # modules survive recreating the container: only the ephemeral
+      # container layer is thrown away; a named volume is not. You can also
+      # set the folder from the dashboard's Settings tab, which wins over
+      # this variable. Removing a module in the dashboard is permanent
+      # unless the seed folder still holds its file or folder — delete it
+      # there too to retire it for good.
       # KAEO_MODULE_SEED_DIRECTORY: /data/modules
 
       # ── Runtime plumbing ──────────────────────────────────────────────────

@@ -2570,6 +2570,9 @@
                     .append(kv('Version', m.version))
                     .append(kv('Enabled', m.isEnabled ? 'yes' : 'no'))
                     .append(kv('Registered', m.registeredUtc ? new Date(m.registeredUtc).toLocaleString() : '—'));
+                // Where the module's extracted copy lives — beside the host database on the data
+                // volume in a container, so it survives container recreation with the rest of /data.
+                if (m.assemblyPath) $card.append(kv('Location', m.assemblyPath));
                 if (m.signatureState === 'Signed' && m.signerKeyId) $card.append(kv('Signer key', m.signerKeyId));
                 if (m.lastError) $card.append($('<div class="banner error">').text(m.lastError));
 
