@@ -1431,8 +1431,9 @@ public sealed class TeamCityModuleTests : IDisposable
         Assert.Contains("Read a file with ci_artifacts", output);
 
         CapturedRequest request = Assert.Single(server.Requests);
-        Assert.Equal("/app/rest/builds/id:42/artifacts/entries", request.Path);
-        Assert.Contains("fields=entry%28name%2Cversion%2Csize%2Ctype%2CmodificationTime%29", request.Query);
+        // 2026.x replaced artifacts/entries with artifacts/children and names the array 'file'.
+        Assert.Equal("/app/rest/builds/id:42/artifacts/children", request.Path);
+        Assert.Contains("fields=file%28name%2Csize%2CmodificationTime", request.Query);
     }
 
     [Fact]
@@ -1445,7 +1446,8 @@ public sealed class TeamCityModuleTests : IDisposable
 
         Assert.StartsWith("1 artifact(s) under 'logs' in build 42:", output);
         Assert.Contains("- logs/crash.dmp", output);
-        Assert.Contains("path=logs", Assert.Single(server.Requests).Query);
+        // The children endpoint addresses the directory through the URL instead of ?path=.
+        Assert.Contains("/artifacts/children/logs", Assert.Single(server.Requests).Path);
     }
 
     [Fact]
@@ -1579,7 +1581,7 @@ public sealed class TeamCityModuleTests : IDisposable
         Assert.Contains("- logs/", output);
         Assert.Contains("- logs/app.log (10 B)", output);
         Assert.Equal(2, server.Requests.Count);
-        Assert.Contains("path=logs", server.Requests[1].Query);
+        Assert.Contains("/artifacts/children/logs", server.Requests[1].Path);
     }
 
     [Fact]
@@ -1951,7 +1953,9 @@ public sealed class TeamCityModuleTests : IDisposable
         Assert.Equal(
             new[] { "GET /app/rest/projects/id:Demo", "PUT /app/rest/projects/id:Demo" },
             server.Requests.Select(r => $"{r.Method} {r.Path}").ToArray());
-        Assert.Contains("fields=project%28id%2Cname", server.Requests[0].Query);
+        // 2026.x returns an empty object for a wrapped root on a single-entity GET, so the
+        // provisioner requests the fields bare.
+        Assert.Contains("fields=id%2Cname%2Cdescription%2CparentProject", server.Requests[0].Query);
         Assert.Contains("\"name\":\"New Name\"", server.Requests[1].Body);
         Assert.Contains("\"parentProject\":{\"id\":\"Other\"}", server.Requests[1].Body);
     }
