@@ -137,6 +137,19 @@ internal sealed class LoggingUpdate
 
     /// <summary>Number of rolled application-log files to retain. 1–999.</summary>
     public int? AppLogRetainedFileCount { get; set; }
+
+    /// <summary>
+    /// Root directory for text log files. Blank restores the default under the data directory.
+    /// Takes effect after a restart (the logger is built at startup). Null leaves it untouched.
+    /// </summary>
+    public string? LogDirectory { get; set; }
+
+    /// <summary>
+    /// Full path of the SQLite application database file. Blank restores the default under the
+    /// data directory. Takes effect after a restart (the database is opened at startup). Null
+    /// leaves it untouched.
+    /// </summary>
+    public string? ApplicationDatabasePath { get; set; }
 }
 
 /// <summary>

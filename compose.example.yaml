@@ -15,9 +15,10 @@
 #
 # ── What persists ───────────────────────────────────────────────────────────
 # Exactly one path: /data. It holds settings.jsonc, the SQLite database (plus
-# its -wal and -shm sidecars), the rolling logs, and anything you import from
-# the dashboard's Modules tab. The application directory stays read-only. Back
-# up the volume and you have backed up the whole appliance.
+# its -wal and -shm sidecars), the rolling logs, the module seed folder
+# (/data/modules), and anything you import from the dashboard's Modules tab.
+# The application directory stays read-only. Back up the volume and you have
+# backed up the whole appliance.
 
 services:
   kaeo-llm-proxy:
@@ -91,12 +92,16 @@ services:
       # KAEO_SECURITY_PASSPHRASE: change-me
 
       # ── Modules ───────────────────────────────────────────────────────────
-      # The image ships the four standard modules read-only under /app/modules
-      # and registers them on first start. Point this somewhere else to seed
-      # your own — see the optional volume below. Modules you import from the
-      # dashboard's Modules tab need no configuration at all; they land in
-      # /data and come back on their own after a restart.
-      # KAEO_MODULE_SEED_DIRECTORY: /modules
+      # Bundled modules (when the image carries them) are seeded onto the data
+      # volume at /data/modules on first start, and that same folder is where
+      # you drop your own .kaeomod packages or module folders. The entrypoint
+      # only copies a bundled module when the volume has no folder by that
+      # name, so your edits survive image upgrades. You can also set the
+      # folder from the dashboard's Settings tab, which wins over this
+      # variable. Modules you import from the dashboard's Modules tab need no
+      # configuration at all; they land in /data and come back on their own
+      # after a restart.
+      # KAEO_MODULE_SEED_DIRECTORY: /data/modules
 
       # ── Runtime plumbing ──────────────────────────────────────────────────
       # Stops the runtime attaching a diagnostics debugger to PID 1; the entry
@@ -114,7 +119,9 @@ services:
 
       # Optional: seed modules that the image does not carry. Each immediate
       # subdirectory holding a .kaeomod or a matching .dll is imported once and
-      # then remembered, so this stays read-only and safe.
+      # then remembered, so this stays read-only and safe. Only needed when you
+      # would rather keep them outside the data volume — point
+      # KAEO_MODULE_SEED_DIRECTORY at the mount as well.
       # - ./modules:/modules:ro
 
       # Optional: a certificate for dashboard HTTPS. Prefer storing certificate

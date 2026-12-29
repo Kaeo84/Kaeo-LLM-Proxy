@@ -4044,8 +4044,8 @@
                 { path: 'logging.heartbeatMinimumLevel', label: 'Heartbeat failure level', type: 'levels', hint: 'Separate floor for periodic upstream heartbeat failures, so a flaky upstream can be quieted without hiding everything else. Applies immediately.' },
                 { path: 'logging.appLogFileSizeLimitMb', label: 'App log file size limit (MB)', type: 'number', hint: '1–1000. Size at which the rolling application log rolls. Applies on the next logger restart.' },
                 { path: 'logging.appLogRetainedFileCount', label: 'App log files to keep', type: 'number', hint: '1–999. Rolled files retained before the oldest is deleted. Applies on the next logger restart.' },
-                { path: 'logging.logDirectory', label: 'Log directory', type: 'text', readonly: true, hint: 'Set KAEO_DATA_DIRECTORY (or the LogDirectory key in settings.jsonc) and restart to move it.' },
-                { path: 'logging.applicationDatabasePath', label: 'Application database', type: 'text', readonly: true, hint: 'Blank uses the default under the data directory. Changing this needs a restart, so it is not editable here.' }
+                { path: 'logging.logDirectory', label: 'Log directory', type: 'text', hint: 'Absolute folder for text log files. Blank restores the default under the data directory (KAEO_DATA_DIRECTORY). Applies after restart.' },
+                { path: 'logging.applicationDatabasePath', label: 'Application database', type: 'text', hint: 'Full file path for the SQLite database, including the directory. Blank restores the default under the data directory. Applies after restart \u2014 move the existing file before restarting or history will look empty.' }
             ]
         },
         {

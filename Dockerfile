@@ -169,13 +169,18 @@ RUN set -eux; \
     sed -i 's/\r$//' /app/entrypoint.sh; \
     chmod +x /app/entrypoint.sh; \
     useradd --system --create-home --uid 10001 kaeo; \
-    mkdir -p /data; \
+    mkdir -p /data /data/modules; \
     chown -R kaeo:kaeo /data /app
 
 USER kaeo
 
 # Everything the application writes: settings.jsonc, the SQLite database (and the module
 # packages that extract beside it), and the rolling logs. /app stays read-only.
+# The modules seed folder lives on the volume (/data/modules) rather than in the read-only app
+# dir, so the operator can drop .kaeomod packages or module folders in via a bind mount, and the
+# entrypoint seeds any image-bundled modules (BUNDLE_MODULES) into it on first start. The Web
+# Settings "Modules folder" field overrides this at runtime; KAEO_MODULE_SEED_DIRECTORY is the
+# headless fallback the GUI setting does not replace.
 # DOTNET_RUNNING_IN_CONTAINER is what the runtime stage tells the app it is containerised. The
 # base image would set it, but this stage is plain Debian, and the fallback markers (/.dockerenv,
 # /run/.containerenv) only exist on some runtimes. Without one of them a fresh container kept the
@@ -184,7 +189,7 @@ ENV DOTNET_RUNNING_IN_CONTAINER=true \
     KAEO_DATA_DIRECTORY=/data \
     KAEO_LISTEN_ADDRESS=0.0.0.0 \
     KAEO_LISTEN_PORT=11434 \
-    KAEO_MODULE_SEED_DIRECTORY=/app/modules
+    KAEO_MODULE_SEED_DIRECTORY=/data/modules
 VOLUME ["/data"]
 
 # 11434 = Ollama-compatible proxy, 11435 = web dashboard (proxy port + 1 by default).

@@ -27,6 +27,7 @@ One volume, mounted at `/data`. Everything the application writes lives under it
 | `/data/settings.jsonc` | Configuration, written on first run |
 | `/data/Database/kaeo_llm_proxy.db` | SQLite database, plus WAL sidecars |
 | `/data/Database/*.kaeomod` | Module packages the operator imports, extracted beside the database |
+| `/data/modules/` | Module seed folder: bundled modules are copied here on first start; drop your own `.kaeomod` or module folders here too |
 | `/data/logs/` | Rolling application and request logs |
 
 `/app` is read-only. Nothing else needs a volume. `KAEO_DATA_DIRECTORY` relocates the whole tree
@@ -51,7 +52,7 @@ replaced by the environment value at the next launch.
 | `KAEO_REQUIRE_LOGIN` | unset | Setting this to `false` removes authentication from the dashboard. Not advised on a published port |
 | `KAEO_ALLOW_REMOTE_FIRST_RUN_SETUP` | unset | Unset means decide by container detection. Set `false` to force loopback-only setup |
 | `DOTNET_RUNNING_IN_CONTAINER` | `true` | Set by the image so detection does not depend on runtime-specific marker files |
-| `KAEO_MODULE_SEED_DIRECTORY` | `/app/modules` | Directory the host seeds modules from on startup. Set it **empty** to start with no modules at all |
+| `KAEO_MODULE_SEED_DIRECTORY` | `/data/modules` | Directory the host seeds modules from on startup. The entrypoint copies any image-bundled modules into it when absent. Set it **empty** to start with no modules at all |
 | `KAEO_SECURITY_PASSPHRASE` | unset | Encrypts upstream credentials. **Without it they will not decrypt after a container is recreated** |
 
 `KAEO_SECURITY_PASSPHRASE` deserves the emphasis: it is never written to disk by design, so losing
@@ -82,7 +83,13 @@ Two independent ways to have fewer of them:
     KAEO_MODULE_SEED_DIRECTORY: ""
   ```
 
-Either way, deleting a module in the dashboard is permanent; nothing re-adds it.
+Either way, deleting a module in the dashboard is permanent; nothing re-adds it. The one
+exception is a **bundled** module: its folder lives in `/data/modules`, and the seeder scans that
+folder — to retire a bundled module for good, delete its folder from the volume as well.
+
+The seed folder is also configurable without environment variables: set the **Modules folder**
+field on the dashboard's Settings tab (or the Modules tab of the Windows GUI). The GUI setting
+wins over `KAEO_MODULE_SEED_DIRECTORY`.
 
 Seeding is opt-in and idempotent. The seeder runs only when `KAEO_MODULE_SEED_DIRECTORY` is set,
 routes everything through the normal import path so signature policy still applies, and stops once

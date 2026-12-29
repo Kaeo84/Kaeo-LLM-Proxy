@@ -231,6 +231,17 @@ internal static partial class DashboardEndpoints
         if (u.ModuleDirectory is { } moduleDir && !string.IsNullOrWhiteSpace(moduleDir)
             && !Path.IsPathRooted(moduleDir.Trim()))
             return "ModuleDirectory must be an absolute folder path (or blank to disable folder scanning).";
+        if (u.Logging is { } lgPaths)
+        {
+            // Same reasoning for the folder-location settings: relative paths resolve against the
+            // process' working directory. Blank restores the built-in default under the data root.
+            if (!string.IsNullOrWhiteSpace(lgPaths.LogDirectory) && !Path.IsPathRooted(lgPaths.LogDirectory.Trim()))
+                return "Logging.LogDirectory must be an absolute folder path (or blank for the default under the data directory).";
+            if (!string.IsNullOrWhiteSpace(lgPaths.ApplicationDatabasePath)
+                && (!Path.IsPathRooted(lgPaths.ApplicationDatabasePath.Trim())
+                    || string.IsNullOrWhiteSpace(Path.GetDirectoryName(lgPaths.ApplicationDatabasePath.Trim()))))
+                return "Logging.ApplicationDatabasePath must be a full file path including a directory (or blank for the default).";
+        }
         return null;
     }
 
@@ -319,6 +330,12 @@ internal static partial class DashboardEndpoints
             if (!string.IsNullOrWhiteSpace(lg.HeartbeatMinimumLevel)) s.Logging.HeartbeatMinimumLevel = lg.HeartbeatMinimumLevel.Trim();
             if (lg.AppLogFileSizeLimitMb is { } als) s.Logging.AppLogFileSizeLimitMb = als;
             if (lg.AppLogRetainedFileCount is { } arc) s.Logging.AppLogRetainedFileCount = arc;
+            // Both paths are consumed at startup (logger sink / database open), so the new value
+            // only takes effect after a restart. Blank restores the default under the data root.
+            if (lg.LogDirectory is { } ld)
+                s.Logging.LogDirectory = string.IsNullOrWhiteSpace(ld) ? DataLayout.LogDirectory : ld.Trim();
+            if (lg.ApplicationDatabasePath is { } adbp)
+                s.Logging.ApplicationDatabasePath = string.IsNullOrWhiteSpace(adbp) ? string.Empty : adbp.Trim();
         }
     }
 
