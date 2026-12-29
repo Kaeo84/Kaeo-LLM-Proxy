@@ -439,8 +439,8 @@ Windows flavor and fails on Linux with `NETSDK1100`.
 
 The Linux agents need the .NET SDK installed (same requirement as the Windows
 agent's SDK step), and the `Container Image` configuration additionally needs a
-working container engine. See [CONTAINER.md](CONTAINER.md) for the
-`BUNDLE_MODULES` argument that selects which modules the image ships.
+working container engine. The image ships no modules — see
+[CONTAINER.md](CONTAINER.md) for how modules are installed at runtime instead.
 
 ### The Linux distributable
 
@@ -469,16 +469,13 @@ it, and pushes it to the Gitea container registry as
 1. **Build image** — `ci/steps/image.sh`: `podman build` (or `docker`,
    whichever the agent provides) with `--format docker`, which is what keeps
    the image `HEALTHCHECK` — podman's default OCI format silently drops it.
-   It also passes `BUNDLE_MODULES` through, defaulting to **`none`**: an image
-   configuration that wants the MCP modules must set `BUNDLE_MODULES=all` (or a
-   subset such as `SSH,TeamCity`) as a configuration parameter. Nothing else
-   about the build changes.
+   The image carries no modules at all; modules are runtime plugins the
+   operator installs, and the build has no option to bundle them.
 2. **Smoke test** — `ci/steps/smoke.sh`: starts the container against a
    throwaway volume and asserts the proxy answers, the *dashboard* answers (a
    container can bring up one listener and fail the other), `settings.jsonc`
-   actually landed in the mounted volume, the modules the image was told to
-   carry were seeded — and that one built with `BUNDLE_MODULES=none` seeded
-   *nothing*, which is what proves the build arg was honoured — and that SIGTERM
+   actually landed in the mounted volume, *nothing* seeded on a fresh volume
+   (which is what proves no module leaked into the image), and that SIGTERM
    produces a clean exit 0. A green compile proves none of those.
 3. **Publish to registry** — `ci/steps/publish-image.sh`: logs in with the
    token on stdin and pushes. Last, so a failed smoke test cannot leave a

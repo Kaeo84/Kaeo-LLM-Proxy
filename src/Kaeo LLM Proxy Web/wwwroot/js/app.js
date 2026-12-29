@@ -197,10 +197,10 @@
         $('#modal-error').removeClass('hidden').text(message);
     }
 
-    function confirmDialog(title, message, onConfirm) {
+    function confirmDialog(title, message, onConfirm, confirmLabel) {
         openModal(title, $('<p>').text(message), [
             { label: 'Cancel' },
-            { label: 'Delete', cls: 'danger', onClick: function () { closeModal(); onConfirm(); } }
+            { label: confirmLabel || 'Delete', cls: 'danger', onClick: function () { closeModal(); onConfirm(); } }
         ]);
     }
 
@@ -2579,6 +2579,12 @@
                 if (m.isLoaded && m.hasSettings) {
                     $('<button type="button">').text('Configure').on('click', function () { moduleConfigDialog(m); }).appendTo($actions);
                 }
+                $('<button type="button" class="danger">').text('Remove').on('click', function () {
+                    confirmDialog('Remove module',
+                        'Remove "' + m.name + '"? It is stopped, uninstalled and its extracted copy deleted. '
+                        + 'The original package or seed folder is left untouched.',
+                        function () { removeModule(m); }, 'Remove');
+                }).appendTo($actions);
                 $card.append($actions);
                 $cards.append($card);
             });
@@ -2608,6 +2614,17 @@
             done();
             $status.text('');
             toast(xhr && xhr.message, true);
+        });
+    }
+
+    // Uninstall: the server stops, unloads, deregisters and deletes the extracted copy. When the
+    // module was seeded from the configured Modules folder the source file survives there, and the
+    // seeder would re-import it — the endpoint says so, and we pass that straight through.
+    function removeModule(m) {
+        api('DELETE', '/api/modules/' + m.id).then(function (r) {
+            toast('Module ' + m.name + ' removed.');
+            if (r && r.reseedWarning) toast(r.reseedWarning, true);
+            loadModules();
         });
     }
 

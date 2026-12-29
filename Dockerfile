@@ -50,79 +50,17 @@ RUN set -eu; \
     # The restore cache has to go in the same RUN that made it. Each RUN commits the difference
     # between its start and end state, so a /root/.nuget/packages left behind becomes part of the
     # layer and is written to the engine's store all over again on every build -- around 1.5 GB of
-    # .nupkg files this image never runs. Nothing downstream needs it: the module stage restores
-    # for itself, and the runtime stage copies only /publish. Removing it here is what keeps the
-    # layer commit small enough that a nearly full agent store cannot fail it mid-write.
+    # .nupkg files this image never runs. Nothing downstream needs it: the runtime stage copies
+    # only /publish. Removing it here is what keeps the layer commit small enough that a nearly
+    # full agent store cannot fail it mid-write.
     rm -rf /root/.nuget/packages
 
-# Modules are discovered by ModuleSeeder as <seedDir>/<Name>/<Name>.dll, so each one is
-# published into a folder named after its own assembly. -p:TargetFrameworks= keeps restore on
-# the portable flavor (the projects multi-target net11.0 + net11.0-windows, and restore would
-# otherwise evaluate the Windows flavor and fail with NETSDK1100), while -f is what the Publish
-# target additionally requires, since it errors with NETSDK1129 without it. PackModuleOnBuild=false
-# skips .kaeomod generation: loose assemblies are the idempotent seed form, because the registry
-# stores exactly the path it was given and so recognises its own work on the next start.
-#
-# -r linux-x64 is what keeps the image honest. Without a RID, publish copies every native
-# runtime asset the dependency graph mentions: the Code Vector Store alone pulled in android,
-# ios, linux-ppc64le, win-arm64 and win-x86 binaries, 327 MB of which this image can never use.
-# Scoping to the RID flattens the remaining linux-x64 .so files next to the module DLL, which
-# is the first path ModuleAssemblyLoadContext.LoadUnmanagedDll probes. Verified: 327 MB -> 57 MB.
-#
-# BUNDLE_MODULES decides which modules this image carries. The default is "none": the proxy, the
-# dashboard and the MCP endpoint all start and work with zero modules, MCP is disabled until you
-# turn it on, and a module is a plugin rather than a dependency -- so the base image ships none of
-# them and stays small. Set it to "all", or to a comma/space-separated list of name fragments
-# matched case-sensitively against the name after "Kaeo LLM Proxy Module " ("SSH,TeamCity", or "Web"
-# for both Web modules).
-#
-# A deployment that wants the modules in the image itself must ask for them explicitly:
-#     --build-arg BUNDLE_MODULES=all
-# Leaving KAEO_MODULE_SEED_DIRECTORY empty at runtime is the alternative that needs no rebuild.
-ARG BUNDLE_MODULES=none
-RUN set -eu; \
-    mkdir -p /publish/modules; \
-    # The modules have to be stamped with the host's version, not their own. KAEO_BUILD_NUMBER
-    # and BUILD_TIMESTAMP are stage-wide ARGs already declared above, but a shell variable set
-    # in an earlier RUN is gone, so rebuild the same arguments here (same positional-parameter
-    # reasoning as the host stage above).
-    #
-    # Omitting them was not cosmetic. Each module compiles Core/Infrastructure through its own
-    # ProjectReference, so an unstamped module build resolves the days-since-epoch fallback
-    # (~1.0.0.1090) while the host beside it says 1.0.0.28. The module's reference to
-    # "Kaeo LLM Proxy Core, Version=1.0.0.1090" is then a downgrade the load context refuses to
-    # unify with the host's older copy, so the module gets a second IKaeoModule type identity
-    # and the host's IsAssignableFrom check on it fails. Same number, same type identity.
-    if [ -n "${KAEO_BUILD_NUMBER}" ]; then set -- "$@" "-p:KaeoBuildNumber=${KAEO_BUILD_NUMBER}"; fi; \
-    if [ -n "${BUILD_TIMESTAMP}" ]; then set -- "$@" "-p:KaeoBuildTimestamp=${BUILD_TIMESTAMP}"; fi; \
-    if [ -z "${BUNDLE_MODULES}" ] || [ "${BUNDLE_MODULES}" = "none" ]; then \
-        echo "BUNDLE_MODULES=${BUNDLE_MODULES:-none}: publishing no modules"; \
-    else \
-        wanted="$(printf '%s' "${BUNDLE_MODULES}" | tr ',' ' ')"; \
-        for project in src/Kaeo\ LLM\ Proxy\ Module*/*.csproj; do \
-            name="$(basename "$project" .csproj)"; \
-            short="${name#Kaeo LLM Proxy Module }"; \
-            selected=0; \
-            if [ "${BUNDLE_MODULES}" = "all" ]; then \
-                selected=1; \
-            else \
-                for word in $wanted; do \
-                    case "$short" in *"$word"*) selected=1 ;; esac; \
-                done; \
-            fi; \
-            if [ "$selected" -eq 0 ]; then \
-                echo "skipping module $name (not selected by BUNDLE_MODULES=${BUNDLE_MODULES})"; \
-                continue; \
-            fi; \
-            echo "Publishing module $name"; \
-            dotnet publish "$project" \
-                -c Release -f net11.0 -p:TargetFrameworks=net11.0 -p:PackModuleOnBuild=false \
-                -r linux-x64 --self-contained false \
-                "$@" \
-                -o "/publish/modules/$name"; \
-        done; \
-    fi; \
-    rm -rf /root/.nuget/packages
+# Modules are deliberately NOT built into this image, in any configuration. A module is a
+# plugin the operator installs -- upload a .kaeomod through the dashboard, or drop one into the
+# seed folder on the data volume (KAEO_MODULE_SEED_DIRECTORY, /data/modules by default). The
+# host build and the publish output carry no module assembly, and an image that shipped one
+# would re-import it on every start no matter what the operator removed from the dashboard.
+# There is no opt-in to bundle them: the plugin boundary is not configurable.
 
 # ---------------------------------------------------------------------------
 # runtime
@@ -159,7 +97,6 @@ RUN set -eux; \
 
 WORKDIR /app
 COPY --from=build /publish/app/ ./
-COPY --from=build /publish/modules/ ./modules/
 COPY entrypoint.sh /app/entrypoint.sh
 
 # .gitattributes pins *.sh to LF, but a Windows working tree still holds CRLF, which would
@@ -177,10 +114,10 @@ USER kaeo
 # Everything the application writes: settings.jsonc, the SQLite database (and the module
 # packages that extract beside it), and the rolling logs. /app stays read-only.
 # The modules seed folder lives on the volume (/data/modules) rather than in the read-only app
-# dir, so the operator can drop .kaeomod packages or module folders in via a bind mount, and the
-# entrypoint seeds any image-bundled modules (BUNDLE_MODULES) into it on first start. The Web
-# Settings "Modules folder" field overrides this at runtime; KAEO_MODULE_SEED_DIRECTORY is the
-# headless fallback the GUI setting does not replace.
+# dir, so the operator can drop .kaeomod packages or module folders in via a bind mount or the
+# dashboard's Modules tab. The image itself carries no modules. The Web Settings "Modules folder"
+# field overrides this at runtime; KAEO_MODULE_SEED_DIRECTORY is the headless fallback the GUI
+# setting does not replace.
 # DOTNET_RUNNING_IN_CONTAINER is what the runtime stage tells the app it is containerised. The
 # base image would set it, but this stage is plain Debian, and the fallback markers (/.dockerenv,
 # /run/.containerenv) only exist on some runtimes. Without one of them a fresh container kept the

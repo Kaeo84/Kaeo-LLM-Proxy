@@ -44,10 +44,8 @@ fi
 # Dangling images and stopped containers are always reclaimed.
 KEEP_IMAGES="${KAEO_KEEP_IMAGES:-3}"
 
-# Which modules the image carries. Default is "none" -- the base image ships no MCP modules, so a
-# build configuration that wants them must set BUNDLE_MODULES=all (or a subset such as
-# "SSH,TeamCity") as a configuration parameter. See docs/CONTAINER.md.
-BUNDLE_MODULES="${BUNDLE_MODULES:-none}"
+# The image carries no modules at all -- modules are plugins the operator installs at runtime
+# (dashboard upload or the seed folder on the data volume). There is nothing to select here.
 
 # The engine lives on the agent host, so its store is the one thing this step can fill up and the
 # one thing it can also empty. Every build retags ${IMAGE}:current, which orphans the previous
@@ -97,10 +95,9 @@ fi
 echo "--- container storage after reclaim ---"
 "$CONTAINER_CLI" system df 2>/dev/null || true
 
-echo "building ${IMAGE}:${VERSION} (BUNDLE_MODULES=${BUNDLE_MODULES})"
+echo "building ${IMAGE}:${VERSION}"
 "$CONTAINER_CLI" build \
 	"${format_args[@]}" \
-	--build-arg BUNDLE_MODULES="$BUNDLE_MODULES" \
 	${BUILD_NUM:+--build-arg KAEO_BUILD_NUMBER="$BUILD_NUM"} \
 	--build-arg BUILD_TIMESTAMP="$STAMP" \
 	--build-arg IMAGE_VERSION="$VERSION" \
@@ -117,8 +114,5 @@ echo "building ${IMAGE}:${VERSION} (BUNDLE_MODULES=${BUNDLE_MODULES})"
 	echo "IMAGE=${IMAGE}"
 	echo "VERSION=${VERSION}"
 	echo "CONTAINER_CLI=${CONTAINER_CLI}"
-	# smoke.sh needs this: an image built with BUNDLE_MODULES=none is *expected* to seed nothing,
-	# and asserting otherwise would fail a build that did exactly what it was told.
-	echo "BUNDLE_MODULES=${BUNDLE_MODULES}"
 } > ci/.image-env
 echo "##teamcity[buildNumber '${VERSION}']"

@@ -92,15 +92,14 @@ services:
       # KAEO_SECURITY_PASSPHRASE: change-me
 
       # ── Modules ───────────────────────────────────────────────────────────
-      # Bundled modules (when the image carries them) are seeded onto the data
-      # volume at /data/modules on first start, and that same folder is where
-      # you drop your own .kaeomod packages or module folders. The entrypoint
-      # only copies a bundled module when the volume has no folder by that
-      # name, so your edits survive image upgrades. You can also set the
-      # folder from the dashboard's Settings tab, which wins over this
-      # variable. Modules you import from the dashboard's Modules tab need no
-      # configuration at all; they land in /data and come back on their own
-      # after a restart.
+      # The image carries no modules — they are plugins you install at
+      # runtime. Drop .kaeomod packages or module folders into the seed
+      # folder on the data volume (/data/modules), or upload them from the
+      # dashboard's Modules tab (those land in /data and persist on their
+      # own). You can also set the folder from the dashboard's Settings
+      # tab, which wins over this variable. Removing a module in the
+      # dashboard is permanent unless the seed folder still holds its file
+      # or folder — delete it there too to retire it for good.
       # KAEO_MODULE_SEED_DIRECTORY: /data/modules
 
       # ── Runtime plumbing ──────────────────────────────────────────────────
@@ -117,11 +116,10 @@ services:
       # The one required mount. All state lives here.
       - kaeo-data:/data
 
-      # Optional: seed modules that the image does not carry. Each immediate
-      # subdirectory holding a .kaeomod or a matching .dll is imported once and
-      # then remembered, so this stays read-only and safe. Only needed when you
-      # would rather keep them outside the data volume — point
-      # KAEO_MODULE_SEED_DIRECTORY at the mount as well.
+      # Optional: keep the module seed folder outside the data volume. Each
+      # immediate subdirectory holding a .kaeomod or a matching .dll is
+      # imported once and then remembered, so this stays read-only and safe.
+      # Point KAEO_MODULE_SEED_DIRECTORY at the mount as well.
       # - ./modules:/modules:ro
 
       # Optional: a certificate for dashboard HTTPS. Prefer storing certificate

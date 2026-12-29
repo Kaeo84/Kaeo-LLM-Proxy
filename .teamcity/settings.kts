@@ -234,9 +234,8 @@ object ContainerImage : BuildType({
     }
 
     params {
-        // The image carries every module DLL but registers none of them: the MCP endpoint
-        // stays off until the user enables it in settings.
-        param("env.BUNDLE_MODULES", "all")
+        // The image carries no modules at all: modules are runtime plugins the operator
+        // installs through the dashboard or the seed folder on the data volume.
         param("env.IMAGE", "git.kaeo.us/robnchad/kaeo-llm-proxy")
         param("env.REGISTRY_USER", "chad")
         // A TeamCity "Token" parameter. The real value is credentialsJSON:<uuid>, a pointer

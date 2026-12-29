@@ -47,6 +47,56 @@ internal static partial class DashboardEndpoints
             return Results.Json(new { id, isEnabled = body.Enabled });
         });
 
+        // Uninstall a module: stop it, unload it, deregister it, and delete its extracted copy.
+        // The one thing removal cannot undo is a seed folder that still holds the module — the
+        // seeder re-imports whatever the configured Modules folder contains, so the response names
+        // the leftover path when that applies and the dashboard says so. The source outside the
+        // data store is the operator's file; deleting it is theirs to do, not ours to do silently.
+        app.MapDelete("/api/modules/{id:int}", async (int id) =>
+        {
+            ModuleRegistryEntry? entry = controller.ModuleHost.GetRegistryEntries().FirstOrDefault(e => e.Id == id);
+            if (entry is null)
+                return Results.NotFound(new { error = $"Module {id} not found." });
+
+            string name = entry.Name ?? entry.ModuleId;
+            string assemblyPath = entry.AssemblyPath;
+            try
+            {
+                await controller.ModuleHost.RemoveAsync(entry);
+            }
+            catch (Exception ex) when (ex is IOException or System.Data.Common.DbException
+                or InvalidOperationException or UnauthorizedAccessException)
+            {
+                return Results.Json(new { error = $"Could not remove the module: {ex.Message}" },
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+
+            string? reseedWarning = null;
+            string? seedDirectory = ModuleSeeder.ResolveScanDirectory(settings.ModuleDirectory);
+            if (!string.IsNullOrWhiteSpace(seedDirectory))
+            {
+                try
+                {
+                    string source = Path.GetFullPath(assemblyPath);
+                    string root = Path.GetFullPath(seedDirectory) + Path.DirectorySeparatorChar;
+                    if (source.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+                    {
+                        string sourceRoot = Path.GetDirectoryName(source) ?? source;
+                        reseedWarning = $"The module's source still sits in the Modules folder ({sourceRoot}). "
+                            + "It will be re-imported on the next scan or restart unless you delete it there too.";
+                    }
+                }
+                catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+                {
+                    // A malformed stored path cannot produce a warning; the removal already succeeded.
+                    Serilog.Log.Debug(ex, "Could not evaluate reseed warning for module path {Path}", assemblyPath);
+                }
+            }
+
+            Serilog.Log.Information("Removed module {Name} from the registry", name);
+            return Results.Json(new { removed = true, id, reseedWarning });
+        });
+
         // Upload a .kaeomod package: verified (hashes + signature + policy) and extracted by the
         // same ImportAsync seam as browse-to-import, then loaded. The temp copy is always removed.
         app.MapPost("/api/modules/upload", async (HttpContext context) =>

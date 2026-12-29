@@ -27,7 +27,7 @@ One volume, mounted at `/data`. Everything the application writes lives under it
 | `/data/settings.jsonc` | Configuration, written on first run |
 | `/data/Database/kaeo_llm_proxy.db` | SQLite database, plus WAL sidecars |
 | `/data/Database/*.kaeomod` | Module packages the operator imports, extracted beside the database |
-| `/data/modules/` | Module seed folder: bundled modules are copied here on first start; drop your own `.kaeomod` or module folders here too |
+| `/data/modules/` | Module seed folder: drop `.kaeomod` packages or module folders here and the host imports them on the next start. The image itself carries no modules |
 | `/data/logs/` | Rolling application and request logs |
 
 `/app` is read-only. Nothing else needs a volume. `KAEO_DATA_DIRECTORY` relocates the whole tree
@@ -52,7 +52,7 @@ replaced by the environment value at the next launch.
 | `KAEO_REQUIRE_LOGIN` | unset | Setting this to `false` removes authentication from the dashboard. Not advised on a published port |
 | `KAEO_ALLOW_REMOTE_FIRST_RUN_SETUP` | unset | Unset means decide by container detection. Set `false` to force loopback-only setup |
 | `DOTNET_RUNNING_IN_CONTAINER` | `true` | Set by the image so detection does not depend on runtime-specific marker files |
-| `KAEO_MODULE_SEED_DIRECTORY` | `/data/modules` | Directory the host seeds modules from on startup. The entrypoint copies any image-bundled modules into it when absent. Set it **empty** to start with no modules at all |
+| `KAEO_MODULE_SEED_DIRECTORY` | `/data/modules` | Directory the host scans and imports modules from on startup. The image ships no modules; this folder holds only what you put in it. Set it **empty** to disable folder scanning |
 | `KAEO_SECURITY_PASSPHRASE` | unset | Encrypts upstream credentials. **Without it they will not decrypt after a container is recreated** |
 
 `KAEO_SECURITY_PASSPHRASE` deserves the emphasis: it is never written to disk by design, so losing
@@ -61,53 +61,36 @@ before you back up `/data`.
 
 ## Modules
 
-**No module is required.** The proxy, the dashboard and the MCP endpoint all start and work with
-zero modules loaded — modules are plugins, the host projects reference none of them, and
-`ModuleHost` never scans a directory on its own. The `Dockerfile` default is to ship **none**; six
-are available to bundle: Chat Interface, Code Vector Store, SSH, TeamCity, Web Browsing and Web
-Search. The TeamCity `Container Image` build passes `BUNDLE_MODULES=all`, so the image published to
-`git.kaeo.us/robnchad/kaeo-llm-proxy` carries all six *available* — but still registers none until
-you enable the MCP endpoint and let the seeder run. Build your own image and you get none unless
-you ask.
+**The image ships no modules, in any configuration.** Modules are plugins the operator installs,
+and the container build has no option to bundle them — the published image is a proxy with no MCP
+surface in it. The proxy, the dashboard and the MCP endpoint all start and work with zero modules
+loaded; the host projects reference none of them. Six are available to install at runtime: Chat
+Interface, Code Vector Store, SSH, TeamCity, Web Browsing and Web Search.
 The MCP endpoint is also disabled until you turn it on, so a fresh container exposes no tool surface
 at all.
 
-Two independent ways to have fewer of them:
+Install a module one of two ways:
 
-- **At build time** — `--build-arg BUNDLE_MODULES=` selects what the image carries at all, so the
-  unwanted code is not merely disabled but absent. See *Building the image yourself*.
-- **At runtime** — clear the seed directory. The modules stay on disk but nothing is registered:
+- **Dashboard** — the MCP tab's upload accepts a `.kaeomod` package; it extracts into `/data` and
+  persists on the volume.
+- **Seed folder** — drop a `.kaeomod` or a module folder into `/data/modules` (or a folder you
+  mount and point `KAEO_MODULE_SEED_DIRECTORY` at). Each immediate subdirectory contributes one
+  module, named after its assembly: `/seed/My Module/My Module.dll`.
 
-  ```yaml
-  environment:
-    KAEO_MODULE_SEED_DIRECTORY: ""
-  ```
-
-Either way, deleting a module in the dashboard is permanent; nothing re-adds it. The one
-exception is a **bundled** module: its folder lives in `/data/modules`, and the seeder scans that
-folder — to retire a bundled module for good, delete its folder from the volume as well.
+**Removing a module is permanent.** The MCP tab's *Remove* button stops, unloads and deregisters
+the module and deletes its extracted copy. The one case that can resurrect a module is a seed
+folder that still contains it: the seeder re-imports whatever the folder holds, so to retire a
+seeded module for good, remove it in the dashboard **and** delete its file or folder from the seed
+directory. The Remove response tells you when that applies.
 
 The seed folder is also configurable without environment variables: set the **Modules folder**
 field on the dashboard's Settings tab (or the Modules tab of the Windows GUI). The GUI setting
 wins over `KAEO_MODULE_SEED_DIRECTORY`.
 
-Seeding is opt-in and idempotent. The seeder runs only when `KAEO_MODULE_SEED_DIRECTORY` is set,
-routes everything through the normal import path so signature policy still applies, and stops once
-the registry rows exist. After the first run the database is the source of truth — **delete a
-module in the dashboard and it stays deleted**, it does not come back on restart.
-
-To add your own, mount a directory and point the variable at it:
-
-```yaml
-volumes:
-  - ./my-modules:/seed:ro
-environment:
-  KAEO_MODULE_SEED_DIRECTORY: /seed
-```
-
-Each immediate subdirectory contributes one module, named after its assembly:
-`/seed/My Module/My Module.dll`. Or just use the dashboard's import dialog; imported packages
-extract into `/data` and persist.
+Seeding is opt-in and idempotent. The seeder runs only when a seed directory resolves, routes
+everything through the normal import path so signature policy still applies, and skips candidates
+that are already registered. After the first run the database is the source of truth — a module
+removed in the dashboard stays removed unless the seed folder still holds its file or folder.
 
 ## Building the image yourself
 
@@ -115,23 +98,8 @@ extract into `/data` and persist.
 docker build -t kaeo-llm-proxy:local .
 ```
 
-`BUNDLE_MODULES` decides which modules the image carries. It defaults to **`none`** — the published
-image is a proxy with no MCP surface in it, and you add modules deliberately.
-
-```bash
-# No MCP modules: the default, and the smallest image.
-docker build -t kaeo-llm-proxy:local .
-
-# Everything. This is what the Container Image build configuration sets.
-docker build --build-arg BUNDLE_MODULES=all -t kaeo-llm-proxy:full .
-
-# A subset. Values are comma- or space-separated fragments of the name after
-# "Kaeo LLM Proxy Module ", so "Web" matches both Web Browsing and Web Search.
-docker build --build-arg BUNDLE_MODULES="SSH,TeamCity" -t kaeo-llm-proxy:ci .
-```
-
-Each selected module is published in its own `dotnet publish`, so a module that fails is reported
-against its own name instead of obscuring the rest.
+There is nothing to select: the image never carries modules, so a locally built image is identical
+in shape to the published one. Add modules at runtime through the dashboard or the seed folder.
 
 The runtime stage is `debian:trixie-slim` with the ASP.NET Core runtime installed by
 `dotnet-install.sh`. That is deliberate: **Microsoft publishes no Debian container image for .NET
