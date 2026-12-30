@@ -1,7 +1,9 @@
+using Microsoft.VisualStudio.Shell;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using Microsoft.VisualStudio.Threading;
 using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -30,8 +32,9 @@ internal sealed class McpServerManager
     /// </summary>
     private Dictionary<string, McpServer> _servers = [with(StringComparer.OrdinalIgnoreCase)];
     private readonly object _serversLock = new();
-    // RS0030 prefers ReentrantSemaphore; kept as SemaphoreSlim deliberately (see docs/Plans/WARNING-SWEEP.md).
-    private readonly SemaphoreSlim _initGate = new(1, 1);
+    // RS0030's recommended JTF-aware gate; NotRecognized keeps SemaphoreSlim semantics.
+    private readonly ReentrantSemaphore _initGate = ReentrantSemaphore.Create(
+        1, ThreadHelper.JoinableTaskContext, ReentrantSemaphore.ReentrancyMode.NotRecognized);
     private int _heartbeatRunning;
     private Timer? _heartbeatTimer;
     private TimeSpan _heartbeatInterval = TimeSpan.FromMinutes(5);
@@ -58,8 +61,7 @@ internal sealed class McpServerManager
     /// </summary>
     public async Task InitializeAsync(CancellationToken ct = default)
     {
-        await _initGate.WaitAsync(ct).ConfigureAwait(false);
-        try
+        await _initGate.ExecuteAsync(async () =>
         {
             var all = await _settings.LoadAsync().ConfigureAwait(false);
             _loadedSettings = all;
@@ -84,11 +86,7 @@ internal sealed class McpServerManager
 
             // Start heartbeat monitoring
             StartHeartbeat();
-        }
-        finally
-        {
-            _initGate.Release();
-        }
+        }, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -527,7 +525,7 @@ internal sealed class McpServerManager
     /// </summary>
     private static readonly ConcurrentDictionary<string, McpHttpSession> HttpSessions =
         new(StringComparer.OrdinalIgnoreCase);
-    private static readonly ConcurrentDictionary<string, SemaphoreSlim> SessionLocks =
+    private static readonly ConcurrentDictionary<string, ReentrantSemaphore> SessionLocks =
         new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Upper bound for a single MCP tools/call over HTTP (builds/test runs can be slow).</summary>
@@ -542,9 +540,9 @@ internal sealed class McpServerManager
     /// <summary>Returns an initialized session for the endpoint, creating and caching it on first use.</summary>
     private static async Task<McpHttpSession> GetInitializedSessionAsync(string url, string? apiKey, CancellationToken ct)
     {
-        var gate = SessionLocks.GetOrAdd(url, _ => new SemaphoreSlim(1, 1));
-        await gate.WaitAsync(ct).ConfigureAwait(false);
-        try
+        var gate = SessionLocks.GetOrAdd(url, _ => ReentrantSemaphore.Create(
+            1, ThreadHelper.JoinableTaskContext, ReentrantSemaphore.ReentrancyMode.NotRecognized));
+        return await gate.ExecuteAsync(async () =>
         {
             if (HttpSessions.TryGetValue(url, out var existing))
                 return existing;
@@ -554,11 +552,7 @@ internal sealed class McpServerManager
             await SendJsonRpcAsync(session, CreateInitializedNotification(), apiKey, ct).ConfigureAwait(false);
             HttpSessions[url] = session;
             return session;
-        }
-        finally
-        {
-            gate.Release();
-        }
+        }, ct).ConfigureAwait(false);
     }
 
     /// <summary>Drops a cached session and best-effort terminates it server-side.</summary>

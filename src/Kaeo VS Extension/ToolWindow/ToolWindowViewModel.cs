@@ -1,7 +1,9 @@
+using Microsoft.VisualStudio.Shell;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using Microsoft.VisualStudio.Threading;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -224,8 +226,9 @@ internal sealed class ToolWindowViewModel : INotifyPropertyChanged
     public sealed record ModelSelection(string Name, string ConnectionName, string BaseUrl, string? ApiKey, bool SupportsTools, UpstreamKind Kind, bool IsDefault, string? ReasoningSource, long ContextSize);
 
     private readonly List<ModelSelection> _modelSelections = [];
-    // RS0030 prefers ReentrantSemaphore; kept as SemaphoreSlim deliberately (see docs/Plans/WARNING-SWEEP.md).
-    private readonly SemaphoreSlim _loadGate = new(1, 1);
+    // RS0030's recommended JTF-aware gate; NotRecognized keeps SemaphoreSlim semantics.
+    private readonly ReentrantSemaphore _loadGate = ReentrantSemaphore.Create(
+        1, ThreadHelper.JoinableTaskContext, ReentrantSemaphore.ReentrancyMode.NotRecognized);
 
     /// <summary>
     /// One chat client per (connection, model, key, reasoning source). Reused across turns
@@ -567,22 +570,20 @@ internal sealed class ToolWindowViewModel : INotifyPropertyChanged
     /// </summary>
     public async Task LoadAsync()
     {
-        await _loadGate.WaitAsync();
-        try
+        await _loadGate.ExecuteAsync(async () =>
         {
-            await LoadCoreAsync();
-        }
-        catch (Exception ex)
-        {
-            // Kicked off fire-and-forget from the constructor: surface the failure in the
-            // debug log instead of leaving an unobserved task exception and a silently
-            // half-initialized tool window.
-            DebugLog.Error("ToolWindowViewModel.LoadAsync failed; the tool window may be missing settings, agents, or tools.", ex);
-        }
-        finally
-        {
-            _loadGate.Release();
-        }
+            try
+            {
+                await LoadCoreAsync();
+            }
+            catch (Exception ex)
+            {
+                // Kicked off fire-and-forget from the constructor: surface the failure in the
+                // debug log instead of leaving an unobserved task exception and a silently
+                // half-initialized tool window.
+                DebugLog.Error("ToolWindowViewModel.LoadAsync failed; the tool window may be missing settings, agents, or tools.", ex);
+            }
+        }, CancellationToken.None).ConfigureAwait(false);
     }
 
     private async Task LoadCoreAsync()

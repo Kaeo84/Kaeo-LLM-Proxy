@@ -18,17 +18,17 @@ code is better, the reason is recorded here instead of a change.
 | VSTHRD103 | `RequestBodyCompressionTests.cs` setup | `connection.Open()` / `ExecuteNonQuery()` → `OpenAsync()` / `ExecuteNonQueryAsync()` |
 | xUnit1026 | `ModuleVersionTests.cs`, `ModuleSettingsSchemaConformanceTests.cs` | Dropped the unused `name` theory parameter; `AllModules` is now `TheoryData<Func<IKaeoModule>>`. The two conformance theories that used `name` in assertion messages derive it from `module.GetType().Name` |
 | WFO3002 | `MainForm.Designer.cs` | `BoldValueFont` moved to the end of the designer partial, after the methods, per the WinForms designer rule |
+| RS0030 (×13) | `ExtensionSettingsStore.cs`, `McpServerManager.cs`, `ToolWindowViewModel.cs` | Gates converted to the analyzer's recommended `ReentrantSemaphore.Create(1, ThreadHelper.JoinableTaskContext, ReentrancyMode.NotRecognized)` with `ExecuteAsync` scopes replacing the `WaitAsync`/`Release` pairs. `ThreadHelper.JoinableTaskContext` is the process-wide context VSSDK005 demands; `NotRecognized` keeps exact SemaphoreSlim semantics. |
+| VSTHRD003 (×6) | `RequestBodyCompressionTests.cs` | Each `await …BodyCompressionBackfillTask!` wrapped in a local `#pragma warning disable/restore VSTHRD003` with the reason inline: the task is started by `AppDatabase`, and xUnit tests run without a synchronization context, so the deadlock the analyzer guards against cannot occur. |
 
 ## Deliberate keeps (current way is better)
 
 | Item | Where | Why it stays |
 |------|-------|--------------|
-| RS0030 (×12) | `ExtensionSettingsStore.cs`, `McpServerManager.cs`, `ToolWindowViewModel.cs` | The analyzer prefers the JTF-aware `ReentrantSemaphore`, but in the Microsoft.VisualStudio.Threading 17.13 that Community.VisualStudio.Toolkit.17 pulls in, `ReentrantSemaphore` is **abstract** with a `Create(int, JoinableTaskContext, ReentrancyMode)` factory and an `ExecuteAsync` scope API — no plain `Wait`/`Release` mutex surface. These three gates are simple async mutexes with no `JoinableTaskFactory` dependency and no reentrancy, so `SemaphoreSlim(1, 1)` is kept; adopting the factory would add a JTF plumbing cost for zero behavior change. |
 | VSTHRD002 | `Program.cs` module-seed scan | The synchronous `Task.Run(…).GetAwaiter().GetResult()` runs before any UI or sync context exists (headless startup path); there is nothing to deadlock against and `Main` is not async. Awaiting would restructure startup for no gain. |
-| VSTHRD003 (×6) | `RequestBodyCompressionTests.cs` backfill awaits | The tests deliberately await `AppDatabase.BodyCompressionBackfillTask`, a task started inside the database layer. xUnit runs tests on thread-pool threads with no synchronization context, so the deadlock the analyzer guards against cannot occur; the await is the point of the test. |
 | WFO2000 (×3) | `ProxyUsersControl.User`, `ModuleVersionTests.AllModules`, `ModuleSettingsSchemaConformanceTests.AllModules` | Both getters intentionally return a freshly constructed instance: `User` is a snapshot of the editor fields (stable identity would be wrong — the dialog edits it), and the theory data is rebuilt per run by design. Caching would change semantics; a factory method would only rename the getter. |
 
 ## Verification
 
-`dotnet build "Kaeo LLM Proxy.slnx"` after the sweep reports only the deliberate keeps above;
-the full test suite passes (2214 passed / 1 skipped before the sweep, re-run after).
+`dotnet build "Kaeo LLM Proxy.slnx"` after the sweep reports only the deliberate keeps above
+(VSTHRD002 and the three WFO2000 getters); the full test suite passes (2214 passed / 1 skipped).

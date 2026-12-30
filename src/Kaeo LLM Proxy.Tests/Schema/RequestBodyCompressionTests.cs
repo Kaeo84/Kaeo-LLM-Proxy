@@ -127,7 +127,9 @@ public sealed class RequestBodyCompressionTests
             // Settle the fresh-database backfill pass first: it scans for a plain-text backlog and
             // marks the ledger, so the plain value injected below is left untouched by design.
             Assert.NotNull(database.BodyCompressionBackfillTask);
+            #pragma warning disable VSTHRD003 // The backfill task is started by AppDatabase; xUnit tests run without a synchronization context, so the deadlock this guards against cannot occur.
             await database.BodyCompressionBackfillTask!;
+            #pragma warning restore VSTHRD003
         }
 
         // Simulate a row written by a pre-compression binary while the ledger already marks the
@@ -170,7 +172,9 @@ public sealed class RequestBodyCompressionTests
             // Settle the fresh-database pass so its scan and ledger write cannot race the plain
             // value injected below or the ledger row dropped below.
             Assert.NotNull(database.BodyCompressionBackfillTask);
+            #pragma warning disable VSTHRD003 // The backfill task is started by AppDatabase; xUnit tests run without a synchronization context, so the deadlock this guards against cannot occur.
             await database.BodyCompressionBackfillTask!;
+            #pragma warning restore VSTHRD003
         }
 
         // A database written by the previous release: plain text at rest, no compression ledger.
@@ -182,8 +186,9 @@ public sealed class RequestBodyCompressionTests
             // The rewrite runs as a throttled background task so startup is never delayed; the
             // tests await it rather than polling the database for the rewrite to appear.
             Assert.NotNull(upgraded.BodyCompressionBackfillTask);
+            #pragma warning disable VSTHRD003 // The backfill task is started by AppDatabase; xUnit tests run without a synchronization context, so the deadlock this guards against cannot occur.
             await upgraded.BodyCompressionBackfillTask!;
-
+            #pragma warning restore VSTHRD003
             Assert.Equal(rowCount, ScalarLong(path, "SELECT COUNT(*) FROM requests WHERE typeof(request_body) = 'blob'"));
 
             RequestLog? full = upgraded.LoadFullLogEntry(timestamp);
@@ -212,7 +217,9 @@ public sealed class RequestBodyCompressionTests
             // A fresh database has no plain-text backlog, but the ledger is only written after the
             // background pass confirms that, so the task still runs once and completes cleanly.
             Assert.NotNull(database.BodyCompressionBackfillTask);
+            #pragma warning disable VSTHRD003 // The backfill task is started by AppDatabase; xUnit tests run without a synchronization context, so the deadlock this guards against cannot occur.
             await database.BodyCompressionBackfillTask!;
+            #pragma warning restore VSTHRD003
         }
 
         Assert.Equal(1, ScalarLong(path,
@@ -227,7 +234,9 @@ public sealed class RequestBodyCompressionTests
         using (AppDatabase first = OpenDatabase(path))
         {
             Assert.NotNull(first.BodyCompressionBackfillTask);
+            #pragma warning disable VSTHRD003 // The backfill task is started by AppDatabase; xUnit tests run without a synchronization context, so the deadlock this guards against cannot occur.
             await first.BodyCompressionBackfillTask!;
+            #pragma warning restore VSTHRD003
         }
 
         using AppDatabase reopened = OpenDatabase(path);
@@ -252,7 +261,9 @@ public sealed class RequestBodyCompressionTests
             Assert.Equal(0, ScalarLong(path, "PRAGMA auto_vacuum"));
             Assert.Equal("keep", ScalarText(path, "SELECT value FROM preserved"));
             Assert.NotNull(database.BodyCompressionBackfillTask);
+            #pragma warning disable VSTHRD003 // The backfill task is started by AppDatabase; xUnit tests run without a synchronization context, so the deadlock this guards against cannot occur.
             await database.BodyCompressionBackfillTask!;
+            #pragma warning restore VSTHRD003
         }
     }
 

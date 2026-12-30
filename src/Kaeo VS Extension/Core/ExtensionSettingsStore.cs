@@ -1,3 +1,4 @@
+using Microsoft.VisualStudio.Shell;
 using System;
 using System.Collections.Concurrent;
 using System.ComponentModel;
@@ -6,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.VisualStudio.Threading;
 using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
@@ -21,11 +23,10 @@ internal sealed class ExtensionSettingsStore
     /// MCP manager all save through (possibly several) store instances against one file, and
     /// the debounced auto-save can overlap a previous save.
     /// </summary>
-    // RS0030 prefers the JTF-aware ReentrantSemaphore, but in Microsoft.VisualStudio.Threading 17.13
-    // it is abstract with a Create(int, JoinableTaskContext, ReentrancyMode) factory and an
-    // ExecuteAsync scope API; these are plain async mutexes with no JoinableTaskFactory dependency,
-    // so SemaphoreSlim is kept deliberately (see docs/Plans/WARNING-SWEEP.md).
-    private static readonly SemaphoreSlim _writeLock = new(1, 1);
+    // RS0030's recommended JTF-aware gate: process-wide JoinableTaskContext, NotRecognized
+    // reentrancy so it behaves exactly like the SemaphoreSlim it replaces.
+    private static readonly ReentrantSemaphore _writeLock = ReentrantSemaphore.Create(
+        1, ThreadHelper.JoinableTaskContext, ReentrantSemaphore.ReentrancyMode.NotRecognized);
 
     /// <summary>
     /// Set when the last <see cref="LoadAsync"/> could not read the file and fell back to
@@ -108,15 +109,7 @@ internal sealed class ExtensionSettingsStore
 
     public async Task SaveAsync(ExtensionSettings settings)
     {
-        await _writeLock.WaitAsync().ConfigureAwait(false);
-        try
-        {
-            await SaveCoreAsync(settings).ConfigureAwait(false);
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
+        await _writeLock.ExecuteAsync(() => SaveCoreAsync(settings), CancellationToken.None).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -130,17 +123,12 @@ internal sealed class ExtensionSettingsStore
     {
         if (mutate is null) throw new ArgumentNullException(nameof(mutate));
 
-        await _writeLock.WaitAsync().ConfigureAwait(false);
-        try
+        await _writeLock.ExecuteAsync(async () =>
         {
             var current = await LoadAsync().ConfigureAwait(false);
             await mutate(current).ConfigureAwait(false);
             await SaveCoreAsync(current).ConfigureAwait(false);
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
+        }, CancellationToken.None).ConfigureAwait(false);
     }
 
     /// <summary>
