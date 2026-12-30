@@ -1999,6 +1999,11 @@ internal sealed partial class OllamaProxyHandler(AppSettings settings, Statistic
                 log.UpstreamPath = "/v1/messages";
                 await HandleAnthropicMessagesAsync(req, resp, log, ct);
             }
+            else if (method == "POST" && IsChatCompletionsPath(path)
+                     && await TryHandleDecisionFlowAsync(req, resp, log, ct))
+            {
+                // Decision-flow mapping (or the passthrough it fell through to) already answered.
+            }
             else if (path.StartsWith("/v1/", StringComparison.OrdinalIgnoreCase)
                   || path.Equals("/v1", StringComparison.OrdinalIgnoreCase))
             {

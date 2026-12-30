@@ -56,6 +56,10 @@ what sits behind that port is now configurable, multi-protocol, and auditable.
 - Auto-managed models — one mapping per upstream is enough; models the upstream reports register
   themselves, and models it stops reporting disable themselves after a grace period
 - Context compaction — manual `/compact` endpoints plus automatic, threshold-driven summarisation
+- **Decision flows** — composite models built as a visual step graph in the Models tab: code search
+  (reuses the Code Vector Store MCP tool), rerank confidence gate, binary verdict routing between a
+  fast and a strong model, fast generation, and a quality-audit gate with per-step retry limits and
+  escalate-on-fail. Flows appear on `/v1/models` like any mapping and duplicate in one click.
 
 **Access security**
 

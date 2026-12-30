@@ -473,7 +473,7 @@
 
         // Model writes belong to the Model Admin; the read-only model roles see the table alone.
         $('#btn-add-mapping, #btn-remove-mapping, #btn-duplicate-mapping, #btn-configure-mapping, ' +
-            '#btn-toggle-mapping, #btn-discover-models').toggle(can('ManageModels'));
+            '#btn-toggle-mapping, #btn-discover-models, #btn-flow-mapping').toggle(can('ManageModels'));
 
         // The heartbeat interval is a settings write and the counter reset is a control action, so
         // each stays hidden unless the caller's roles carry the matching capability.
@@ -1576,7 +1576,7 @@
     }
 
     function updateMappingButtons() {
-        $('#btn-remove-mapping, #btn-duplicate-mapping, #btn-configure-mapping, #btn-toggle-mapping')
+        $('#btn-remove-mapping, #btn-duplicate-mapping, #btn-configure-mapping, #btn-toggle-mapping, #btn-flow-mapping')
             .prop('disabled', !findMapping(selectedMappingId));
     }
 
@@ -1764,6 +1764,152 @@
             toast('Model duplicated.');
             loadMappings();
         });
+    }
+
+    // ── Decision flow editor ─────────────────────────────────────────────────
+    // Flows are step graphs stored on the mapping (Flow). The editor renders one card per step
+    // with a connector between cards, so the pipeline reads top-to-bottom; every card can be
+    // reordered, duplicated, disabled, and carries its own retry budget. "Duplicate flow" copies
+    // the whole graph onto a new mapping name.
+    var FLOW_KINDS = [
+        ['CodeSearch', 'Code search (MCP code_search)'],
+        ['Rerank', 'Rerank + confidence gate'],
+        ['Decide', 'Decide (binary verdict)'],
+        ['Generate', 'Generate (stream/buffer)'],
+        ['Verify', 'Verify (quality audit)']
+    ];
+    var FLOW_PRESETS = [['route', 'ROUTE_FAST / ROUTE_STRONG'], ['sufficient', 'SUFFICIENT / EXPAND'], ['verify', 'PASS / FAIL']];
+    var FLOW_FAIL_ACTIONS = [['Stop', 'Stop flow'], ['Retry', 'Retry up to limit'], ['Escalate', 'Escalate to strong']];
+
+    function flowModelOptions(selectedId) {
+        var $sel = $('<select>');
+        $sel.append($('<option>').val('').text('(none)'));
+        mappingCache.forEach(function (m) {
+            $sel.append($('<option>').val(m.id).text(mappingName(m) + ' (' + (m.LlamaCppName || m.OllamaName) + ')'));
+        });
+        $sel.val(selectedId == null ? '' : String(selectedId));
+        return $sel;
+    }
+
+    function flowStepCard(step, count, move, remove, duplicate) {
+        var $card = $('<div class="flow-step">');
+        var $head = $('<div class="flow-step-head">');
+        var $enabled = $('<input type="checkbox">').prop('checked', step.Enabled !== false)
+            .on('change', function () { step.Enabled = this.checked; });
+        var $kind = $('<select>');
+        FLOW_KINDS.forEach(function (k) { $kind.append($('<option>').val(k[0]).text(k[1])); });
+        $kind.val(step.Kind).on('change', function () { step.Kind = this.value; rerender(); });
+        var $label = $('<input type="text" placeholder="Label">').val(step.Label || '')
+            .on('input', function () { step.Label = this.value; });
+        $head.append($enabled).append($kind).append($label)
+            .append($('<div class="flow-step-actions">')
+                .append($('<button type="button" title="Move up">↑</button>').on('click', function () { move(-1); }).prop('disabled', count <= 1 || step.__index === 0))
+                .append($('<button type="button" title="Move down">↓</button>').on('click', function () { move(1); }))
+                .append($('<button type="button" title="Duplicate step">⧉</button>').on('click', duplicate))
+                .append($('<button type="button" title="Remove step">✕</button>').on('click', remove)));
+        $card.append($head);
+
+        var $body = $('<div class="flow-step-body">');
+        if (step.Kind === 'CodeSearch') {
+            $body.append($('<label>Top K').append($('<input type="number" min="1" max="100">').val(step.TopK || 30)
+                .on('input', function () { step.TopK = Number(this.value) || 30; })));
+        } else if (step.Kind === 'Rerank') {
+            $body.append($('<label>Threshold 0–1').append($('<input type="number" step="0.05" min="0" max="1">').val(step.Threshold)
+                .on('input', function () { step.Threshold = Number(this.value) || 0; })));
+        } else if (step.Kind === 'Decide' || step.Kind === 'Verify') {
+            var $preset = $('<select>');
+            FLOW_PRESETS.forEach(function (p) { $preset.append($('<option>').val(p[0]).text(p[1])); });
+            $preset.val(step.Preset || 'route').on('change', function () { step.Preset = this.value; });
+            $body.append($('<label>Preset').append($preset));
+            $body.append($('<label>Custom system prompt (overrides preset)').append(
+                $('<textarea rows="2">').val(step.SystemPrompt || '').on('input', function () { step.SystemPrompt = this.value || null; })));
+        } else if (step.Kind === 'Generate') {
+            var $slot = $('<select>');
+            $slot.append($('<option>').val('fast').text('fast model'));
+            $slot.append($('<option>').val('strong').text('strong model'));
+            $slot.val(step.ModelSlot || 'fast').on('change', function () { step.ModelSlot = this.value; });
+            $body.append($('<label>Model slot').append($slot));
+        }
+        $body.append($('<label>Retry limit').append($('<input type="number" min="0" max="10">').val(step.MaxRetries || 0)
+            .on('input', function () { step.MaxRetries = Number(this.value) || 0; })));
+        var $fail = $('<select>');
+        FLOW_FAIL_ACTIONS.forEach(function (a) { $fail.append($('<option>').val(a[0]).text(a[1])); });
+        $fail.val(step.OnFail || 'Stop').on('change', function () { step.OnFail = this.value; });
+        $body.append($('<label>On fail').append($fail));
+        $card.append($body);
+        return $card;
+    }
+
+    function openFlowEditor(m) {
+        var flow = m.Flow ? JSON.parse(JSON.stringify(m.Flow)) : { FastModelId: null, StrongModelId: null, Steps: [] };
+        if (!flow.Steps) flow.Steps = [];
+        var $fast = flowModelOptions(flow.FastModelId).on('change', function () { flow.FastModelId = this.value === '' ? null : Number(this.value); });
+        var $strong = flowModelOptions(flow.StrongModelId).on('change', function () { flow.StrongModelId = this.value === '' ? null : Number(this.value); });
+
+        var $steps = $('<div class="flow-steps">');
+        function renderSteps() {
+            $steps.empty();
+            flow.Steps.forEach(function (step, i) {
+                step.__index = i;
+                $steps.append(flowStepCard(step, flow.Steps.length,
+                    function (dir) {
+                        var j = i + dir;
+                        if (j < 0 || j >= flow.Steps.length) return;
+                        var tmp = flow.Steps[i]; flow.Steps[i] = flow.Steps[j]; flow.Steps[j] = tmp;
+                        renderSteps();
+                    },
+                    function () { flow.Steps.splice(i, 1); renderSteps(); },
+                    function () {
+                        var copy = JSON.parse(JSON.stringify(step));
+                        copy.Id = '';
+                        flow.Steps.splice(i + 1, 0, copy);
+                        renderSteps();
+                    }));
+            });
+        }
+        renderSteps();
+
+        var $addKind = $('<select>');
+        FLOW_KINDS.forEach(function (k) { $addKind.append($('<option>').val(k[0]).text(k[1])); });
+        var $add = $('<button type="button">+ Add step</button>').on('click', function () {
+            flow.Steps.push({ Id: '', Kind: $addKind.val(), Enabled: true, Label: '', TopK: 30, Threshold: 0.45, Preset: 'route', ModelSlot: 'fast', MaxRetries: 0, OnFail: 'Stop' });
+            renderSteps();
+        });
+
+        var $body = $('<div class="flow-editor">')
+            .append($('<p class="muted">').text('Steps run top to bottom. Verdict steps call the global decision model; code search calls the Code Vector Store MCP tool. Retries re-run the step up to its limit before the on-fail action applies.'))
+            .append($('<div class="flow-models">')
+                .append($('<label>Fast model').append($fast))
+                .append($('<label>Strong model').append($strong)))
+            .append($steps)
+            .append($('<div class="flow-add">').append($addKind).append($add));
+
+        openModal('Flow — ' + mappingName(m), $body, [
+            { label: 'Save', cls: 'primary', onClick: function () {
+                api('PATCH', '/api/mappings/' + m.id, { Flow: flow }).then(function () {
+                    toast('Flow saved.');
+                    closeModal();
+                    loadMappings();
+                });
+            } },
+            { label: 'Duplicate flow', onClick: function () {
+                var copy = JSON.parse(JSON.stringify(m));
+                delete copy.id;
+                copy.OllamaName = uniqueProxyName(m.OllamaName);
+                copy.Flow = JSON.parse(JSON.stringify(flow));
+                api('POST', '/api/mappings', copy).then(function () {
+                    toast('Flow duplicated.');
+                    closeModal();
+                    loadMappings();
+                });
+            } },
+            { label: 'Close' }
+        ], true);
+    }
+
+    function flowEditorSelected() {
+        var m = findMapping(selectedMappingId);
+        if (m) openFlowEditor(m);
     }
 
     // A focused change to one mapping: the PATCH endpoint overlays only the fields sent, so a
@@ -4122,6 +4268,14 @@
             ]
         },
         {
+            title: 'Decision flows', fields: [
+                { path: 'enableDecisionFlows', label: 'Enable decision flows', type: 'bool', hint: 'Master switch. Off, flow mappings stream straight from their fast model with no gates — the proxy behaves exactly as before flows existed.' },
+                { path: 'decisionModelName', label: 'Decision model', type: 'models', hint: 'Small deterministic model used for every verdict call (route, sufficiency, quality audit): max_tokens=1, temperature=0. (none) fails every gate open.' },
+                { path: 'decisionRerankThreshold', label: 'Rerank threshold', type: 'number', hint: '0–1. Chunks scoring below this are dropped; zero survivors means no RAG injection. Default 0.45.' },
+                { path: 'decisionVerificationAction', label: 'On verification FAIL', type: 'select', options: ['SilentRetry', 'WarnBanner', 'Off'], hint: 'What a flow does when the quality-audit gate fails: second pass on the strong model, a warning banner in the stream, or leave the draft as final.' }
+            ]
+        },
+        {
             title: 'Diagnostics and API documents', fields: [
                 { path: 'enablePerformanceSampling', label: 'Performance sampling', type: 'bool' },
                 { path: 'enableApiExplorer', label: 'Proxy API explorer', type: 'bool', hint: 'Serves the proxy OpenAPI document and the Scalar UI at /scalar. The Dashboard card and Help link to them only while this is on.' },
@@ -5462,6 +5616,7 @@
         $('#btn-remove-mapping').on('click', removeSelectedMapping);
         $('#btn-duplicate-mapping').on('click', duplicateSelectedMapping);
         $('#btn-configure-mapping').on('click', configureSelectedMapping);
+        $('#btn-flow-mapping').on('click', flowEditorSelected);
         $('#btn-toggle-mapping').on('click', toggleSelectedMapping);
         $('#btn-refresh-mappings').on('click', loadMappings);
         $('#btn-discover-models').on('click', discoverModelsNow);

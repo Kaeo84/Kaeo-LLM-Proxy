@@ -1,0 +1,142 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Kaeo.LlmProxy.Core.Models;
+
+/// <summary>The kind of work a single flow step performs.</summary>
+public enum FlowStepKind
+{
+    /// <summary>Stage 1a: hybrid code search against the registered <c>ICodeContextProvider</c>.</summary>
+    CodeSearch,
+
+    /// <summary>Stage 1b: score retrieved chunks; drop those below the step threshold (Gate 1).</summary>
+    Rerank,
+
+    /// <summary>Binary verdict step (Gate 2 / Check A): ROUTE_FAST/ROUTE_STRONG or SUFFICIENT/EXPAND.</summary>
+    Decide,
+
+    /// <summary>Stream (or buffer) a generation from the flow's fast or strong model.</summary>
+    Generate,
+
+    /// <summary>Binary verdict on the produced draft (Gate 4 / Check B): PASS/FAIL.</summary>
+    Verify,
+}
+
+/// <summary>What a step does when its gate fails or its upstream errors.</summary>
+public enum FlowStepFailAction
+{
+    /// <summary>Stop the flow and keep whatever has been produced so far.</summary>
+    Stop,
+
+    /// <summary>Re-run the step, up to the step's retry limit, then stop if it still fails.</summary>
+    Retry,
+
+    /// <summary>Continue with the strong model slot (escalation) instead of retrying.</summary>
+    Escalate,
+}
+
+/// <summary>
+/// One node of a decision flow. Steps run in list order; the visual flow editor in the web
+/// dashboard creates, reorders, duplicates, and removes these, and the runner interprets them.
+/// </summary>
+public sealed class FlowStep
+{
+    /// <summary>Stable per-step identifier so the editor can address a step across reorders.</summary>
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+
+    public FlowStepKind Kind { get; set; }
+
+    /// <summary>Disabled steps are skipped by the runner but stay visible in the editor.</summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>Operator label shown in the editor and the request log.</summary>
+    public string Label { get; set; } = string.Empty;
+
+    // ── CodeSearch ────────────────────────────────────────────────────────────
+    /// <summary>Candidate chunks requested from the code provider (Stage 1 top-K).</summary>
+    public int TopK { get; set; } = 30;
+
+    // ── Rerank / Decide gates ─────────────────────────────────────────────────
+    /// <summary>Rerank: minimum score to keep a chunk. Decide: unused.</summary>
+    public double Threshold { get; set; } = 0.45;
+
+    /// <summary>
+    /// Decide/Verify preset prompt: "route" (ROUTE_FAST/ROUTE_STRONG), "sufficient"
+    /// (SUFFICIENT/EXPAND), or "verify" (PASS/FAIL). A non-empty
+    /// <see cref="SystemPrompt"/> overrides the preset.
+    /// </summary>
+    public string Preset { get; set; } = "route";
+
+    /// <summary>Optional custom system prompt for the verdict call.</summary>
+    public string? SystemPrompt { get; set; }
+
+    // ── Generate ──────────────────────────────────────────────────────────────
+    /// <summary>"fast" or "strong" — which model slot of the flow this step generates from.</summary>
+    public string ModelSlot { get; set; } = "fast";
+
+    // ── Retry loop ────────────────────────────────────────────────────────────
+    /// <summary>How many extra attempts a failing step gets before <see cref="OnFail"/> applies. 0 = none.</summary>
+    public int MaxRetries { get; set; }
+
+    /// <summary>What happens once the retry budget is exhausted (or immediately when it is 0).</summary>
+    public FlowStepFailAction OnFail { get; set; } = FlowStepFailAction.Stop;
+}
+
+/// <summary>
+/// The full definition of a flow mapping: the two model slots plus the ordered step graph.
+/// Serialized as one JSON blob in <c>model_mappings.flow_json</c>; null means "not a flow".
+/// </summary>
+public sealed class FlowDefinition
+{
+    /// <summary>Stable ID of the fast primary model (default Stage 3 generation).</summary>
+    public int? FastModelId { get; set; }
+
+    /// <summary>Stable ID of the strong model used by escalation and verification retries.</summary>
+    public int? StrongModelId { get; set; }
+
+    /// <summary>Ordered step graph. Empty means the mapping is not a flow.</summary>
+    public List<FlowStep> Steps { get; set; } = [];
+
+    /// <summary>The canonical four-stage flow (search, rerank, pre-flight, generate, verify).</summary>
+    public static FlowDefinition Canonical(int? fastModelId, int? strongModelId) => new()
+    {
+        FastModelId = fastModelId,
+        StrongModelId = strongModelId,
+        Steps =
+        [
+            new() { Kind = FlowStepKind.CodeSearch, Label = "Code search", TopK = 30, Enabled = false },
+            new() { Kind = FlowStepKind.Rerank, Label = "Rerank + gate", Threshold = 0.45 },
+            new() { Kind = FlowStepKind.Decide, Label = "Pre-flight route", Preset = "route" },
+            new() { Kind = FlowStepKind.Generate, Label = "Fast generation", ModelSlot = "fast" },
+            new() { Kind = FlowStepKind.Verify, Label = "Quality audit", Preset = "verify", MaxRetries = 1, OnFail = FlowStepFailAction.Retry },
+        ],
+    };
+
+    /// <summary>Deep-copies this definition with a fresh step graph (editor "duplicate flow").</summary>
+    public FlowDefinition Duplicate()
+    {
+        FlowDefinition copy = new()
+        {
+            FastModelId = FastModelId,
+            StrongModelId = StrongModelId,
+            Steps = [.. Steps.Select(s => new FlowStep
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Kind = s.Kind,
+                Enabled = s.Enabled,
+                Label = s.Label,
+                TopK = s.TopK,
+                Threshold = s.Threshold,
+                Preset = s.Preset,
+                SystemPrompt = s.SystemPrompt,
+                ModelSlot = s.ModelSlot,
+                MaxRetries = s.MaxRetries,
+                OnFail = s.OnFail,
+            })],
+        };
+        return copy;
+    }
+
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
+}

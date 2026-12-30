@@ -77,6 +77,90 @@ internal sealed class McpServerService : IAsyncDisposable
     public void SaveSettings(McpServerSettings settings) => _repository.SaveServerSettings(settings);
 
     /// <summary>
+    /// Calls an MCP tool exposed by this server over its own HTTP endpoint (JSON-RPC
+    /// <c>tools/call</c>) and returns the first text content of the result, or null when the
+    /// server is not running or the call failed. Used by host features that reuse module tools
+    /// in-process — decision flows call the Code Vector Store's <c>code_search</c> this way —
+    /// without the host referencing any module assembly.
+    /// </summary>
+    public async Task<string?> CallToolAsync(string toolName, System.Text.Json.Nodes.JsonObject arguments, CancellationToken cancellationToken = default)
+    {
+        string? endpoint = EndpointUrl;
+        if (endpoint is null)
+            return null;
+
+        try
+        {
+            string body = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                jsonrpc = "2.0",
+                id = 1,
+                method = "tools/call",
+                @params = new { name = toolName, arguments },
+            });
+            using HttpRequestMessage request = new(HttpMethod.Post, endpoint)
+            {
+                Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json"),
+            };
+            request.Headers.Accept.ParseAdd("application/json");
+            request.Headers.Accept.ParseAdd("text/event-stream");
+
+            using HttpResponseMessage response = await new HttpClient().SendAsync(request, cancellationToken).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+                return null;
+
+            string text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            return ExtractToolText(text);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.IO.IOException)
+        {
+            Serilog.Log.Warning(ex, "MCP tool call {Tool} failed", toolName);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Pulls the first text block out of a tools/call reply, which is either a plain JSON-RPC
+    /// document or an SSE stream whose data frames carry one.
+    /// </summary>
+    internal static string? ExtractToolText(string body)
+    {
+        IEnumerable<string> jsonBodies = body.Contains("data:", StringComparison.Ordinal)
+            ? body.Split('\n')
+                .Where(l => l.StartsWith("data:", StringComparison.Ordinal))
+                .Select(l => l["data:".Length..].Trim())
+                .Where(l => l.Length > 0)
+            : [body];
+
+        foreach (string json in jsonBodies)
+        {
+            try
+            {
+                using System.Text.Json.JsonDocument doc = System.Text.Json.JsonDocument.Parse(json);
+                if (doc.RootElement.TryGetProperty("result", out System.Text.Json.JsonElement result)
+                    && result.TryGetProperty("content", out System.Text.Json.JsonElement content)
+                    && content.ValueKind == System.Text.Json.JsonValueKind.Array)
+                {
+                    foreach (System.Text.Json.JsonElement block in content.EnumerateArray())
+                    {
+                        if (block.TryGetProperty("text", out System.Text.Json.JsonElement text)
+                            && text.ValueKind == System.Text.Json.JsonValueKind.String)
+                        {
+                            return text.GetString();
+                        }
+                    }
+                }
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                // Not a JSON frame; keep looking.
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// Starts the server when the persisted enabled flag is set, or unconditionally when
     /// <paramref name="forceStart"/> is true (an explicit dashboard Start click). Otherwise a no-op.
     /// </summary>

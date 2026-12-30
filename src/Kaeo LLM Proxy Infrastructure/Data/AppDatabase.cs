@@ -400,7 +400,8 @@ internal sealed class AppDatabase : IDisposable
                     auto_missing_since_utc,
                     auto_disabled_utc,
                     auto_disabled_reason,
-                    enable_include_usage
+                    enable_include_usage,
+                    flow_json
                 FROM model_mappings
                 ORDER BY proxy_name;
                 """;
@@ -488,7 +489,8 @@ internal sealed class AppDatabase : IDisposable
                         auto_missing_since_utc,
                         auto_disabled_utc,
                         auto_disabled_reason,
-                        enable_include_usage
+                        enable_include_usage,
+                        flow_json
                     )
                     VALUES (
                         $id,
@@ -533,7 +535,8 @@ internal sealed class AppDatabase : IDisposable
                         $autoMissingSinceUtc,
                         $autoDisabledUtc,
                         $autoDisabledReason,
-                        $enableIncludeUsage
+                        $enableIncludeUsage,
+                        $flowJson
                     );
                     """;
 
@@ -1913,7 +1916,8 @@ internal sealed class AppDatabase : IDisposable
                     auto_missing_since_utc TEXT NULL,
                     auto_disabled_utc TEXT NULL,
                     auto_disabled_reason TEXT NULL,
-                    enable_include_usage INTEGER NOT NULL DEFAULT 0
+                    enable_include_usage INTEGER NOT NULL DEFAULT 0,
+                    flow_json TEXT NULL
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_model_mappings_model_name ON model_mappings(model_name);
@@ -2316,7 +2320,8 @@ internal sealed class AppDatabase : IDisposable
                                 ("model_mappings", "auto_missing_since_utc", "TEXT NULL"),
                                 ("model_mappings", "auto_disabled_utc", "TEXT NULL"),
                                 ("model_mappings", "auto_disabled_reason", "TEXT NULL"),
-                                ("model_mappings", "enable_include_usage", "INTEGER NOT NULL DEFAULT 0"),
+                                 ("model_mappings", "enable_include_usage", "INTEGER NOT NULL DEFAULT 0"),
+                                ("model_mappings", "flow_json", "TEXT NULL"),
 
                                 // ── runtime_settings ──────────────────────────────────────────
                                 ("runtime_settings", "auto_start_proxy", "INTEGER NOT NULL DEFAULT 1"),
@@ -3188,6 +3193,7 @@ internal sealed class AppDatabase : IDisposable
             mapping.AutoDisabledUtc.HasValue ? ToUtcText(mapping.AutoDisabledUtc.Value) : DBNull.Value);
         command.Parameters.AddWithValue("$autoDisabledReason", DbValue(mapping.AutoDisabledReason));
         command.Parameters.AddWithValue("$enableIncludeUsage", ToSqliteBoolean(mapping.EnableIncludeUsage));
+        command.Parameters.AddWithValue("$flowJson", mapping.Flow is null ? DBNull.Value : DbValue(JsonSerializer.Serialize(mapping.Flow)));
     }
 
     /// <summary>
@@ -3286,6 +3292,21 @@ internal sealed class AppDatabase : IDisposable
         // Per-model usage injection, appended after the auto-discovery block so every ordinal
         // above stays stable.
         mapping.EnableIncludeUsage = ReadBoolean(reader, 42);
+
+        // Decision-flow payload, appended last so every ordinal above stays stable. NULL (or a
+        // malformed blob) means the mapping is not a flow; a corrupt blob is skipped, not thrown,
+        // so one bad row never stops the mapping table from loading.
+        if (!reader.IsDBNull(43))
+        {
+            try
+            {
+                mapping.Flow = JsonSerializer.Deserialize<FlowDefinition>(reader.GetString(43));
+            }
+            catch (JsonException)
+            {
+                Serilog.Log.Warning("Ignoring malformed flow_json on model mapping {Name}.", mapping.ProxyName);
+            }
+        }
         return mapping;
     }
 

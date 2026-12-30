@@ -145,6 +145,19 @@ internal enum AutoCompactPaths
     ProxyOnly = 4,
 }
 
+/// <summary>What a decision flow does when the Stage 4 verification gate returns FAIL.</summary>
+internal enum DecisionVerificationAction
+{
+    /// <summary>Run a second pass on the flow's strong model with the draft and fix instructions.</summary>
+    SilentRetry,
+
+    /// <summary>Append a verification warning banner into the stream and keep the draft.</summary>
+    WarnBanner,
+
+    /// <summary>Leave the draft as the final answer; the FAIL is only recorded in the log.</summary>
+    Off,
+}
+
 internal static class UpstreamTypeExtensions
 {
     public static string ToDisplayName(this UpstreamType upstreamType) => upstreamType switch
@@ -981,6 +994,20 @@ internal sealed class ModelMapping
     /// </remarks>
     public bool EnableIncludeUsage { get; set; }
 
+    // ── Decision flow ─────────────────────────────────────────────────────────
+    // A flow mapping is a composite model: requests to it run through the step graph in
+    // Services/DecisionFlows/DecisionFlowRunner instead of straight to one upstream. Null on
+    // ordinary mappings, so existing rows and settings.jsonc payloads are unaffected. The
+    // visual flow editor in the web dashboard edits this graph; Duplicate() backs "duplicate
+    // flow" so a tuned graph is one click away from a new variant.
+
+    /// <summary>The flow graph for this mapping, or null when the mapping is a plain model.</summary>
+    public FlowDefinition? Flow { get; set; }
+
+    /// <summary>True when this mapping carries a flow payload with at least one step.</summary>
+    [JsonIgnore]
+    public bool IsFlow => Flow is { Steps.Count: > 0 };
+
     /// <summary>
     /// Resolves the effective proactive overflow threshold in tokens, or 0 if the feature is disabled.
     /// Absolute token count takes precedence over percentage.
@@ -1092,6 +1119,7 @@ internal sealed class ModelMapping
             EnableCopilotCompatibility = EnableCopilotCompatibility,
             ForwardClientAuthorization = ForwardClientAuthorization,
             EnableIncludeUsage = EnableIncludeUsage,
+            Flow = Flow?.Duplicate(),
         };
 
         clone.EnsureId();
@@ -1537,6 +1565,42 @@ internal sealed class AppSettings
     /// </summary>
     [JsonIgnore]
     public bool EnableIncludeUsage { get; set; } = false;
+
+    // ── Decision flows (global) ───────────────────────────────────────────────
+
+    /// <summary>
+    /// Master switch for decision flows. When false (default), flow mappings still resolve and
+    /// route, but every request streams straight from the flow's fast model with no gates — the
+    /// host behaves exactly as it did before flows existed.
+    /// </summary>
+    public bool EnableDecisionFlows { get; set; }
+
+    /// <summary>
+    /// Stable ID of the mapping used for all decision-model verdict calls (Gate 2 pre-flight and
+    /// Gate 4 verification). Same surrogate-key pattern as <see cref="ContextSummarizeModelId"/>;
+    /// resolved through <see cref="FindModelMappingById"/>. Null or unusable degrades every gate
+    /// to its safe default (fail open).
+    /// </summary>
+    public int? DecisionModelId { get; set; }
+
+    /// <summary>
+    /// Proxy name of the decision model, stored alongside <see cref="DecisionModelId"/> for the
+    /// UI and for name-first resolution. Informational only.
+    /// </summary>
+    public string? DecisionModelName { get; set; }
+
+    /// <summary>
+    /// Gate 1 confidence threshold: reranked chunks scoring below this are dropped, and when no
+    /// chunk survives the RAG context is not injected at all. Default 0.45.
+    /// </summary>
+    public double DecisionRerankThreshold { get; set; } = 0.45;
+
+    /// <summary>
+    /// What happens when Gate 4 returns FAIL. SilentRetry runs a second pass on the flow's strong
+    /// model; WarnBanner appends a verification warning into the stream; Off leaves the draft as
+    /// the final answer. Default SilentRetry.
+    /// </summary>
+    public DecisionVerificationAction DecisionVerificationAction { get; set; } = DecisionVerificationAction.SilentRetry;
 
     /// <summary>
     /// Seconds between SSE keep-alive frames sent to the client while waiting for upstream tokens.

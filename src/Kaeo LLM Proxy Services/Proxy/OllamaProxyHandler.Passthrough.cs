@@ -59,13 +59,13 @@ partial class OllamaProxyHandler
     /// </summary>
     private async Task PassthroughAsync(
         HttpListenerRequest req, HttpListenerResponse resp, RequestLog log, CancellationToken ct,
-        string? pathOverride = null)
+        string? pathOverride = null, string? preReadBody = null)
     {
         PassthroughResponseState state = new();
 
         try
         {
-            await PassthroughCoreAsync(req, resp, log, state, ct, pathOverride).ConfigureAwait(false);
+            await PassthroughCoreAsync(req, resp, log, state, ct, pathOverride, preReadBody).ConfigureAwait(false);
             return;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -256,7 +256,7 @@ partial class OllamaProxyHandler
 
     private async Task PassthroughCoreAsync(
         HttpListenerRequest req, HttpListenerResponse resp, RequestLog log, PassthroughResponseState state, CancellationToken ct,
-        string? pathOverride = null)
+        string? pathOverride = null, string? preReadBody = null)
     {
         bool contextCompacted = false;
 
@@ -390,7 +390,10 @@ partial class OllamaProxyHandler
 
             if (isJsonPost)
             {
-                string bodyText = await ReadBodyAsync(req, ct);
+                // The decision-flow hook peeks at the body to decide whether this request is a
+                // flow; when it is not, the already-read text is handed in here so the stream is
+                // not consumed twice.
+                string bodyText = preReadBody ?? await ReadBodyAsync(req, ct);
                 log.RequestBytes = Encoding.UTF8.GetByteCount(bodyText);
 
                 // Phase B4: the ordered payload pipeline (Plans/20260914-proxy-meai-phase-b-design.md)

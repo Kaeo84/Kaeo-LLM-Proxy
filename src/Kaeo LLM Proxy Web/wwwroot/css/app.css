@@ -822,6 +822,30 @@ body.dashboard #alert-bar { flex: none; }
 .usage-share-col { width: 22%; }
 .usage-share { background: var(--bg-inset); border-radius: 4px; height: 12px; overflow: hidden; }
 .usage-share-fill { background: var(--accent); height: 100%; }
+
+/* Decision flow editor: one card per step, stacked with a connector between them so the
+   pipeline reads top-to-bottom like the graph it runs. */
+.flow-editor { display: flex; flex-direction: column; gap: 10px; }
+.flow-models { display: flex; gap: 16px; }
+.flow-models label { display: flex; flex-direction: column; gap: 4px; flex: 1; }
+.flow-steps { display: flex; flex-direction: column; }
+.flow-step { border: 1px solid var(--border); border-radius: 6px; padding: 8px; background: var(--bg-inset); }
+.flow-step + .flow-step { margin-top: 20px; position: relative; }
+.flow-step + .flow-step::before {
+    content: '\2193';
+    position: absolute;
+    top: -20px;
+    left: 20px;
+    color: var(--accent);
+    font-weight: 700;
+}
+.flow-step-head { display: flex; gap: 8px; align-items: center; }
+.flow-step-head input[type='text'] { flex: 1; }
+.flow-step-actions { margin-left: auto; display: flex; gap: 4px; }
+.flow-step-body { display: flex; gap: 12px; margin-top: 8px; flex-wrap: wrap; align-items: flex-end; }
+.flow-step-body label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.flow-step-body textarea { min-width: 260px; }
+.flow-add { display: flex; gap: 8px; }
 .usage-day-row { cursor: pointer; }
 .usage-day-row:hover { background: var(--row-hover); }
 .usage-caret { width: 22px; color: var(--fg-muted); }
