@@ -241,10 +241,10 @@ public sealed class RequestBodyCompressionTests
         string path = NewDatabasePath();
         using (SqliteConnection connection = new($"Data Source={path}"))
         {
-            connection.Open();
+            await connection.OpenAsync();
             using SqliteCommand command = connection.CreateCommand();
             command.CommandText = "PRAGMA auto_vacuum = NONE; CREATE TABLE preserved (value TEXT NOT NULL); INSERT INTO preserved VALUES ('keep');";
-            command.ExecuteNonQuery();
+            await command.ExecuteNonQueryAsync();
         }
 
         using (AppDatabase database = OpenDatabase(path))

@@ -75,7 +75,7 @@ internal static partial class DashboardEndpoints
             if (entry is null)
                 return Results.NotFound(new { error = $"Module {id} not found." });
 
-            string name = entry.Name ?? entry.ModuleId;
+            string name = entry.Name ?? entry.ModuleId ?? $"module {id}";
             string assemblyPath = entry.AssemblyPath;
             try
             {

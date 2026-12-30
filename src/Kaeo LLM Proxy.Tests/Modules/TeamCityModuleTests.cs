@@ -271,9 +271,10 @@ public sealed class TeamCityModuleTests : IDisposable
         Assert.Equal(BaseUrl, Find(doc, "ServerUrl")!.GetValue<string>());
         JsonArray buildTypes = Find(doc, "buildTypes")!.AsArray();
         Assert.Single(buildTypes);
-        Assert.Equal("Demo_Build", buildTypes[0]["id"]!.GetValue<string>());
-        Assert.Equal("Demo Build", buildTypes[0]["name"]!.GetValue<string>());
-        Assert.Equal("Demo", buildTypes[0]["project"]!.GetValue<string>());
+        JsonNode first = buildTypes[0]!;
+        Assert.Equal("Demo_Build", first["id"]!.GetValue<string>());
+        Assert.Equal("Demo Build", first["name"]!.GetValue<string>());
+        Assert.Equal("Demo", first["project"]!.GetValue<string>());
     }
 
     [Fact]
@@ -999,7 +1000,7 @@ public sealed class TeamCityModuleTests : IDisposable
         TeamCityService service = new(Repository, _fixture.Secrets);
         using TeamCityClient client = Client(server);
         using CancellationTokenSource cts = new();
-        cts.Cancel();
+        await cts.CancelAsync();
 
         TeamCityWaitOutcome outcome = await service.WaitAsync(client, "1", null, null, 60, cts.Token);
 

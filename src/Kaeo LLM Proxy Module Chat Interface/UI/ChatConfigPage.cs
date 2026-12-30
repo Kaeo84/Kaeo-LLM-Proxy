@@ -485,7 +485,7 @@ internal sealed class ChatConfigPage : TabPage
     }
 
     private List<string> CheckedTestChannels() =>
-        _lstTestChannels.CheckedItems.Cast<ListViewItem>().Select(item => (string)item.Tag).ToList();
+        _lstTestChannels.CheckedItems.Cast<ListViewItem>().Select(item => item.Tag as string ?? string.Empty).ToList();
 
     private void UpdateTestButtons()
     {

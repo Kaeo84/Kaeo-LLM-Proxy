@@ -224,6 +224,7 @@ internal sealed class ToolWindowViewModel : INotifyPropertyChanged
     public sealed record ModelSelection(string Name, string ConnectionName, string BaseUrl, string? ApiKey, bool SupportsTools, UpstreamKind Kind, bool IsDefault, string? ReasoningSource, long ContextSize);
 
     private readonly List<ModelSelection> _modelSelections = [];
+    // RS0030 prefers ReentrantSemaphore; kept as SemaphoreSlim deliberately (see docs/Plans/WARNING-SWEEP.md).
     private readonly SemaphoreSlim _loadGate = new(1, 1);
 
     /// <summary>

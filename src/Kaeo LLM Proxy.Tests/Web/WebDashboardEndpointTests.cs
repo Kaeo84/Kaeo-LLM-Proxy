@@ -2022,7 +2022,7 @@ public sealed class WebDashboardEndpointTests
         }
         finally
         {
-            cts.Cancel();
+            await cts.CancelAsync();
             upstream.Stop();
             upstream.Close();
         }

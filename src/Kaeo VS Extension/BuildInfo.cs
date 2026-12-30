@@ -1,2 +1,2 @@
 // Auto-generated — do not commit.
-namespace Kaeo.LlmProxy.VSExtension { internal static class BuildInfo { public const string Timestamp = "2026-12-30 20:56:51 UTC"; } }
+namespace Kaeo.LlmProxy.VSExtension { internal static class BuildInfo { public const string Timestamp = "2026-12-30 21:02:40 UTC"; } }

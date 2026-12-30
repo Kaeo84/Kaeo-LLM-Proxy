@@ -32,14 +32,14 @@ public class ModuleSettingsSchemaConformanceTests
         ModuleSettingsKind.Records, ModuleSettingsKind.Note,
     ];
 
-    public static TheoryData<string, Func<IKaeoModule>> AllModules => new()
+    public static TheoryData<Func<IKaeoModule>> AllModules => new()
     {
-        { "web search", () => new WebSearchModule() },
-        { "ssh", () => new SshModule() },
-        { "chat interface", () => new ChatInterfaceModule() },
-        { "code vector store", () => new CodeVectorModule() },
-        { "teamcity", () => new TeamCityModule() },
-        { "web browsing", () => new WebBrowsingModule() },
+        { () => new WebSearchModule() },
+        { () => new SshModule() },
+        { () => new ChatInterfaceModule() },
+        { () => new CodeVectorModule() },
+        { () => new TeamCityModule() },
+        { () => new WebBrowsingModule() },
     };
 
     /// <summary>
@@ -50,7 +50,7 @@ public class ModuleSettingsSchemaConformanceTests
     /// </summary>
     [Theory]
     [MemberData(nameof(AllModules))]
-    public void UntouchedDocument_RoundTripsThroughTheModule(string name, Func<IKaeoModule> factory)
+    public void UntouchedDocument_RoundTripsThroughTheModule(Func<IKaeoModule> factory)
     {
         using var fixture = new Fixture();
         IKaeoModule module = Initialize(fixture, factory);
@@ -63,10 +63,11 @@ public class ModuleSettingsSchemaConformanceTests
 
     [Theory]
     [MemberData(nameof(AllModules))]
-    public void EverySchemaPath_ExistsInTheSettingsDocument(string name, Func<IKaeoModule> factory)
+    public void EverySchemaPath_ExistsInTheSettingsDocument(Func<IKaeoModule> factory)
     {
         using var fixture = new Fixture();
         IKaeoModule module = Initialize(fixture, factory);
+        string name = module.GetType().Name;
         ModuleSettingsSchema schema = Schema(module);
         JsonElement document = Json(module);
 
@@ -81,10 +82,11 @@ public class ModuleSettingsSchemaConformanceTests
 
     [Theory]
     [MemberData(nameof(AllModules))]
-    public void EveryAction_TargetsSomethingTheSchemaDeclares(string name, Func<IKaeoModule> factory)
+    public void EveryAction_TargetsSomethingTheSchemaDeclares(Func<IKaeoModule> factory)
     {
         using var fixture = new Fixture();
         IKaeoModule module = Initialize(fixture, factory);
+        string name = module.GetType().Name;
         ModuleSettingsSchema schema = Schema(module);
 
         HashSet<string> recordLists = schema.Groups

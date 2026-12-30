@@ -17,19 +17,19 @@ namespace Kaeo.LlmProxy.Tests.Modules;
 /// </summary>
 public class ModuleVersionTests
 {
-    public static TheoryData<string, Func<IKaeoModule>> AllModules => new()
+    public static TheoryData<Func<IKaeoModule>> AllModules => new()
     {
-        { "web search", () => new WebSearchModule() },
-        { "ssh", () => new SshModule() },
-        { "chat interface", () => new ChatInterfaceModule() },
-        { "code vector store", () => new CodeVectorModule() },
-        { "teamcity", () => new TeamCityModule() },
-        { "web browsing", () => new WebBrowsingModule() },
+        { () => new WebSearchModule() },
+        { () => new SshModule() },
+        { () => new ChatInterfaceModule() },
+        { () => new CodeVectorModule() },
+        { () => new TeamCityModule() },
+        { () => new WebBrowsingModule() },
     };
 
     [Theory]
     [MemberData(nameof(AllModules))]
-    public void EveryModule_ReportsItsOwnAssemblyVersion(string name, Func<IKaeoModule> factory)
+    public void EveryModule_ReportsItsOwnAssemblyVersion(Func<IKaeoModule> factory)
     {
         IKaeoModule module = factory();
 
@@ -42,7 +42,7 @@ public class ModuleVersionTests
     /// </summary>
     [Theory]
     [MemberData(nameof(AllModules))]
-    public void EveryModule_VersionCarriesTheBuildField(string name, Func<IKaeoModule> factory)
+    public void EveryModule_VersionCarriesTheBuildField(Func<IKaeoModule> factory)
     {
         IKaeoModule module = factory();
 
@@ -56,7 +56,7 @@ public class ModuleVersionTests
     /// </summary>
     [Theory]
     [MemberData(nameof(AllModules))]
-    public void ReportedVersion_MatchesWhatThePackerWritesIntoTheManifest(string name, Func<IKaeoModule> factory)
+    public void ReportedVersion_MatchesWhatThePackerWritesIntoTheManifest(Func<IKaeoModule> factory)
     {
         IKaeoModule module = factory();
         string? packed = AssemblyName.GetAssemblyName(module.GetType().Assembly.Location).Version?.ToString();

@@ -727,7 +727,7 @@ public sealed class TeamCityProvisioner
         JsonArray array = [];
         if (entity["properties"] is JsonObject wrapper && wrapper["property"] is JsonArray existing)
         {
-            foreach (JsonNode item in existing)
+            foreach (JsonNode? item in existing)
             {
                 if (item is JsonObject entry) array.Add(entry.DeepClone());
             }

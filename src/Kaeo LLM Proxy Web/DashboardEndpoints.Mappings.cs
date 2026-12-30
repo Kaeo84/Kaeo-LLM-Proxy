@@ -80,7 +80,7 @@ internal static partial class DashboardEndpoints
 
             string? apiKey = ResolveCredentialSecret(controller, write.CredentialName);
             UpstreamModelMetadata.FetchResult result = await UpstreamModelMetadata.FetchModelsAsync(
-                write.UpstreamUrl.Trim(),
+                write.UpstreamUrl!.Trim(),
                 apiKey,
                 timeoutSeconds: controller.Settings.ModelDiscoveryTimeoutSeconds,
                 cancellationToken: context.RequestAborted);
@@ -112,7 +112,7 @@ internal static partial class DashboardEndpoints
 
             string? apiKey = ResolveCredentialSecret(controller, write.CredentialName);
             UpstreamModelMetadata.ModelJsonResult result = await UpstreamModelMetadata.FetchModelJsonAsync(
-                write.UpstreamUrl.Trim(),
+                write.UpstreamUrl!.Trim(),
                 write.ModelId.Trim(),
                 apiKey,
                 context.RequestAborted);
@@ -142,7 +142,7 @@ internal static partial class DashboardEndpoints
 
             string? apiKey = ResolveCredentialSecret(controller, write.CredentialName);
             CapabilityDetectionResult result = await CapabilityDetector.DetectAsync(
-                write.UpstreamUrl.Trim(),
+                write.UpstreamUrl!.Trim(),
                 write.ModelId.Trim(),
                 apiKey,
                 context.RequestAborted);

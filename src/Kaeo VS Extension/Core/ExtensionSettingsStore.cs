@@ -21,6 +21,10 @@ internal sealed class ExtensionSettingsStore
     /// MCP manager all save through (possibly several) store instances against one file, and
     /// the debounced auto-save can overlap a previous save.
     /// </summary>
+    // RS0030 prefers the JTF-aware ReentrantSemaphore, but in Microsoft.VisualStudio.Threading 17.13
+    // it is abstract with a Create(int, JoinableTaskContext, ReentrancyMode) factory and an
+    // ExecuteAsync scope API; these are plain async mutexes with no JoinableTaskFactory dependency,
+    // so SemaphoreSlim is kept deliberately (see docs/Plans/WARNING-SWEEP.md).
     private static readonly SemaphoreSlim _writeLock = new(1, 1);
 
     /// <summary>

@@ -98,7 +98,7 @@ internal sealed class DecisionFlowRunner
                 }
                 case FlowStepKind.Generate:
                 {
-                    ModelMapping target = (slot == "strong" ? strong : fast) ?? fast;
+                    ModelMapping? target = (slot == "strong" ? strong : fast) ?? fast;
                     if (target is null)
                     {
                         trace.Append("generate=skipped(no-model); ");
@@ -120,7 +120,7 @@ internal sealed class DecisionFlowRunner
                         while (attempts < step.MaxRetries)
                         {
                             attempts++;
-                            ModelMapping target = (step.OnFail == FlowStepFailAction.Escalate ? strong : fast) ?? strong ?? fast;
+                            ModelMapping? target = (step.OnFail == FlowStepFailAction.Escalate ? strong : fast) ?? strong ?? fast;
                             if (target is null)
                                 break;
                             draft = await GenerateAsync(target, req, chunks,

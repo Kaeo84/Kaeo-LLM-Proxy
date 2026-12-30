@@ -4,10 +4,6 @@ partial class MainForm
 {
     private System.ComponentModel.IContainer components = null;
 
-    // Shared for the process lifetime; per-instance Font objects were never disposed
-    // (Control.Dispose does not dispose its Font). Monospace textboxes reuse _detailsFont.
-    private static readonly Font BoldValueFont = new(SystemFonts.DefaultFont, FontStyle.Bold);
-
     protected override void Dispose(bool disposing)
     {
         if (disposing && (components != null))
@@ -3742,4 +3738,9 @@ partial class MainForm
     // Streaming Keep-Alive group (Settings tab)
     private GroupBox _grpSseKeepAlive;
     private TableLayoutPanel _tlpSseKeepAlive;
+
+    // Shared for the process lifetime; per-instance Font objects were never disposed
+    // (Control.Dispose does not dispose its Font). Monospace textboxes reuse _detailsFont.
+    // Placed at the end of the designer partial per WFO3002.
+    private static readonly Font BoldValueFont = new(SystemFonts.DefaultFont, FontStyle.Bold);
 }

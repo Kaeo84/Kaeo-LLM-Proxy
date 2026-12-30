@@ -30,6 +30,7 @@ internal sealed class McpServerManager
     /// </summary>
     private Dictionary<string, McpServer> _servers = [with(StringComparer.OrdinalIgnoreCase)];
     private readonly object _serversLock = new();
+    // RS0030 prefers ReentrantSemaphore; kept as SemaphoreSlim deliberately (see docs/Plans/WARNING-SWEEP.md).
     private readonly SemaphoreSlim _initGate = new(1, 1);
     private int _heartbeatRunning;
     private Timer? _heartbeatTimer;
