@@ -3930,13 +3930,18 @@
         var $wrap = $('#usage-byuser').empty();
         var list = data.byUser || [];
         if (!list.length) { $wrap.append($('<p class="muted">').text('No usage in this range.')); return; }
-        var max = Math.max.apply(null, list.map(function (u) { return u.totalTokens; }).concat([1]));
+        // The bar is each user's share of the whole range total, not of the largest user, so the
+        // segments add up to the full bar (top user at 100% only when they used everything).
+        // Unattributed traffic arrives as its own "Unattributed" row from /api/usage, which keeps
+        // the bar honest even when a share can't be named.
+        var totalTokens = data.totals && data.totals.totalTokens ? data.totals.totalTokens : 0;
+        if (!totalTokens) totalTokens = Math.max.apply(null, list.map(function (u) { return u.totalTokens; }).concat([1]));
         var $table = $('<table class="usage-byuser-table">');
         var $head = $('<thead>').append($('<tr>'));
         renderSortableHead($head.children('tr'), USAGE_BYUSER_COLUMNS, usageByUserSort, function () { renderUsageByUser(data); });
         var $tbody = $('<tbody>');
         sortRows(list, USAGE_BYUSER_COLUMNS, usageByUserSort).forEach(function (u) {
-            var pct = Math.round(u.totalTokens / max * 100);
+            var pct = totalTokens ? u.totalTokens / totalTokens * 100 : 0;
             var $row = $('<tr class="usage-day-row">')
                 .append($('<td class="usage-caret">').text('\u25b8'))
                 .append($('<td>').text(u.name))
@@ -3948,6 +3953,7 @@
                 .append($('<td class="num">').text(fmtPromptSpeed(u.averageCompletionTokensPerSecond)))
                 .append($('<td class="num">').text(cacheHit(u.cachedPromptTokens, u.promptTokens)))
                 .append($('<td class="usage-share-col">').append($('<div class="usage-share">')
+                    .attr('title', u.name + ': ' + pct.toFixed(1) + '% of tokens')
                     .append($('<div class="usage-share-fill">').css('width', pct + '%'))));
             // Expandable per-model breakdown for this user (u.models comes from /api/usage).
             var $detail = $('<tr class="usage-day-detail hidden">').append($('<td colspan="10">'));
