@@ -995,18 +995,17 @@ internal sealed class ModelMapping
     public bool EnableIncludeUsage { get; set; }
 
     // ── Decision flow ─────────────────────────────────────────────────────────
-    // A flow mapping is a composite model: requests to it run through the step graph in
-    // Services/DecisionFlows/DecisionFlowRunner instead of straight to one upstream. Null on
-    // ordinary mappings, so existing rows and settings.jsonc payloads are unaffected. The
-    // visual flow editor in the web dashboard edits this graph; Duplicate() backs "duplicate
-    // flow" so a tuned graph is one click away from a new variant.
+    // A flow mapping is a composite model: requests to it run through the named flow's step graph
+    // in Services/DecisionFlowRunner instead of straight to one upstream. Flows are named, reusable
+    // records in their own table; FlowId points at one, so several mappings can share a graph.
+    // Null means the mapping is a plain model.
 
-    /// <summary>The flow graph for this mapping, or null when the mapping is a plain model.</summary>
-    public FlowDefinition? Flow { get; set; }
+    /// <summary>What kind of upstream model this mapping points at. Defaults to plain LLM.</summary>
+    [JsonConverter(typeof(JsonStringEnumConverter<ModelType>))]
+    public ModelType ModelType { get; set; } = ModelType.Llm;
 
-    /// <summary>True when this mapping carries a flow payload with at least one step.</summary>
-    [JsonIgnore]
-    public bool IsFlow => Flow is { Steps.Count: > 0 };
+    /// <summary>The named flow this mapping runs when it is a decision mapping, else null.</summary>
+    public int? FlowId { get; set; }
 
     /// <summary>
     /// Resolves the effective proactive overflow threshold in tokens, or 0 if the feature is disabled.
@@ -1119,7 +1118,8 @@ internal sealed class ModelMapping
             EnableCopilotCompatibility = EnableCopilotCompatibility,
             ForwardClientAuthorization = ForwardClientAuthorization,
             EnableIncludeUsage = EnableIncludeUsage,
-            Flow = Flow?.Duplicate(),
+            ModelType = ModelType,
+            FlowId = FlowId,
         };
 
         clone.EnsureId();
@@ -1407,6 +1407,10 @@ internal sealed class AppSettings
     /// <summary>Model name mappings loaded from the application database at startup.</summary>
     [JsonIgnore]
     public List<ModelMapping> ModelMappings { get; set; } = [];
+
+    /// <summary>Named, reusable decision flows loaded from the application database at startup.</summary>
+    [JsonIgnore]
+    public List<FlowRecord> Flows { get; set; } = [];
 
     /// <summary>Named instruction sets loaded from the application database at startup.</summary>
     [JsonIgnore]
@@ -2270,6 +2274,7 @@ internal sealed class AppSettings
             SecurityPassphrase = SecurityPassphrase,
             RuntimePassphrase = RuntimePassphrase,
             ModelMappings = [.. ModelMappings.Select(m => m.Clone())],
+            Flows = [.. Flows.Select(f => new FlowRecord { Id = f.Id, Name = f.Name, Definition = f.Definition.Duplicate() })],
             InstructionSets = [.. InstructionSets.Select(i => new InstructionSet
             {
                 Name = i.Name,

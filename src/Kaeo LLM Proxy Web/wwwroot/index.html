@@ -15,6 +15,7 @@
             <a href="#syslog" data-tab="syslog">Sys Log</a>
             <a href="#usage" data-tab="usage">Usage</a>
             <a href="#models" data-tab="models">Models</a>
+            <a href="#flows" data-tab="flows">Flows</a>
             <a href="#instructions" data-tab="instructions">Instructions</a>
             <a href="#credentials" data-tab="credentials">Credentials</a>
             <a href="#users" data-tab="users">Users</a>
@@ -244,7 +245,6 @@
                 <button id="btn-remove-mapping" type="button" disabled>Remove</button>
                 <button id="btn-duplicate-mapping" type="button" disabled>Duplicate</button>
                 <button id="btn-configure-mapping" type="button" disabled>Configure</button>
-                <button id="btn-flow-mapping" type="button" disabled>Flow…</button>
                 <button id="btn-toggle-mapping" type="button" disabled>Toggle enabled</button>
                 <button id="btn-discover-models" type="button">Scan now</button>
                 <span id="discovery-status" class="muted"></span>
@@ -259,6 +259,25 @@
                         <tr>
                             <th>Enabled</th><th>Proxy name</th><th>Upstream model</th><th>Instruction set</th>
                             <th>Type</th><th>Credential</th><th>Hidden</th><th>Auto</th>
+                        </tr>
+                    </thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+        </section>
+
+        <section id="tab-flows" class="tab">
+            <div class="toolbar">
+                <button id="btn-add-flow" type="button" class="primary">Add flow</button>
+                <button id="btn-remove-flow" type="button" disabled>Remove</button>
+                <button id="btn-duplicate-flow" type="button" disabled>Duplicate</button>
+                <button id="btn-refresh-flows" type="button" class="toolbar-right">Refresh</button>
+            </div>
+            <div class="table-wrap table-fill">
+                <table id="flow-table">
+                    <thead>
+                        <tr>
+                            <th></th><th>Name</th><th>Steps</th><th>Fast model</th><th>Strong model</th>
                         </tr>
                     </thead>
                     <tbody></tbody>

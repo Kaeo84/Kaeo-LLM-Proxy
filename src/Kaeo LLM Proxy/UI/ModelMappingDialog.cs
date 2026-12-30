@@ -26,6 +26,10 @@ internal sealed class ModelMappingDialog : Form
     private readonly ComboBox _cmbUpstreamUrl = new();
     private readonly Label _lblUpstreamType = new();
     private readonly ComboBox _cmbUpstreamType = new();
+    private readonly Label _lblModelType = new() { Text = "Model type" };
+    private readonly ComboBox _cmbModelType = new();
+    private readonly Label _lblFlow = new() { Text = "Decision flow" };
+    private readonly ComboBox _cmbFlow = new();
     private readonly Label _lblCredential = new();
     private readonly ComboBox _cmbCredential = new();
     private readonly Label _lblModelName = new();
@@ -840,7 +844,7 @@ internal sealed class ModelMappingDialog : Form
         _tlpMain.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         // Every row sizes to its content. The table lives inside a scrollable panel so all
         // settings stay reachable when the content is taller than the dialog.
-        _tlpMain.RowCount = 27;
+        _tlpMain.RowCount = 29;
         for (int i = 0; i < _tlpMain.RowCount; i++)
             _tlpMain.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         _tlpMain.AutoSize = true;
@@ -961,6 +965,14 @@ internal sealed class ModelMappingDialog : Form
         _tlpMain.SetColumnSpan(_chkEnableIncludeUsage, 3);
         _tlpMain.Controls.Add(_chkEnableIncludeUsage, 0, 26);
 
+        _tlpMain.Controls.Add(_lblModelType, 0, 27);
+        _tlpMain.SetColumnSpan(_cmbModelType, 2);
+        _tlpMain.Controls.Add(_cmbModelType, 1, 27);
+
+        _tlpMain.Controls.Add(_lblFlow, 0, 28);
+        _tlpMain.SetColumnSpan(_cmbFlow, 2);
+        _tlpMain.Controls.Add(_cmbFlow, 1, 28);
+
         _lblProxyName.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         _lblProxyName.AutoSize = true;
         _lblProxyName.Margin = new Padding(0, 4, 8, 4);
@@ -983,6 +995,10 @@ internal sealed class ModelMappingDialog : Form
         _lblUpstreamType.Margin = new Padding(0, 4, 8, 4);
         _lblUpstreamType.Text = "Target API (upstream):";
 
+        _cmbModelType.Dock = DockStyle.Fill;
+        _cmbModelType.DropDownStyle = ComboBoxStyle.DropDownList;
+        _cmbFlow.Dock = DockStyle.Fill;
+        _cmbFlow.DropDownStyle = ComboBoxStyle.DropDownList;
         _cmbUpstreamType.Dock = DockStyle.Fill;
         _cmbUpstreamType.DropDownStyle = ComboBoxStyle.DropDownList;
         _cmbUpstreamType.Margin = new Padding(0, 4, 0, 4);
@@ -2221,6 +2237,8 @@ internal sealed class ModelMappingDialog : Form
         dlg.PopulateContextSummarizeModels();
         dlg.PopulateCredentials(credentials);
         dlg.PopulateUpstreamTypes(mapping.UpstreamType);
+        dlg.PopulateModelType(mapping.ModelType);
+        dlg.PopulateFlows(mapping.FlowId);
         dlg.PopulateUpstreamUrls(existingUpstreamUrls, mapping.UpstreamUrl);
         dlg._txtProxyName.Text = mapping.ProxyName ?? string.Empty;
         dlg.CredentialName = mapping.CredentialName;
@@ -2289,6 +2307,13 @@ internal sealed class ModelMappingDialog : Form
         mapping.UpstreamUrl = dlg._cmbUpstreamUrl.Text.Trim();
         mapping.CredentialName = dlg.CredentialName;
         mapping.UpstreamType = UpstreamTypeExtensions.FromDisplayName(dlg._cmbUpstreamType.SelectedItem?.ToString());
+        mapping.ModelType = Enum.TryParse<ModelType>(dlg._cmbModelType.SelectedItem?.ToString(), out ModelType kind)
+            ? kind
+            : ModelType.Llm;
+        string? flowName = dlg._cmbFlow.SelectedItem?.ToString();
+        mapping.FlowId = flowName is null or "(none)"
+            ? null
+            : dlg._settings?.Flows.FirstOrDefault(f => f.Name == flowName)?.Id;
         mapping.ModelName = (dlg._cmbModelName.SelectedItem?.ToString() ?? dlg._cmbModelName.Text ?? string.Empty).Trim();
         mapping.InstructionSetName = dlg.InstructionSetName;
         dlg.ApplyCompactionTarget(mapping);
@@ -2336,6 +2361,25 @@ internal sealed class ModelMappingDialog : Form
         mapping.ContextSummarizeModelId = name is not null && _compactModelNameToId.TryGetValue(name, out int id)
             ? id
             : null;
+    }
+
+    private void PopulateModelType(ModelType selected)
+    {
+        _cmbModelType.Items.Clear();
+        foreach (ModelType type in Enum.GetValues<ModelType>())
+            _cmbModelType.Items.Add(type.ToString());
+        _cmbModelType.SelectedItem = selected.ToString();
+    }
+
+    private void PopulateFlows(int? selectedId)
+    {
+        _cmbFlow.Items.Clear();
+        _cmbFlow.Items.Add("(none)");
+        List<FlowRecord> flows = _settings?.Flows ?? [];
+        foreach (FlowRecord flow in flows)
+            _cmbFlow.Items.Add(flow.Name);
+        int index = selectedId.HasValue ? flows.FindIndex(f => f.Id == selectedId.Value) : -1;
+        _cmbFlow.SelectedIndex = index < 0 ? 0 : index + 1;
     }
 
     private void PopulateUpstreamTypes(UpstreamType selected)

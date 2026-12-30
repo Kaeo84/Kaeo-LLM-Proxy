@@ -84,7 +84,8 @@ public sealed class FlowStep
 
 /// <summary>
 /// The full definition of a flow mapping: the two model slots plus the ordered step graph.
-/// Serialized as one JSON blob in <c>model_mappings.flow_json</c>; null means "not a flow".
+/// Serialized as one JSON blob in <c>flows.definition_json</c>; named and reusable, so several
+/// mappings (or nothing at all) can point at the same graph via <c>model_mappings.flow_id</c>.
 /// </summary>
 public sealed class FlowDefinition
 {
@@ -136,6 +137,30 @@ public sealed class FlowDefinition
         };
         return copy;
     }
+}
+
+/// <summary>
+/// A named, reusable flow graph. Flows live in their own <c>flows</c> table so any number of model
+/// mappings can reference the same graph by <c>flow_id</c>, and the editor can duplicate a tuned
+/// graph into a new name in one click.
+/// </summary>
+internal sealed class FlowRecord
+{
+    /// <summary>Stable unique identifier; assigned by the store when created.</summary>
+    public int Id { get; set; }
+
+    /// <summary>Operator-facing name; unique across flows.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>The step graph this flow runs.</summary>
+    public FlowDefinition Definition { get; set; } = new();
+
+    /// <summary>Deep copy under a "… copy" name, so a tuned graph is one click from a variant.</summary>
+    public FlowRecord Duplicate() => new()
+    {
+        Name = Name + " copy",
+        Definition = Definition.Duplicate(),
+    };
 
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }

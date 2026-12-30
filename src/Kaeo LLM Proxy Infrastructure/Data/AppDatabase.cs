@@ -401,7 +401,8 @@ internal sealed class AppDatabase : IDisposable
                     auto_disabled_utc,
                     auto_disabled_reason,
                     enable_include_usage,
-                    flow_json
+                    flow_id,
+                    model_type
                 FROM model_mappings
                 ORDER BY proxy_name;
                 """;
@@ -421,6 +422,75 @@ internal sealed class AppDatabase : IDisposable
                 m.EnsureId();
 
             return mappings;
+        }
+    }
+
+    /// <summary>Loads every named decision flow, ordered by name for stable display.</summary>
+    public IReadOnlyList<FlowRecord> LoadFlows()
+    {
+        lock (_lock)
+        {
+            using SqliteConnection connection = OpenConnection();
+            using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = "SELECT id, name, definition_json FROM flows ORDER BY name;";
+
+            using SqliteDataReader reader = command.ExecuteReader();
+            List<FlowRecord> flows = [];
+            while (reader.Read())
+            {
+                FlowRecord flow = new()
+                {
+                    Id = reader.GetInt32(0),
+                    Name = reader.GetString(1),
+                };
+                try
+                {
+                    flow.Definition = JsonSerializer.Deserialize<FlowDefinition>(reader.GetString(2)) ?? new FlowDefinition();
+                }
+                catch (JsonException)
+                {
+                    Serilog.Log.Warning("Ignoring malformed flow definition on flow {Name}.", flow.Name);
+                    flow.Definition = new FlowDefinition();
+                }
+                flows.Add(flow);
+            }
+            return flows;
+        }
+    }
+
+    /// <summary>Replaces the whole flows table, mirroring <see cref="SaveModelMappings"/>.</summary>
+    public void SaveFlows(IEnumerable<FlowRecord> flows)
+    {
+        ArgumentNullException.ThrowIfNull(flows);
+
+        lock (_lock)
+        {
+            using SqliteConnection connection = OpenConnection();
+            using SqliteTransaction transaction = connection.BeginTransaction();
+
+            using (SqliteCommand deleteCommand = connection.CreateCommand())
+            {
+                deleteCommand.Transaction = transaction;
+                deleteCommand.CommandText = "DELETE FROM flows;";
+                deleteCommand.ExecuteNonQuery();
+            }
+
+            foreach (FlowRecord flow in flows)
+            {
+                using SqliteCommand insertCommand = connection.CreateCommand();
+                insertCommand.Transaction = transaction;
+                insertCommand.CommandText =
+                    """
+                    INSERT INTO flows (id, name, definition_json)
+                    VALUES ($id, $name, $definitionJson);
+                    """;
+                insertCommand.Parameters.AddWithValue("$id", flow.Id);
+                insertCommand.Parameters.AddWithValue("$name", flow.Name);
+                insertCommand.Parameters.AddWithValue("$definitionJson", JsonSerializer.Serialize(flow.Definition));
+                insertCommand.ExecuteNonQuery();
+            }
+
+            transaction.Commit();
         }
     }
 
@@ -490,7 +560,8 @@ internal sealed class AppDatabase : IDisposable
                         auto_disabled_utc,
                         auto_disabled_reason,
                         enable_include_usage,
-                        flow_json
+                        flow_id,
+                        model_type
                     )
                     VALUES (
                         $id,
@@ -536,7 +607,8 @@ internal sealed class AppDatabase : IDisposable
                         $autoDisabledUtc,
                         $autoDisabledReason,
                         $enableIncludeUsage,
-                        $flowJson
+                        $flowId,
+                        $modelType
                     );
                     """;
 
@@ -1917,10 +1989,20 @@ internal sealed class AppDatabase : IDisposable
                     auto_disabled_utc TEXT NULL,
                     auto_disabled_reason TEXT NULL,
                     enable_include_usage INTEGER NOT NULL DEFAULT 0,
-                    flow_json TEXT NULL
+                    flow_json TEXT NULL,
+                    model_type TEXT NOT NULL DEFAULT 'Llm',
+                    flow_id INTEGER NULL
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_model_mappings_model_name ON model_mappings(model_name);
+
+                -- Named, reusable decision flows. Mappings reference one by flow_id; the legacy
+                -- per-mapping flow_json blob is migrated into a flow named after its mapping once.
+                CREATE TABLE IF NOT EXISTS flows (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL UNIQUE,
+                    definition_json TEXT NOT NULL
+                );
 
                 CREATE TABLE IF NOT EXISTS instruction_sets (
                     name TEXT PRIMARY KEY,
@@ -2034,6 +2116,7 @@ internal sealed class AppDatabase : IDisposable
             transaction.Commit();
 
                         ReconcileExistingTables(connection);
+                        MigrateLegacyFlowJson(connection);
                         EnsureModuleIdUniqueIndex(connection);
                         EnsureDashboardUsernameUniqueIndex(connection);
                         EnsureUsageCoveringIndex(connection);
@@ -2114,6 +2197,27 @@ internal sealed class AppDatabase : IDisposable
                 /// matching the rest of the startup path under a concurrent instance.
                 /// </para>
                 /// </remarks>
+                /// <summary>
+                /// Moves pre-flows <c>model_mappings.flow_json</c> blobs into the named <c>flows</c> table and
+                /// points the mapping at the new row. Runs after reconciliation so legacy tables already carry
+                /// the columns; idempotent, so re-opening never duplicates a flow.
+                /// </summary>
+                private void MigrateLegacyFlowJson(SqliteConnection connection)
+                {
+                    using SqliteCommand command = connection.CreateCommand();
+                    command.CommandText = """
+                        INSERT INTO flows (name, definition_json)
+                            SELECT proxy_name, flow_json FROM model_mappings
+                            WHERE flow_json IS NOT NULL
+                              AND proxy_name NOT IN (SELECT name FROM flows);
+
+                        UPDATE model_mappings
+                            SET flow_id = (SELECT f.id FROM flows f WHERE f.name = model_mappings.proxy_name)
+                            WHERE flow_id IS NULL AND flow_json IS NOT NULL;
+                        """;
+                    command.ExecuteNonQuery();
+                }
+
                 private void ReconcileExistingTables(SqliteConnection connection)
                 {
                     // Every column the baseline DDL declares, with the exact declaration used when adding it to an
@@ -2322,6 +2426,8 @@ internal sealed class AppDatabase : IDisposable
                                 ("model_mappings", "auto_disabled_reason", "TEXT NULL"),
                                  ("model_mappings", "enable_include_usage", "INTEGER NOT NULL DEFAULT 0"),
                                 ("model_mappings", "flow_json", "TEXT NULL"),
+                                ("model_mappings", "model_type", "TEXT NOT NULL DEFAULT 'Llm'"),
+                                ("model_mappings", "flow_id", "INTEGER NULL"),
 
                                 // ── runtime_settings ──────────────────────────────────────────
                                 ("runtime_settings", "auto_start_proxy", "INTEGER NOT NULL DEFAULT 1"),
@@ -3193,7 +3299,8 @@ internal sealed class AppDatabase : IDisposable
             mapping.AutoDisabledUtc.HasValue ? ToUtcText(mapping.AutoDisabledUtc.Value) : DBNull.Value);
         command.Parameters.AddWithValue("$autoDisabledReason", DbValue(mapping.AutoDisabledReason));
         command.Parameters.AddWithValue("$enableIncludeUsage", ToSqliteBoolean(mapping.EnableIncludeUsage));
-        command.Parameters.AddWithValue("$flowJson", mapping.Flow is null ? DBNull.Value : DbValue(JsonSerializer.Serialize(mapping.Flow)));
+        command.Parameters.AddWithValue("$flowId", mapping.FlowId.HasValue ? (object)mapping.FlowId.Value : DBNull.Value);
+        command.Parameters.AddWithValue("$modelType", mapping.ModelType.ToString());
     }
 
     /// <summary>
@@ -3293,20 +3400,12 @@ internal sealed class AppDatabase : IDisposable
         // above stays stable.
         mapping.EnableIncludeUsage = ReadBoolean(reader, 42);
 
-        // Decision-flow payload, appended last so every ordinal above stays stable. NULL (or a
-        // malformed blob) means the mapping is not a flow; a corrupt blob is skipped, not thrown,
-        // so one bad row never stops the mapping table from loading.
-        if (!reader.IsDBNull(43))
-        {
-            try
-            {
-                mapping.Flow = JsonSerializer.Deserialize<FlowDefinition>(reader.GetString(43));
-            }
-            catch (JsonException)
-            {
-                Serilog.Log.Warning("Ignoring malformed flow_json on model mapping {Name}.", mapping.ProxyName);
-            }
-        }
+        // Decision-flow reference and model kind, appended last so every ordinal above stays
+        // stable. A NULL flow_id means the mapping is a plain model.
+        mapping.FlowId = reader.IsDBNull(43) ? null : reader.GetInt32(43);
+        mapping.ModelType = reader.IsDBNull(44) || !Enum.TryParse<ModelType>(reader.GetString(44), out ModelType kind)
+            ? ModelType.Llm
+            : kind;
         return mapping;
     }
 

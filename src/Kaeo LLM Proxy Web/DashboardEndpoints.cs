@@ -75,6 +75,7 @@ internal static partial class DashboardEndpoints
         MapMcp(app, controller);
         MapSettings(app, settings, controller);
         MapMappings(app, controller);
+        MapFlows(app, settings, controller);
         MapInstructions(app, controller);
         MapCredentials(app, controller);
         MapModules(app, settings, controller);

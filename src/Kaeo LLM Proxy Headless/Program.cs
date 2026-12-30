@@ -71,6 +71,7 @@ internal static class Program
                 return 1;
 
             settings.ModelMappings = [.. database.LoadModelMappings()];
+            settings.Flows = [.. database.LoadFlows()];
             settings.Credentials = [.. database.LoadCredentials()];
             ResolvePassphrase(settings);
 

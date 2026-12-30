@@ -162,6 +162,10 @@ internal partial class MainForm : Form
         usersPage.Controls.Add(new ProxyUsersControl(_database, _access, _settings, _moduleHost, SaveProxyApiKeyRequirement));
         _tabControl.TabPages.Insert(_tabControl.TabPages.IndexOf(_tabCredentials) + 1, usersPage);
 
+        TabPage flowsPage = new("Flows") { Padding = new Padding(4) };
+        flowsPage.Controls.Add(new FlowsControl(_database, _settings));
+        _tabControl.TabPages.Insert(_tabControl.TabPages.IndexOf(usersPage) + 1, flowsPage);
+
         // Inject configuration tabs for already-loaded modules and track module registry
         // changes so imports, enables, disables, and removals update the tabs live.
         _moduleHost.ModulesChanged += OnModulesChanged;

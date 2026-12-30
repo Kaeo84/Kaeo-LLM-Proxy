@@ -7,8 +7,9 @@ using Xunit;
 namespace Kaeo.LlmProxy.Tests.DecisionFlows;
 
 /// <summary>
-/// Covers the decision-flow surface: the step-graph model, its persistence in
-/// <c>model_mappings.flow_json</c>, and the code_search reply parser the runner feeds to Gate 1.
+/// Covers the decision-flow surface: the step-graph model, its persistence in the named
+/// <c>flows</c> table (with mappings referencing one by <c>flow_id</c>), and the code_search
+/// reply parser the runner feeds to Gate 1.
 /// </summary>
 public class DecisionFlowTests
 {
@@ -22,31 +23,42 @@ public class DecisionFlowTests
     public void FlowDefinitionSurvivesSaveAndReload()
     {
         string path = NewDatabasePath();
+        FlowRecord flow = new()
+        {
+            Id = 1,
+            Name = "canonical",
+            Definition = FlowDefinition.Canonical(fastModelId: 1, strongModelId: 2),
+        };
         ModelMapping mapping = new()
         {
             ProxyName = "flow-code",
             ModelName = "flow-code",
             UpstreamUrl = "http://localhost:8080",
-            Flow = FlowDefinition.Canonical(fastModelId: 1, strongModelId: 2),
+            FlowId = flow.Id,
         };
         mapping.EnsureId();
 
         using (AppDatabase setup = OpenDatabase(path))
+        {
+            setup.SaveFlows([flow]);
             setup.SaveModelMappings([mapping]);
+        }
 
         using AppDatabase database = OpenDatabase(path);
-        ModelMapping reloaded = Assert.Single(database.LoadModelMappings());
+        FlowRecord reloaded = Assert.Single(database.LoadFlows());
+        ModelMapping linked = Assert.Single(database.LoadModelMappings());
 
-        Assert.True(reloaded.IsFlow);
-        Assert.NotNull(reloaded.Flow);
-        Assert.Equal(1, reloaded.Flow!.FastModelId);
-        Assert.Equal(2, reloaded.Flow.StrongModelId);
-        Assert.Equal(5, reloaded.Flow.Steps.Count);
-        FlowStep verify = reloaded.Flow.Steps[^1];
+        Assert.Equal(1, reloaded.Id);
+        Assert.Equal("canonical", reloaded.Name);
+        Assert.Equal(1, reloaded.Definition.FastModelId);
+        Assert.Equal(2, reloaded.Definition.StrongModelId);
+        Assert.Equal(5, reloaded.Definition.Steps.Count);
+        FlowStep verify = reloaded.Definition.Steps[^1];
         Assert.Equal(FlowStepKind.Verify, verify.Kind);
         Assert.Equal(1, verify.MaxRetries);
         Assert.Equal(FlowStepFailAction.Retry, verify.OnFail);
-        Assert.Equal(0.45, reloaded.Flow.Steps[1].Threshold);
+        Assert.Equal(0.45, reloaded.Definition.Steps[1].Threshold);
+        Assert.Equal(flow.Id, linked.FlowId);
     }
 
     [Fact]
@@ -60,26 +72,26 @@ public class DecisionFlowTests
             setup.SaveModelMappings([mapping]);
 
         using AppDatabase database = OpenDatabase(path);
-        Assert.False(Assert.Single(database.LoadModelMappings()).IsFlow);
+        Assert.Null(Assert.Single(database.LoadModelMappings()).FlowId);
     }
 
     [Fact]
-    public void MalformedFlowJsonDoesNotStopMappingLoad()
+    public void MalformedFlowJsonDoesNotStopFlowLoad()
     {
         string path = NewDatabasePath();
         using (AppDatabase setup = OpenDatabase(path))
         {
-            setup.SaveModelMappings([new ModelMapping { ProxyName = "good", ModelName = "good", UpstreamUrl = "http://x" }]);
+            setup.SaveFlows([new FlowRecord { Id = 1, Name = "good", Definition = FlowDefinition.Canonical(1, 2) }]);
             using SqliteConnection connection = new($"Data Source={path}");
             connection.Open();
             using SqliteCommand command = connection.CreateCommand();
-            command.CommandText = "UPDATE model_mappings SET flow_json = '{not json' WHERE proxy_name = 'good';";
+            command.CommandText = "UPDATE flows SET definition_json = '{not json' WHERE name = 'good';";
             command.ExecuteNonQuery();
         }
 
         using AppDatabase database = OpenDatabase(path);
-        ModelMapping loaded = Assert.Single(database.LoadModelMappings());
-        Assert.False(loaded.IsFlow);
+        FlowRecord loaded = Assert.Single(database.LoadFlows());
+        Assert.Empty(loaded.Definition.Steps);
     }
 
     [Fact]

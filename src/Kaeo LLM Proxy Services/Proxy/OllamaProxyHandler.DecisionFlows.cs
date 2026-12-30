@@ -27,6 +27,7 @@ internal sealed partial class OllamaProxyHandler
         string bodyText = req.HasEntityBody ? await ReadBodyAsync(req, ct) : string.Empty;
 
         ModelMapping? mapping = null;
+        FlowDefinition? flowDefinition = null;
         JsonArray messages = [];
         bool stream = false;
         JsonObject? extra = null;
@@ -40,9 +41,12 @@ internal sealed partial class OllamaProxyHandler
                 if (root.TryGetProperty("model", out JsonElement modelEl)
                     && modelEl.ValueKind == JsonValueKind.String
                     && _settings.FindModelMapping(modelEl.GetString()!) is { } candidate
-                    && candidate.IsFlow)
+                    && candidate.FlowId is int flowId
+                    && _settings.Flows.FirstOrDefault(f => f.Id == flowId) is { } flow
+                    && flow.Definition.Steps.Count > 0)
                 {
                     mapping = candidate;
+                    flowDefinition = flow.Definition;
                     if (root.TryGetProperty("messages", out JsonElement messagesEl)
                         && messagesEl.ValueKind == JsonValueKind.Array)
                     {
@@ -95,7 +99,7 @@ internal sealed partial class OllamaProxyHandler
 
         DecisionFlowRunner.FlowResult result = await runner.RunAsync(new DecisionFlowRunner.FlowRequest
         {
-            Flow = mapping,
+            Flow = flowDefinition!,
             Messages = messages,
             Stream = stream,
             ExtraBody = extra,

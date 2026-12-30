@@ -30,7 +30,7 @@ internal sealed class DecisionFlowRunner
     /// <summary>One client request being run through a flow.</summary>
     internal sealed class FlowRequest
     {
-        public required ModelMapping Flow { get; init; }
+        public required FlowDefinition Flow { get; init; }
         public required JsonArray Messages { get; init; }
         public bool Stream { get; init; }
         public JsonObject? ExtraBody { get; init; }
@@ -50,7 +50,7 @@ internal sealed class DecisionFlowRunner
 
     internal async Task<FlowResult> RunAsync(FlowRequest req, CancellationToken ct)
     {
-        FlowDefinition flow = req.Flow.Flow!;
+        FlowDefinition flow = req.Flow;
         StringBuilder trace = new();
         List<Chunk> chunks = [];
         string? draft = null;

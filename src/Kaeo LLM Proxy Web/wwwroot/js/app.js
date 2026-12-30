@@ -373,6 +373,7 @@
         syslog: 'Admin',
         usage: 'ViewUsage',
         models: ['ManageModels', 'ViewModels', 'ViewOwnModels'],
+        flows: ['ManageModels', 'ViewModels', 'ViewOwnModels'],
         instructions: 'ManageSettings',
         credentials: 'ManageSettings',
         users: 'ManageUsers',
@@ -473,7 +474,7 @@
 
         // Model writes belong to the Model Admin; the read-only model roles see the table alone.
         $('#btn-add-mapping, #btn-remove-mapping, #btn-duplicate-mapping, #btn-configure-mapping, ' +
-            '#btn-toggle-mapping, #btn-discover-models, #btn-flow-mapping').toggle(can('ManageModels'));
+            '#btn-toggle-mapping, #btn-discover-models, #btn-add-flow').toggle(can('ManageModels'));
 
         // The heartbeat interval is a settings write and the counter reset is a control action, so
         // each stays hidden unless the caller's roles carry the matching capability.
@@ -1576,7 +1577,7 @@
     }
 
     function updateMappingButtons() {
-        $('#btn-remove-mapping, #btn-duplicate-mapping, #btn-configure-mapping, #btn-toggle-mapping, #btn-flow-mapping')
+        $('#btn-remove-mapping, #btn-duplicate-mapping, #btn-configure-mapping, #btn-toggle-mapping')
             .prop('disabled', !findMapping(selectedMappingId));
     }
 
@@ -1840,9 +1841,39 @@
         return $card;
     }
 
-    function openFlowEditor(m) {
-        var flow = m.Flow ? JSON.parse(JSON.stringify(m.Flow)) : { FastModelId: null, StrongModelId: null, Steps: [] };
+    var flowCache = [];
+    var selectedFlowId = null;
+
+    function loadFlows() {
+        return api('GET', '/api/flows').then(function (flows) {
+            flowCache = flows || [];
+            renderFlows();
+        });
+    }
+
+    function renderFlows() {
+        var $tbody = $('#flow-table tbody').empty();
+        flowCache.forEach(function (f) {
+            var def = f.Definition || {};
+            var $row = $('<tr>').toggleClass('selected', f.id === selectedFlowId)
+                .on('click', function () { selectedFlowId = f.id; renderFlows(); });
+            $row.append($('<td>').append($('<input type="radio" name="flow-select">').prop('checked', f.id === selectedFlowId)));
+            $row.append($('<td>').text(f.Name));
+            $row.append($('<td>').text(def.Steps ? def.Steps.length : 0));
+            $row.append($('<td>').text(def.FastModelId ? (findMapping(def.FastModelId) || {}).OllamaName || def.FastModelId : '—'));
+            $row.append($('<td>').text(def.StrongModelId ? (findMapping(def.StrongModelId) || {}).OllamaName || def.StrongModelId : '—'));
+            $tbody.append($row);
+        });
+        var has = selectedFlowId != null;
+        $('#btn-remove-flow, #btn-duplicate-flow').prop('disabled', !has);
+    }
+
+    function openFlowEditor(existing) {
+        var flow = existing && existing.Definition
+            ? JSON.parse(JSON.stringify(existing.Definition))
+            : { FastModelId: null, StrongModelId: null, Steps: [] };
         if (!flow.Steps) flow.Steps = [];
+        var $name = $('<input type="text">').val(existing ? existing.Name : '');
         var $fast = flowModelOptions(flow.FastModelId).on('change', function () { flow.FastModelId = this.value === '' ? null : Number(this.value); });
         var $strong = flowModelOptions(flow.StrongModelId).on('change', function () { flow.StrongModelId = this.value === '' ? null : Number(this.value); });
 
@@ -1879,37 +1910,35 @@
         var $body = $('<div class="flow-editor">')
             .append($('<p class="muted">').text('Steps run top to bottom. Verdict steps call the global decision model; code search calls the Code Vector Store MCP tool. Retries re-run the step up to its limit before the on-fail action applies.'))
             .append($('<div class="flow-models">')
+                .append($('<label>Flow name').append($name))
                 .append($('<label>Fast model').append($fast))
                 .append($('<label>Strong model').append($strong)))
             .append($steps)
             .append($('<div class="flow-add">').append($addKind).append($add));
 
-        openModal('Flow — ' + mappingName(m), $body, [
-            { label: 'Save', cls: 'primary', onClick: function () {
-                api('PATCH', '/api/mappings/' + m.id, { Flow: flow }).then(function () {
-                    toast('Flow saved.');
-                    closeModal();
-                    loadMappings();
-                });
-            } },
-            { label: 'Duplicate flow', onClick: function () {
-                var copy = JSON.parse(JSON.stringify(m));
-                delete copy.id;
-                copy.OllamaName = uniqueProxyName(m.OllamaName);
-                copy.Flow = JSON.parse(JSON.stringify(flow));
-                api('POST', '/api/mappings', copy).then(function () {
+        var actions = [{ label: 'Save', cls: 'primary', onClick: function () {
+            var payload = { Name: $name.val().trim(), Definition: flow };
+            var request = existing
+                ? api('PUT', '/api/flows/' + existing.id, payload)
+                : api('POST', '/api/flows', payload);
+            request.then(function (saved) {
+                toast('Flow saved.');
+                closeModal();
+                selectedFlowId = saved && saved.id ? saved.id : selectedFlowId;
+                loadFlows();
+            });
+        } }];
+        if (existing) {
+            actions.push({ label: 'Duplicate', onClick: function () {
+                api('POST', '/api/flows/' + existing.id + '/duplicate').then(function () {
                     toast('Flow duplicated.');
                     closeModal();
-                    loadMappings();
+                    loadFlows();
                 });
-            } },
-            { label: 'Close' }
-        ], true);
-    }
-
-    function flowEditorSelected() {
-        var m = findMapping(selectedMappingId);
-        if (m) openFlowEditor(m);
+            } });
+        }
+        actions.push({ label: 'Close' });
+        openModal(existing ? 'Edit flow — ' + existing.Name : 'New flow', $body, actions, true);
     }
 
     // A focused change to one mapping: the PATCH endpoint overlays only the fields sent, so a
@@ -2054,6 +2083,18 @@
         var $modelName = field($identity, 'Upstream model name', $('<input type="text" list="upstream-model-names">').val(base.LlamaCppName || ''), 'The model requested from the upstream server. This is what auto-management sees and updates against.');
         var $url = field($identity, 'Upstream URL', $('<input type="text" list="upstream-urls">').val(base.upstreamUrl || ''), 'e.g. http://192.168.1.10:8080. Suggestions are the URLs other already-registered models point at.');
         var $type = selectField($identity, 'Upstream type', UPSTREAM_TYPES, base.upstreamType, 1);
+        var MODEL_TYPES = [['Llm', 'LLM (chat)'], ['Embedding', 'Embedding'], ['Decision', 'Decision flow'], ['Image', 'Image gen'], ['Video', 'Video gen'], ['Vision', 'Vision']];
+        var $modelType = selectField($identity, 'Model type', MODEL_TYPES, base.modelType, 'Llm',
+            'What kind of upstream this is. Decision runs the named flow picked below.');
+        var $flow = $('<select>');
+        function fillFlowOptions() {
+            $flow.empty().append($('<option>').val('').text('(none)'));
+            flowCache.forEach(function (f) { $flow.append($('<option>').val(f.id).text(f.Name)); });
+            $flow.val(base.flowId == null ? '' : String(base.flowId));
+        }
+        fillFlowOptions();
+        if (!flowCache.length) api('GET', '/api/flows').then(function (flows) { flowCache = flows || []; fillFlowOptions(); });
+        field($identity, 'Decision flow', $flow, 'Named flow graph this mapping runs when it is a Decision model.');
         var $credential = field($identity, 'Credential name', $('<input type="text" list="credential-names">').val(base.credentialName || ''), 'Optional stored credential used as the bearer key.');
         var $timeout = numField($identity, 'Upstream timeout (seconds)', base.upstreamTimeoutSeconds, 300, { min: 1 });
 
@@ -2394,6 +2435,8 @@
             merged.autoManaged = $autoManaged.prop('checked');
 
             merged.instructionSetName = $instructionSet.val() || null;
+            merged.modelType = $modelType.val();
+            merged.flowId = $flow.val() === '' ? null : parseInt($flow.val(), 10);
             merged.capabilities = capNormalize(capCollect());
             merged.enableApiTranslation = $enableApiTranslation.prop('checked');
             merged.forwardClientAuthorization = $forwardClientAuthorization.prop('checked');
@@ -2459,6 +2502,7 @@
     }
 
     loaders.models = loadMappings;
+    loaders.flows = loadFlows;
 
     // ------------------------------------------------------------------ credentials tab
     var credentialCache = [];
@@ -5616,8 +5660,28 @@
         $('#btn-remove-mapping').on('click', removeSelectedMapping);
         $('#btn-duplicate-mapping').on('click', duplicateSelectedMapping);
         $('#btn-configure-mapping').on('click', configureSelectedMapping);
-        $('#btn-flow-mapping').on('click', flowEditorSelected);
         $('#btn-toggle-mapping').on('click', toggleSelectedMapping);
+        $('#btn-add-flow').on('click', function () { openFlowEditor(null); });
+        $('#btn-duplicate-flow').on('click', function () {
+            if (selectedFlowId == null) return;
+            api('POST', '/api/flows/' + selectedFlowId + '/duplicate').then(function () {
+                toast('Flow duplicated.');
+                loadFlows();
+            });
+        });
+        $('#btn-remove-flow').on('click', function () {
+            if (selectedFlowId == null) return;
+            if (!window.confirm('Delete the selected flow? Mappings pointing at it fall back to plain passthrough.')) return;
+            api('DELETE', '/api/flows/' + selectedFlowId).then(function () {
+                selectedFlowId = null;
+                loadFlows();
+            });
+        });
+        $('#btn-refresh-flows').on('click', loadFlows);
+        $('#flow-table').on('dblclick', 'tbody tr', function () {
+            var f = flowCache[selectedFlowId != null ? flowCache.findIndex(function (x) { return x.id === selectedFlowId; }) : -1];
+            if (f) openFlowEditor(f);
+        });
         $('#btn-refresh-mappings').on('click', loadMappings);
         $('#btn-discover-models').on('click', discoverModelsNow);
         $('#mapping-filter').on('input', function () { mappingFilter = $(this).val(); renderMappingRows(); });

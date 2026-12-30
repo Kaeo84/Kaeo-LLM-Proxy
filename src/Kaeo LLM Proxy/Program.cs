@@ -98,6 +98,7 @@ internal static class Program
         // Load mappings and credentials early so we can resolve the passphrase and decrypt
         // their secrets before the TrayApplicationContext starts the proxy.
         settings.ModelMappings = [.. database.LoadModelMappings()];
+        settings.Flows = [.. database.LoadFlows()];
         settings.Credentials = [.. database.LoadCredentials()];
         ResolvePassphrase(settings);
 
