@@ -18,13 +18,13 @@ internal sealed class DecisionFlowRunner
 {
     private readonly AppSettings _settings;
     private readonly HttpClient _http;
-    private readonly Func<string, JsonObject, CancellationToken, Task<string?>> _mcpToolCall;
+    private readonly Func<string, int, CancellationToken, Task<List<Chunk>>> _search;
 
-    public DecisionFlowRunner(AppSettings settings, HttpClient http, Func<string, JsonObject, CancellationToken, Task<string?>> mcpToolCall)
+    public DecisionFlowRunner(AppSettings settings, HttpClient http, Func<string, int, CancellationToken, Task<List<Chunk>>> search)
     {
         _settings = settings;
         _http = http;
-        _mcpToolCall = mcpToolCall;
+        _search = search;
     }
 
     /// <summary>One client request being run through a flow.</summary>
@@ -158,12 +158,7 @@ internal sealed class DecisionFlowRunner
 
     // ── Stage 1: code search through the Code Vector Store MCP tool ──────────
 
-    private async Task<List<Chunk>> SearchCodeAsync(string query, int topK, CancellationToken ct)
-    {
-        JsonObject args = new() { ["query"] = query, ["topK"] = topK };
-        string? text = await _mcpToolCall("code_search", args, ct);
-        return text is null ? [] : ParseCodeSearch(text);
-    }
+    private Task<List<Chunk>> SearchCodeAsync(string query, int topK, CancellationToken ct) => _search(query, topK, ct);
 
     /// <summary>
     /// Parses the human-formatted code_search reply ("📄 path (lines a-b)" / "Similarity: x%" /

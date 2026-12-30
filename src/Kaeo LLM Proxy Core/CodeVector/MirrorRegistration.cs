@@ -2,7 +2,7 @@
 
 namespace Kaeo.LlmProxy.Module.CodeVector;
 
-internal sealed class MirrorRegistration
+public sealed class MirrorRegistration
 {
     /// <summary>Source kind for the mirror: <c>"git"</c> (clone/fetch a remote) or <c>"dir"</c> (watch a local directory/file share).</summary>
     public const string SourceKindGit = "git";

@@ -2,7 +2,7 @@ using Kaeo.LlmProxy.Core.Modules;
 
 namespace Kaeo.LlmProxy.Module.CodeVector;
 
-internal static class EmbeddingBackendFactory
+public static class EmbeddingBackendFactory
 {
     public static IEmbeddingBackend Create(CodeVectorSettings s, ISecretProvider secrets, HostInfo host)
     {

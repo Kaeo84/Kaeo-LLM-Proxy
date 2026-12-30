@@ -2,7 +2,7 @@ using System.Text;
 
 namespace Kaeo.LlmProxy.Module.CodeVector;
 
-internal sealed class CodeChunker
+public sealed class CodeChunker
 {
     private readonly int _chunkLines;
     private readonly int _overlapLines;

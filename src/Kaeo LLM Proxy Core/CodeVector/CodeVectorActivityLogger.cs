@@ -2,7 +2,7 @@ using Kaeo.LlmProxy.Core.Modules;
 
 namespace Kaeo.LlmProxy.Module.CodeVector;
 
-internal sealed class CodeVectorActivityLogger
+public sealed class CodeVectorActivityLogger
 {
     private const int MaxBufferedEntries = 500;
 
@@ -60,5 +60,5 @@ internal sealed class CodeVectorActivityLogger
         lock (_bufferLock) _buffer.Clear();
     }
 
-    internal sealed record LogEntry(DateTime Timestamp, string Operation, string Target, string? Detail);
+    public sealed record LogEntry(DateTime Timestamp, string Operation, string Target, string? Detail);
 }

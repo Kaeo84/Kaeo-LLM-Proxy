@@ -6,7 +6,7 @@ using System.Text.Json;
 
 namespace Kaeo.LlmProxy.Module.CodeVector;
 
-internal sealed class RemoteEmbeddingBackend : IEmbeddingBackend
+public sealed class RemoteEmbeddingBackend : IEmbeddingBackend
 {
     private readonly HttpClient _httpClient;
     private readonly string _url;

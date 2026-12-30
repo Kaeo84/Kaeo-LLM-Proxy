@@ -111,6 +111,10 @@ internal sealed class ModuleHost
     /// </summary>
     public void BindActivityLog(IMcpActivityLog target) => _activityLog.SetTarget(target);
 
+    /// <summary>The shared application database, for host features that read module-owned tables
+    /// (e.g. the code-vector settings the host-side search service loads).</summary>
+    internal AppDatabase Database => _database;
+
     /// <summary>
     /// Snapshot of the modules currently loaded and initialized. Returns a copy so callers can
     /// enumerate safely while another thread enables, disables, or removes modules.

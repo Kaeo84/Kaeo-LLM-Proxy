@@ -2,7 +2,7 @@
 
 namespace Kaeo.LlmProxy.Module.CodeVector;
 
-internal sealed class VectorSearchEngine
+public sealed class VectorSearchEngine
 {
     private readonly CodeVectorDatabase _db;
     public VectorSearchEngine(CodeVectorDatabase db) { _db = db; }

@@ -2,7 +2,7 @@
 
 namespace Kaeo.LlmProxy.Module.CodeVector;
 
-internal sealed class CodeVectorSettings
+public sealed class CodeVectorSettings
 {
 	public BackendType BackendType { get; set; } = BackendType.Remote;
 	public string RemoteUrl { get; set; } = string.Empty;

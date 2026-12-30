@@ -16,6 +16,14 @@
 		<!-- DPAPI: Windows-only at runtime (throws PlatformNotSupportedException elsewhere, which
 			 SecurityPassphraseConverter handles). Required for compile on the portable net11.0 TFM. -->
 		<PackageReference Include="System.Security.Cryptography.ProtectedData" />
+		<!-- Code-vector search engine (CodeVector/): moved out of the Code Vector Store module so
+			 the host — and decision flows — can search code with no module loaded. The module keeps
+			 shipping its own runtime copies of these; versions are central. -->
+		<PackageReference Include="Microsoft.Data.Sqlite" />
+		<PackageReference Include="sqlite-vec" />
+		<PackageReference Include="LibGit2Sharp" />
+		<PackageReference Include="LibGit2Sharp.NativeBinaries" />
+		<PackageReference Include="Microsoft.ML.OnnxRuntime" />
 	</ItemGroup>
 
 	<ItemGroup>
@@ -25,6 +33,10 @@
 		<InternalsVisibleTo Include="Kaeo LLM Proxy Infrastructure" />
 		<InternalsVisibleTo Include="Kaeo LLM Proxy Services" />
 		<InternalsVisibleTo Include="Kaeo LLM Proxy.Tests" />
+		<!-- The code-vector engine lives in Core now; the module still reaches its internal
+			 members (schema helper, reindex hook, mirror paths) the same way it did when the
+			 engine shipped inside the module. -->
+		<InternalsVisibleTo Include="Kaeo LLM Proxy Module Code Vector Store" />
 	</ItemGroup>
 
 </Project>

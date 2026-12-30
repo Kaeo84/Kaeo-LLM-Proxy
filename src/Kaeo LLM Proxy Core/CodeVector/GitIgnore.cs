@@ -11,7 +11,7 @@ namespace Kaeo.LlmProxy.Module.CodeVector;
 /// *, ?, ** and character classes. The last matching rule wins; deeper .gitignore files take
 /// precedence over shallower ones. There is no user configuration — the defaults are built in.
 /// </summary>
-internal sealed class GitIgnoreMatcher
+public sealed class GitIgnoreMatcher
 {
     private sealed record Rule(Regex Pattern, bool Negated, bool DirectoryOnly);
 

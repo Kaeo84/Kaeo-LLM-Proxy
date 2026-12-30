@@ -2,4 +2,4 @@
 
 namespace Kaeo.LlmProxy.Module.CodeVector;
 
-internal enum BackendType { Remote, Onnx }
+public enum BackendType { Remote, Onnx }

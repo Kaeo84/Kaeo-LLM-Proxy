@@ -2,7 +2,7 @@
 
 namespace Kaeo.LlmProxy.Module.CodeVector;
 
-internal sealed class CollectionInfo
+public sealed class CollectionInfo
 {
     public string Name { get; set; } = string.Empty;
     public string EmbeddingModel { get; set; } = string.Empty;

@@ -5,7 +5,7 @@ namespace Kaeo.LlmProxy.Module.CodeVector;
 /// both userinfo (<c>https://user:token@host/…</c>) and query strings (<c>?api_key=…</c>).
 /// Scheme, host, and path remain for diagnostics.
 /// </summary>
-internal static class UrlRedactor
+public static class UrlRedactor
 {
     public static string Redact(string url)
     {

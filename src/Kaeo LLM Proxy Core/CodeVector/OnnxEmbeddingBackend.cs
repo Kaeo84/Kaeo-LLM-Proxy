@@ -3,7 +3,7 @@ using Microsoft.ML.OnnxRuntime.Tensors;
 
 namespace Kaeo.LlmProxy.Module.CodeVector;
 
-internal sealed class OnnxEmbeddingBackend : IEmbeddingBackend
+public sealed class OnnxEmbeddingBackend : IEmbeddingBackend
 {
     private readonly InferenceSession? _session;
     private readonly WordPieceTokenizer? _tokenizer;

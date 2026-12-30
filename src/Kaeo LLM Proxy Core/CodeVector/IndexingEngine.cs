@@ -6,7 +6,7 @@ using Serilog;
 
 namespace Kaeo.LlmProxy.Module.CodeVector;
 
-internal sealed class IndexingEngine
+public sealed class IndexingEngine
 {
     private readonly CodeVectorDatabase _db;
     private readonly IEmbeddingBackend _backend;
@@ -437,5 +437,5 @@ internal sealed class IndexingEngine
         public QueueItemInfo? Info { get; init; }
     }
 
-    internal sealed record QueueItemInfo(string Operation, string Collection, string Path, string Source);
+    public sealed record QueueItemInfo(string Operation, string Collection, string Path, string Source);
 }

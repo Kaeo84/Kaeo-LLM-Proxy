@@ -6,7 +6,7 @@ using Serilog;
 
 namespace Kaeo.LlmProxy.Module.CodeVector;
 
-internal sealed class GitMirrorManager
+public sealed class GitMirrorManager
 {
     private readonly string _moduleDataDir;
     private readonly CodeVectorRepository _repository;

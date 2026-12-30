@@ -3,7 +3,7 @@ using System.Data.Common;
 
 namespace Kaeo.LlmProxy.Module.CodeVector;
 
-internal sealed class CodeVectorRepository
+public sealed class CodeVectorRepository
 {
     private readonly IModuleDatabase _db;
     public CodeVectorRepository(IModuleDatabase db) { _db = db ?? throw new ArgumentNullException(nameof(db)); }

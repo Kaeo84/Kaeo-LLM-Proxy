@@ -2,7 +2,7 @@
 
 namespace Kaeo.LlmProxy.Module.CodeVector;
 
-internal interface IEmbeddingBackend : IDisposable
+public interface IEmbeddingBackend : IDisposable
 {
     string ModelName { get; }
     int Dimension { get; }

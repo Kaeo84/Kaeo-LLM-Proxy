@@ -3,7 +3,7 @@ using System.Text;
 
 namespace Kaeo.LlmProxy.Module.CodeVector;
 
-internal sealed class WordPieceTokenizer
+public sealed class WordPieceTokenizer
 {
     private readonly Dictionary<string, int> _vocab;
     private readonly Dictionary<string, int> _specialTokens = [];

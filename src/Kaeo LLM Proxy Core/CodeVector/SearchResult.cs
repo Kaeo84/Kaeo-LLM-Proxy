@@ -2,7 +2,7 @@
 
 namespace Kaeo.LlmProxy.Module.CodeVector;
 
-internal sealed class SearchResult
+public sealed class SearchResult
 {
     public long ChunkId { get; set; }
     public string FilePath { get; set; } = string.Empty;

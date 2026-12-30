@@ -5,7 +5,7 @@ using Serilog;
 
 namespace Kaeo.LlmProxy.Module.CodeVector;
 
-internal sealed class CodeVectorDatabase : IDisposable
+public sealed class CodeVectorDatabase : IDisposable
 {
     private readonly SqliteConnection _connection;
     private readonly object _lock = new();
