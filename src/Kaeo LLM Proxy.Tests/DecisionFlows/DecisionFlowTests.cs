@@ -218,6 +218,18 @@ public class DecisionFlowTests
     }
 
     [Fact]
+    public void ResolveOrderFollowsNextChainAndAppendsOrphans()
+    {
+        FlowStep a = new() { Id = "a", Kind = FlowStepKind.CodeSearch, Next = "c" };
+        FlowStep b = new() { Id = "b", Kind = FlowStepKind.Rerank };
+        FlowStep c = new() { Id = "c", Kind = FlowStepKind.Decide };
+
+        List<FlowStep> order = DecisionFlowRunner.ResolveOrder([a, b, c]);
+
+        Assert.Equal(["a", "c", "b"], order.Select(s => s.Id).ToList());
+    }
+
+    [Fact]
     public async Task StrongRouteWithoutStrongModelErrorsTheRequest()
     {
         AppSettings settings = FlowSettings(Mapping(1, "fast"), Mapping(2, "strong"));

@@ -95,6 +95,19 @@ public sealed class FlowStep
     /// different model on a later try. Empty entries fall back to the step's own slot.
     /// </summary>
     public List<string> RetryModelSlots { get; set; } = [];
+
+    /// <summary>
+    /// Optional explicit successor id. When any step declares one, the runner follows the
+    /// Next/ErrorTargetId graph instead of the flat list order, so the canvas edges are the
+    /// execution order. Empty means "fall through to the next enabled step in the list".
+    /// </summary>
+    public string? Next { get; set; }
+
+    /// <summary>
+    /// Optional id of the step to jump to when this gate's verdict fails and the on-fail action
+    /// would otherwise stop — the visual "error exit" drawn from Decide/Verify nodes.
+    /// </summary>
+    public string? ErrorTargetId { get; set; }
 }
 
 /// <summary>

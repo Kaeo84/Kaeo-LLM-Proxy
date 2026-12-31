@@ -1911,6 +1911,8 @@
             });
             var el = $steps.children('[data-step-id="' + id + '"]')[0];
             if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+            var node = $canvasHost.find('.flow-node[data-step-id="' + id + '"]')[0];
+            if (node && node.scrollIntoView) node.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
         }
 
         var $steps = $('<div class="flow-steps">');
@@ -1941,7 +1943,7 @@
         renderSteps();
 
         function refreshCanvas() {
-            renderFlowCanvas(flow, $canvasHost, selectStep, flowSimIndex, selectedStepId);
+            renderFlowCanvas(flow, $canvasHost, selectStep, flowSimIndex, selectedStepId, function () { renderSteps(); refreshCanvas(); });
         }
         flowCanvasRefresh = refreshCanvas;
 
@@ -1983,9 +1985,9 @@
         var $body = $('<div class="flow-editor">')
             .append($('<p class="muted">').text('Build the flow on the canvas: drag nodes from the toolbar, drag to arrange, click to select. The step bar on the right is the text-based view of the same graph — reorder, disable, duplicate, and set retries there. Verdict steps call the global decision model; code search calls the Code Vector Store MCP tool. Simulate walks the graph without calling any model.'))
             .append($('<div class="flow-models">')
-                .append($('<label>Flow name').append($name))
-                .append($('<label>Fast model').append($fast))
-                .append($('<label>Strong model').append($strong)))
+                .append($('<div class="flow-field"><span>Flow name</span>').append($name))
+                .append($('<div class="flow-field"><span>Fast model</span>').append($fast))
+                .append($('<div class="flow-field"><span>Strong model</span>').append($strong)))
             .append($toolbar)
             .append($('<div class="flow-editor-layout">')
                 .append($canvasHost)
@@ -2039,7 +2041,7 @@
         return parts.join(' · ');
     }
 
-    function renderFlowCanvas(flow, host, onEdit, simIndex, selectedId) {
+    function renderFlowCanvas(flow, host, onEdit, simIndex, selectedId, onChange) {
         host.empty();
         var steps = flow.Steps || [];
         if (!steps.length) {
@@ -2090,6 +2092,32 @@
                 '↻ retry ≤' + st.MaxRetries + (st.OnFail && st.OnFail !== 'Stop' ? ' then ' + st.OnFail : ' then stop')));
         });
 
+        // Explicit links drawn from the ports: exit→entry is the Next successor, error→entry is
+        // the ErrorTargetId jump. Clicking a link removes it.
+        steps.forEach(function (st, idx) {
+            function drawLink(targetId, cls, color) {
+                var tIdx = -1;
+                for (var t = 0; t < steps.length; t++) if (steps[t].Id === targetId) { tIdx = t; break; }
+                if (tIdx < 0) return;
+                var from = pos(idx), to = pos(tIdx);
+                var x1 = from.x + FLOW_NODE_W / 2, y1 = from.y + FLOW_NODE_H;
+                if (cls === 'err') { x1 = from.x + FLOW_NODE_W; y1 = from.y + FLOW_NODE_H / 2; }
+                var x2 = to.x + FLOW_NODE_W / 2, y2 = to.y;
+                var mid = (y1 + y2) / 2;
+                var d = 'M ' + x1 + ' ' + y1 + ' C ' + x1 + ' ' + mid + ', ' + x2 + ' ' + mid + ', ' + x2 + ' ' + (y2 - 2);
+                svg.appendChild(el('path', { d: d, 'class': 'flow-edge ' + cls, 'marker-end': 'url(#flow-arrow)', stroke: color || null }));
+                var hit = el('path', { d: d, 'class': 'flow-edge-hit' });
+                hit.appendChild(el('title', {}, 'Click to disconnect'));
+                hit.addEventListener('click', function () {
+                    if (cls === 'err') st.ErrorTargetId = null; else st.Next = null;
+                    if (onChange) onChange();
+                });
+                svg.appendChild(hit);
+            }
+            if (st.Next) drawLink(st.Next, 'next');
+            if (st.ErrorTargetId) drawLink(st.ErrorTargetId, 'err', '#d33');
+        });
+
         steps.forEach(function (st, idx) {
             var p = pos(idx);
             var g = el('g', {
@@ -2100,6 +2128,51 @@
             g.appendChild(el('rect', { width: FLOW_NODE_W, height: FLOW_NODE_H, rx: 8, fill: FLOW_KIND_FILL[st.Kind] || '#eee', stroke: st.Enabled === false ? '#bbb' : '#555', 'stroke-dasharray': st.Enabled === false ? '4 3' : null, opacity: st.Enabled === false ? 0.55 : 1 }));
             g.appendChild(el('text', { x: 10, y: 22, 'class': 'flow-node-title' }, (idx + 1) + '. ' + st.Kind + (st.Label ? ' — ' + st.Label : '')));
             g.appendChild(el('text', { x: 10, y: 42, 'class': 'flow-node-meta' }, flowNodeMeta(st)));
+
+            // Ports: entry (top) and exit (bottom) on every node, plus an error exit on the
+            // verdict nodes. Dragging from exit/error onto another node wires the link.
+            function addPort(cx, cy, cls) {
+                var c = el('circle', { cx: cx, cy: cy, r: 6, 'class': 'flow-port ' + cls });
+                g.appendChild(c);
+                return c;
+            }
+            addPort(FLOW_NODE_W / 2, 0, 'flow-port-entry');
+            function startConnect(fromKind, sx, sy) {
+                var temp = el('line', { 'class': 'flow-edge flow-edge-temp' });
+                svg.appendChild(temp);
+                function mv(e2) {
+                    var r = svg.getBoundingClientRect();
+                    temp.setAttribute('x1', sx); temp.setAttribute('y1', sy);
+                    temp.setAttribute('x2', e2.clientX - r.left); temp.setAttribute('y2', e2.clientY - r.top);
+                }
+                function up(e2) {
+                    window.removeEventListener('pointermove', mv);
+                    window.removeEventListener('pointerup', up);
+                    var t = document.elementFromPoint(e2.clientX, e2.clientY);
+                    var target = t && t.closest ? t.closest('.flow-node') : null;
+                    if (target) {
+                        var tid = target.getAttribute('data-step-id');
+                        if (fromKind === 'exit') st.Next = tid; else st.ErrorTargetId = tid;
+                        if (onChange) onChange();
+                    }
+                    temp.remove();
+                }
+                window.addEventListener('pointermove', mv);
+                window.addEventListener('pointerup', up);
+            }
+            var exitPort = addPort(FLOW_NODE_W / 2, FLOW_NODE_H, 'flow-port-exit');
+            exitPort.addEventListener('pointerdown', function (ev) {
+                ev.stopPropagation(); ev.preventDefault();
+                startConnect('exit', FLOW_NODE_W / 2, FLOW_NODE_H);
+            });
+            if (st.Kind === 'Decide' || st.Kind === 'Verify') {
+                var errPort = addPort(FLOW_NODE_W, FLOW_NODE_H / 2, 'flow-port-error');
+                errPort.addEventListener('pointerdown', function (ev) {
+                    ev.stopPropagation(); ev.preventDefault();
+                    startConnect('err', FLOW_NODE_W, FLOW_NODE_H / 2);
+                });
+            }
+
             var dragged = false;
             g.addEventListener('pointerdown', function (ev) {
                 dragged = false;

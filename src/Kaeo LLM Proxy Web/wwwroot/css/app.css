@@ -859,6 +859,18 @@ body.dashboard #alert-bar { flex: none; }
 .flow-step-wrap { border-radius: 6px; }
 .flow-step-wrap.selected .flow-step { border-color: var(--accent, #0f6cbd); box-shadow: 0 0 0 1px var(--accent, #0f6cbd); }
 .flow-node.selected rect { stroke: var(--accent, #0f6cbd); stroke-width: 2.5; }
+.flow-field { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
+.flow-field > span { font-size: 12px; font-weight: 600; color: var(--fg-muted, #555); }
+.flow-port { fill: var(--bg, #fff); stroke: #555; stroke-width: 1.5; cursor: crosshair; }
+.flow-port-exit:hover, .flow-port-error:hover { fill: var(--accent, #0f6cbd); stroke: var(--accent, #0f6cbd); }
+.flow-port-error { stroke: #d33; }
+.flow-edge-hit { stroke: transparent; stroke-width: 12; fill: none; cursor: pointer; }
+.flow-edge-temp { stroke-dasharray: 4 3; }
+.flow-edge.err { stroke: #d33; }
+.flow-step-head { flex-wrap: wrap; }
+.flow-step-head select { max-width: 150px; min-width: 90px; }
+.flow-step-head input[type='text'] { min-width: 70px; flex: 1; }
+.flow-step-body { min-width: 0; }
 .flow-canvas-host svg { display: block; }
 .flow-node { cursor: grab; }
 .flow-node.dragging { cursor: grabbing; }

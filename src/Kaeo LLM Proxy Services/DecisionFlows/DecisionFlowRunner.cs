@@ -84,8 +84,10 @@ internal sealed class DecisionFlowRunner
 
         try
         {
-        foreach (FlowStep step in flow.Steps.Where(s => s.Enabled))
+        List<FlowStep> order = ResolveOrder(flow.Steps);
+        for (int si = 0; si < order.Count; si++)
         {
+            FlowStep step = order[si];
             switch (step.Kind)
             {
                 case FlowStepKind.CodeSearch:
@@ -170,6 +172,16 @@ internal sealed class DecisionFlowRunner
                             draft = await GenerateAsync(target, req, chunks, RetryFixInstructions(step, attempts, draft), ct);
                             trace.Append($"retry{attempts}={retrySlot}; ");
                         }
+                        if (attempts == 0 && step.ErrorTargetId is string errorTarget)
+                        {
+                            // Visual error exit: jump straight to the linked step instead of stopping.
+                            int targetIdx = order.FindIndex(s => s.Id == errorTarget);
+                            if (targetIdx > si)
+                            {
+                                si = targetIdx - 1;
+                                trace.Append($"error-jump→{errorTarget}; ");
+                            }
+                        }
                         if (attempts == 0 && step.OnFail == FlowStepFailAction.Stop
                             && _settings.DecisionVerificationAction == DecisionVerificationAction.WarnBanner && req.Stream)
                         {
@@ -250,6 +262,40 @@ internal sealed class DecisionFlowRunner
         if (title is not null && body.Length > 0)
             chunks.Add(new Chunk(title, body.ToString().Trim(), score));
         return chunks;
+    }
+
+    /// <summary>
+    /// Execution order: when any enabled step declares an explicit <see cref="FlowStep.Next"/>
+    /// successor, follow the graph from the step nothing points at; otherwise (the common case)
+    /// the flat enabled-list order. Steps the chain never reaches still run, appended in list
+    /// order, so a half-wired graph degrades instead of dropping work.
+    /// </summary>
+    internal static List<FlowStep> ResolveOrder(List<FlowStep> steps)
+    {
+        List<FlowStep> enabled = [.. steps.Where(s => s.Enabled)];
+        if (enabled.Count == 0 || enabled.All(s => string.IsNullOrWhiteSpace(s.Next)))
+            return enabled;
+
+        Dictionary<string, FlowStep> byId = enabled
+            .Where(s => !string.IsNullOrEmpty(s.Id))
+            .GroupBy(s => s.Id!)
+            .ToDictionary(g => g.Key, g => g.First());
+        HashSet<string> pointed = [.. enabled
+            .Where(s => !string.IsNullOrWhiteSpace(s.Next))
+            .Select(s => s.Next!)];
+        FlowStep head = enabled.FirstOrDefault(s => string.IsNullOrEmpty(s.Id) || !pointed.Contains(s.Id)) ?? enabled[0];
+
+        List<FlowStep> order = [];
+        HashSet<FlowStep> seen = [];
+        for (FlowStep? cur = head; cur is not null && seen.Add(cur);)
+        {
+            order.Add(cur);
+            cur = !string.IsNullOrWhiteSpace(cur.Next) && byId.TryGetValue(cur.Next, out FlowStep? next) ? next : null;
+        }
+        foreach (FlowStep orphan in enabled)
+            if (!seen.Contains(orphan))
+                order.Add(orphan);
+        return order;
     }
 
     // ── Verdict calls (Gate 2 / Check A / Gate 4 / Check B) ──────────────────
