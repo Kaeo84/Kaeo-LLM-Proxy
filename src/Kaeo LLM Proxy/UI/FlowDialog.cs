@@ -149,7 +149,7 @@ internal sealed class FlowDialog : Form
         combo.SelectedIndex = 0;
         for (int i = 1; i < combo.Items.Count; i++)
         {
-            if (((ModelOption)combo.Items[i]).Id == selectedId)
+            if (combo.Items[i] is ModelOption option && option.Id == selectedId)
             {
                 combo.SelectedIndex = i;
                 break;

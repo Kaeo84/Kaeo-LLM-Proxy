@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 namespace Kaeo.LlmProxy.Core.Models;
 
 /// <summary>The kind of work a single flow step performs.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
 public enum FlowStepKind
 {
     /// <summary>Stage 1a: hybrid code search against the registered <c>ICodeContextProvider</c>.</summary>
@@ -23,6 +24,7 @@ public enum FlowStepKind
 }
 
 /// <summary>What a step does when its gate fails or its upstream errors.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
 public enum FlowStepFailAction
 {
     /// <summary>Stop the flow and keep whatever has been produced so far.</summary>

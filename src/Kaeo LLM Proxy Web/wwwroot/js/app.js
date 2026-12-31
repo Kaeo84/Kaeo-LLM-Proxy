@@ -1908,7 +1908,7 @@
         });
 
         var $body = $('<div class="flow-editor">')
-            .append($('<p class="muted">').text('Steps run top to bottom. Verdict steps call the global decision model; code search calls the Code Vector Store MCP tool. Retries re-run the step up to its limit before the on-fail action applies.'))
+            .append($('<p class="muted">').text('Steps run top to bottom. Verdict steps call the global decision model; code search calls the Code Vector Store MCP tool. Retries re-run the step up to its limit before the on-fail action applies. The flow name labels this graph in the list and in the model editor\'s flow picker; the fast model is the default generation slot and the strong model is the escalation slot used by on-fail Escalate and verification retries.'))
             .append($('<div class="flow-models">')
                 .append($('<label>Flow name').append($name))
                 .append($('<label>Fast model').append($fast))
