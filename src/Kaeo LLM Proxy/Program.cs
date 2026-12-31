@@ -93,6 +93,9 @@ internal static class Program
         // re-launch above), so 0.0.0.0 can be tested from another machine.
         if (!settings.RunAsAdministrator || !IsRunningAsAdministrator())
             settings.ListenAddress = "localhost";
+        Log.Information("Kaeo LLM Proxy starting in DEBUG configuration.");
+#else
+        Log.Information("Kaeo LLM Proxy starting in RELEASE configuration.");
 #endif
 
         // Load mappings and credentials early so we can resolve the passphrase and decrypt
