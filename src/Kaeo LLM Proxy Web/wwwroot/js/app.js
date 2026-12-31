@@ -1615,9 +1615,26 @@
         ].join(' \u0001 ').toLowerCase();
     }
 
+    // The dashboard serializer emits camelCase while UI code reads mapping fields in PascalCase;
+    // bridge the two at the cache boundary instead of aliasing at every read site.
+    function adaptMapping(m) {
+        if (!m) return m;
+        var aliases = {
+            OllamaName: 'ollamaName', LlamaCppName: 'llamaCppName', ProxyName: 'proxyName',
+            UpstreamUrl: 'upstreamUrl', ModelName: 'modelName', FlowId: 'flowId',
+            InstructionSetName: 'instructionSetName', Enabled: 'enabled', Hidden: 'hidden',
+            AutoManaged: 'autoManaged'
+        };
+        for (var pascal in aliases) {
+            var camel = aliases[pascal];
+            if (m[pascal] === undefined && m[camel] !== undefined) m[pascal] = m[camel];
+        }
+        return m;
+    }
+
     function loadMappings() {
         api('GET', '/api/mappings').then(function (list) {
-            mappingCache = list || [];
+            mappingCache = (list || []).map(adaptMapping);
             if (!findMapping(selectedMappingId)) selectedMappingId = null;
             renderMappingRows();
         });
@@ -1870,14 +1887,15 @@
     function renderFlows() {
         var $tbody = $('#flow-table tbody').empty();
         flowCache.forEach(function (f) {
-            var def = f.Definition || {};
+            // The dashboard serializer is camelCase, so the wire fields are name/definition/…
+            var def = f.definition || {};
             var $row = $('<tr>').toggleClass('selected', f.id === selectedFlowId)
                 .on('click', function () { selectedFlowId = f.id; renderFlows(); });
             $row.append($('<td>').append($('<input type="radio" name="flow-select">').prop('checked', f.id === selectedFlowId)));
-            $row.append($('<td>').text(f.Name));
-            $row.append($('<td>').text(def.Steps ? def.Steps.length : 0));
-            $row.append($('<td>').text(def.FastModelId ? (findMapping(def.FastModelId) || {}).OllamaName || def.FastModelId : '—'));
-            $row.append($('<td>').text(def.StrongModelId ? (findMapping(def.StrongModelId) || {}).OllamaName || def.StrongModelId : '—'));
+            $row.append($('<td>').text(f.name));
+            $row.append($('<td>').text(def.steps ? def.steps.length : 0));
+            $row.append($('<td>').text(def.fastModelId ? (findMapping(def.fastModelId) || {}).OllamaName || def.fastModelId : '—'));
+            $row.append($('<td>').text(def.strongModelId ? (findMapping(def.strongModelId) || {}).OllamaName || def.strongModelId : '—'));
             $tbody.append($row);
         });
         var has = selectedFlowId != null;
@@ -1885,11 +1903,11 @@
     }
 
     function openFlowEditor(existing) {
-        var flow = existing && existing.Definition
-            ? JSON.parse(JSON.stringify(existing.Definition))
+        var flow = existing && existing.definition
+            ? JSON.parse(JSON.stringify(existing.definition))
             : { FastModelId: null, StrongModelId: null, Steps: [] };
         if (!flow.Steps) flow.Steps = [];
-        var $name = $('<input type="text">').val(existing ? existing.Name : '');
+        var $name = $('<input type="text">').val(existing ? existing.name : '');
         var $fast = flowModelOptions(flow.FastModelId).on('change', function () { flow.FastModelId = this.value === '' ? null : Number(this.value); });
         var $strong = flowModelOptions(flow.StrongModelId).on('change', function () { flow.StrongModelId = this.value === '' ? null : Number(this.value); });
         var selectedStepId = null;
@@ -2020,7 +2038,7 @@
             } });
         }
         actions.push({ label: 'Close' });
-        openModal(existing ? 'Edit flow — ' + existing.Name : 'New flow', $body, actions, true);
+        openModal(existing ? 'Edit flow — ' + existing.name : 'New flow', $body, actions, true);
     }
 
     // ── Flow canvas: graph view + lightweight simulation ─────────────────────
@@ -2414,7 +2432,7 @@
         var $flow = $('<select>');
         function fillFlowOptions() {
             $flow.empty().append($('<option>').val('').text('(none)'));
-            flowCache.forEach(function (f) { $flow.append($('<option>').val(f.id).text(f.Name)); });
+            flowCache.forEach(function (f) { $flow.append($('<option>').val(f.id).text(f.name)); });
             $flow.val(base.flowId == null ? '' : String(base.flowId));
         }
         fillFlowOptions();
