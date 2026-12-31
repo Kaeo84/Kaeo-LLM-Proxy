@@ -82,6 +82,19 @@ public sealed class FlowStep
 
     /// <summary>What happens once the retry budget is exhausted (or immediately when it is 0).</summary>
     public FlowStepFailAction OnFail { get; set; } = FlowStepFailAction.Stop;
+
+    /// <summary>
+    /// Named instruction sets, one per retry attempt: attempt 1 uses entry 0, attempt 2 entry 1, …
+    /// A retry with no entry falls back to the runner's generic fix prompt, so the base instruction
+    /// is never repeated on top of a variation. Names resolve against the stored instruction sets.
+    /// </summary>
+    public List<string> RetryInstructions { get; set; } = [];
+
+    /// <summary>
+    /// Optional model slot ("fast"/"strong") per retry attempt, so a refinement loop can hop to a
+    /// different model on a later try. Empty entries fall back to the step's own slot.
+    /// </summary>
+    public List<string> RetryModelSlots { get; set; } = [];
 }
 
 /// <summary>

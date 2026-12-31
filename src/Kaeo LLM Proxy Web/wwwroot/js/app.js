@@ -1837,6 +1837,19 @@
         FLOW_FAIL_ACTIONS.forEach(function (a) { $fail.append($('<option>').val(a[0]).text(a[1])); });
         $fail.val(step.OnFail || 'Stop').on('change', function () { step.OnFail = this.value; });
         $body.append($('<label>On fail').append($fail));
+        if ((step.MaxRetries || 0) > 0) {
+            $body.append($('<label>Retry instructions (instruction-set names, one per retry; blank = generic fix prompt)')
+                .append($('<input type="text">').val((step.RetryInstructions || []).join(', '))
+                    .on('input', function () {
+                        step.RetryInstructions = String(this.value).split(',').map(function (s) { return s.trim(); }).filter(function (s) { return s; });
+                    })));
+            $body.append($('<label>Retry model slots (fast/strong per retry; blank = step slot)')
+                .append($('<input type="text">').val((step.RetryModelSlots || []).join(', '))
+                    .on('input', function () {
+                        step.RetryModelSlots = String(this.value).split(',').map(function (s) { return s.trim().toLowerCase(); })
+                            .filter(function (s) { return s === 'fast' || s === 'strong'; });
+                    })));
+        }
         $card.append($body);
         return $card;
     }
@@ -4316,7 +4329,8 @@
                 { path: 'enableDecisionFlows', label: 'Enable decision flows', type: 'bool', hint: 'Master switch. Off, flow mappings stream straight from their fast model with no gates — the proxy behaves exactly as before flows existed.' },
                 { path: 'decisionModelName', label: 'Decision model', type: 'models', hint: 'Small deterministic model used for every verdict call (route, sufficiency, quality audit): max_tokens=1, temperature=0. (none) fails every gate open.' },
                 { path: 'decisionRerankThreshold', label: 'Rerank threshold', type: 'number', hint: '0–1. Chunks scoring below this are dropped; zero survivors means no RAG injection. Default 0.45.' },
-                { path: 'decisionVerificationAction', label: 'On verification FAIL', type: 'select', options: ['SilentRetry', 'WarnBanner', 'Off'], hint: 'What a flow does when the quality-audit gate fails: second pass on the strong model, a warning banner in the stream, or leave the draft as final.' }
+                { path: 'decisionVerificationAction', label: 'On verification FAIL', type: 'select', options: ['SilentRetry', 'WarnBanner', 'Off'], hint: 'What a flow does when the quality-audit gate fails: second pass on the strong model, a warning banner in the stream, or leave the draft as final.' },
+                { path: 'decisionFlowMaxTotalRetries', label: 'Max total retries', type: 'number', hint: 'Hard cap on refinement retries across the whole flow run. Per-step retry limits bound each loop; this bounds the graph so a chain of failing gates can never refine forever. Default 3.' }
             ]
         },
         {

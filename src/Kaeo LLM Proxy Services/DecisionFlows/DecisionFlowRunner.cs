@@ -48,6 +48,10 @@ internal sealed class DecisionFlowRunner
 
     internal sealed record Chunk(string Title, string Content, double Score);
 
+    // Guards ClientStream: the keep-alive ticker and the frame writer both write, and Stream is
+    // not thread-safe, so every write goes through this lock.
+    private readonly object _writeLock = new();
+
     internal async Task<FlowResult> RunAsync(FlowRequest req, CancellationToken ct)
     {
         FlowDefinition flow = req.Flow;
@@ -63,6 +67,23 @@ internal sealed class DecisionFlowRunner
         ModelMapping? strong = flow.StrongModelId is > 0 ? Resolve(flow.StrongModelId, "strong") : fast;
         ModelMapping? decision = _settings.DecisionModelId is > 0 ? _settings.FindModelMappingById(_settings.DecisionModelId.Value) : null;
 
+        // Global refinement budget: per-step MaxRetries bounds each loop, this bounds the whole
+        // graph so a chain of failing gates can never refine forever.
+        int totalRetries = 0;
+
+        // SSE keep-alive: verdict calls and retries can run for seconds with no client bytes, so a
+        // comment frame ticks out at the configured interval for as long as the flow runs.
+        CancellationTokenSource? keepAliveCts = null;
+        Task? keepAlive = null;
+        if (req.Stream && req.ClientStream is not null)
+        {
+            keepAliveCts = new CancellationTokenSource();
+            int interval = _settings.SseKeepAliveIntervalSeconds > 0 ? _settings.SseKeepAliveIntervalSeconds : 15;
+            keepAlive = KeepAliveAsync(req.ClientStream, interval, keepAliveCts.Token);
+        }
+
+        try
+        {
         foreach (FlowStep step in flow.Steps.Where(s => s.Enabled))
         {
             switch (step.Kind)
@@ -117,15 +138,21 @@ internal sealed class DecisionFlowRunner
                     if (verdict is not null && verdict.Contains("FAIL", StringComparison.Ordinal))
                     {
                         int attempts = 0;
-                        while (attempts < step.MaxRetries)
+                        while (attempts < step.MaxRetries && totalRetries < _settings.DecisionFlowMaxTotalRetries)
                         {
                             attempts++;
-                            ModelMapping? target = (step.OnFail == FlowStepFailAction.Escalate ? strong : fast) ?? strong ?? fast;
+                            totalRetries++;
+                            string retrySlot = attempts - 1 < step.RetryModelSlots.Count
+                                && !string.IsNullOrWhiteSpace(step.RetryModelSlots[attempts - 1])
+                                    ? step.RetryModelSlots[attempts - 1]
+                                    : slot;
+                            ModelMapping? target = (step.OnFail == FlowStepFailAction.Escalate || retrySlot == "strong"
+                                ? strong
+                                : fast) ?? strong ?? fast;
                             if (target is null)
                                 break;
-                            draft = await GenerateAsync(target, req, chunks,
-                                $"The previous answer was flagged as possibly incomplete or wrong. Fix missing implementations, invented APIs, and unclosed blocks. Previous draft:\n{draft}", ct);
-                            trace.Append($"retry{attempts}={slot}; ");
+                            draft = await GenerateAsync(target, req, chunks, RetryFixInstructions(step, attempts, draft), ct);
+                            trace.Append($"retry{attempts}={retrySlot}; ");
                         }
                         if (attempts == 0 && step.OnFail == FlowStepFailAction.Stop
                             && _settings.DecisionVerificationAction == DecisionVerificationAction.WarnBanner && req.Stream)
@@ -136,6 +163,17 @@ internal sealed class DecisionFlowRunner
                     break;
                 }
             }
+        }
+
+        }
+        finally
+        {
+            keepAliveCts?.Cancel();
+            if (keepAlive is not null)
+            {
+                try { await keepAlive; } catch (Exception) { /* the stream may already be closed */ }
+            }
+            keepAliveCts?.Dispose();
         }
 
         FlowResult result = new() { Trace = trace.ToString() };
@@ -260,6 +298,51 @@ internal sealed class DecisionFlowRunner
 
     // ── Generation ────────────────────────────────────────────────────────────
 
+    /// <summary>
+    /// The fix prompt for one retry attempt: the generic repair text plus, when the step declares a
+    /// named instruction set for this attempt, that set's instructions. Each retry therefore carries
+    /// its own variation instead of repeating the same prompt, and an attempt without an entry keeps
+    /// the generic text.
+    /// </summary>
+    private string RetryFixInstructions(FlowStep step, int attempt, string? draft)
+    {
+        string baseText =
+            $"The previous answer was flagged as possibly incomplete or wrong. Fix missing implementations, invented APIs, and unclosed blocks. Previous draft:\n{draft}";
+        if (attempt - 1 < step.RetryInstructions.Count)
+        {
+            string? name = step.RetryInstructions[attempt - 1];
+            InstructionSet? set = string.IsNullOrWhiteSpace(name)
+                ? null
+                : _settings.InstructionSets.FirstOrDefault(i => string.Equals(i.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (set is not null && !string.IsNullOrWhiteSpace(set.Instructions))
+                return baseText + "\n\n" + set.Instructions;
+        }
+        return baseText;
+    }
+
+    /// <summary>Writes SSE comment frames at a fixed interval until cancelled, so silent phases
+    /// (verdict calls, retries) never leave the client stream idle.</summary>
+    private async Task KeepAliveAsync(Stream stream, int intervalSeconds, CancellationToken ct)
+    {
+        byte[] frame = ": keep-alive\n\n"u8.ToArray();
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(intervalSeconds), ct);
+                lock (_writeLock)
+                {
+                    stream.WriteAsync(frame, ct).GetAwaiter().GetResult();
+                    stream.FlushAsync(ct).GetAwaiter().GetResult();
+                }
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException or IOException)
+        {
+            // The flow ended or the client hung up; either way the ticker is done.
+        }
+    }
+
     private async Task<string?> GenerateAsync(ModelMapping target, FlowRequest req, List<Chunk> chunks, string? fixInstructions, CancellationToken ct)
     {
         JsonArray messages = [.. req.Messages];
@@ -357,13 +440,16 @@ internal sealed class DecisionFlowRunner
         WriteRaw(req, frame);
     }
 
-    private static void WriteRaw(FlowRequest req, string text)
+    private void WriteRaw(FlowRequest req, string text)
     {
         if (req.ClientStream is null)
             return;
         byte[] bytes = Encoding.UTF8.GetBytes(text);
-        req.ClientStream.Write(bytes, 0, bytes.Length);
-        req.ClientStream.Flush();
+        lock (_writeLock)
+        {
+            req.ClientStream.Write(bytes, 0, bytes.Length);
+            req.ClientStream.Flush();
+        }
     }
 
     private void ApplyApiKey(HttpRequestMessage request, ModelMapping mapping)

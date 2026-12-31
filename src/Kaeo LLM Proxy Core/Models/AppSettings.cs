@@ -1600,6 +1600,13 @@ internal sealed class AppSettings
     public double DecisionRerankThreshold { get; set; } = 0.45;
 
     /// <summary>
+    /// Hard cap on refinement retries across the whole flow run. Per-step MaxRetries bounds each
+    /// loop; this cap bounds the graph so a chain of failing gates can never refine forever —
+    /// once spent, later steps run their on-fail action without extra attempts. Default 3.
+    /// </summary>
+    public int DecisionFlowMaxTotalRetries { get; set; } = 3;
+
+    /// <summary>
     /// What happens when Gate 4 returns FAIL. SilentRetry runs a second pass on the flow's strong
     /// model; WarnBanner appends a verification warning into the stream; Off leaves the draft as
     /// the final answer. Default SilentRetry.

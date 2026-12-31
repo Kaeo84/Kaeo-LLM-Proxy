@@ -281,6 +281,22 @@ internal sealed class FlowDialog : Form
         grid.Controls.Add(new Label { Text = "On fail", AutoSize = true, Margin = new Padding(8, 4, 4, 0) }, 2, row);
         grid.Controls.Add(onFail, 3, row);
 
+        if (step.MaxRetries > 0)
+        {
+            row++;
+            TextBox retryInstructions = new() { Text = string.Join(", ", step.RetryInstructions), Width = 220 };
+            retryInstructions.TextChanged += (_, _) => step.RetryInstructions =
+                retryInstructions.Text.Split(',').Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
+            grid.Controls.Add(new Label { Text = "Retry instructions (names, one per retry)", AutoSize = true, Margin = new Padding(0, 4, 4, 0) }, 0, row);
+            grid.Controls.Add(retryInstructions, 1, row);
+
+            TextBox retrySlots = new() { Text = string.Join(", ", step.RetryModelSlots), Width = 140 };
+            retrySlots.TextChanged += (_, _) => step.RetryModelSlots =
+                retrySlots.Text.Split(',').Select(s => s.Trim().ToLowerInvariant()).Where(s => s is "fast" or "strong").ToList();
+            grid.Controls.Add(new Label { Text = "Retry model slots", AutoSize = true, Margin = new Padding(8, 4, 4, 0) }, 2, row);
+            grid.Controls.Add(retrySlots, 3, row);
+        }
+
         card.Controls.Add(grid);
         return card;
     }
