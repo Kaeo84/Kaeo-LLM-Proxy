@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Kaeo.LlmProxy.Core.Models;
 using Kaeo.LlmProxy.Infrastructure;
 using Kaeo.LlmProxy.Services.DecisionFlows;
@@ -132,5 +133,109 @@ public class DecisionFlowTests
     {
         Assert.NotEqual(DecisionFlowRunner.PresetPrompt("route"), DecisionFlowRunner.PresetPrompt("verify"));
         Assert.Equal(string.Empty, DecisionFlowRunner.PresetPrompt("nonsense"));
+    }
+
+    // ── Fail-closed routing: a Decide step must never silently guess a model ──
+
+    private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(responder(request));
+    }
+
+    private static DecisionFlowRunner RunnerWith(AppSettings settings, Func<HttpRequestMessage, HttpResponseMessage>? responder = null) =>
+        new(settings,
+            responder is null ? new HttpClient() : new HttpClient(new StubHandler(responder)),
+            (_, _, _) => Task.FromResult(new List<DecisionFlowRunner.Chunk>()));
+
+    private static AppSettings FlowSettings(params ModelMapping[] mappings)
+    {
+        AppSettings settings = new();
+        settings.ModelMappings.AddRange(mappings);
+        return settings;
+    }
+
+    private static ModelMapping Mapping(int id, string name) => new()
+    {
+        Id = id,
+        ProxyName = name,
+        ModelName = name,
+        UpstreamUrl = "http://127.0.0.1:9",
+    };
+
+    private static DecisionFlowRunner.FlowRequest Request(FlowDefinition flow) => new()
+    {
+        Flow = flow,
+        Messages = [new JsonObject { ["role"] = "user", ["content"] = "refactor the parser" }],
+    };
+
+    private static FlowDefinition FlowWith(params FlowStep[] steps) => new()
+    {
+        FastModelId = 1,
+        StrongModelId = 2,
+        Steps = [.. steps],
+    };
+
+    [Fact]
+    public async Task DecideWithoutDecisionModelErrorsTheRequest()
+    {
+        AppSettings settings = FlowSettings(Mapping(1, "fast"), Mapping(2, "strong"));
+        DecisionFlowRunner runner = RunnerWith(settings);
+
+        InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => runner.RunAsync(Request(FlowWith(new FlowStep { Kind = FlowStepKind.Decide })), CancellationToken.None));
+
+        Assert.Contains("no decision model", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task DecideWithFailingVerdictCallErrorsTheRequest()
+    {
+        AppSettings settings = FlowSettings(Mapping(1, "fast"), Mapping(2, "strong"));
+        settings.DecisionModelId = 2;
+        DecisionFlowRunner runner = RunnerWith(settings, _ => new HttpResponseMessage(System.Net.HttpStatusCode.BadGateway));
+
+        InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => runner.RunAsync(Request(FlowWith(new FlowStep { Kind = FlowStepKind.Decide })), CancellationToken.None));
+
+        Assert.Contains("verdict call failed", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task DecideWithUnrecognizedVerdictTokenErrorsTheRequest()
+    {
+        AppSettings settings = FlowSettings(Mapping(1, "fast"), Mapping(2, "strong"));
+        settings.DecisionModelId = 2;
+        DecisionFlowRunner runner = RunnerWith(settings, _ => new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"choices":[{"message":{"content":"MAYBE"}}]}"""),
+        });
+
+        InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => runner.RunAsync(Request(FlowWith(new FlowStep { Kind = FlowStepKind.Decide })), CancellationToken.None));
+
+        Assert.Contains("unrecognized verdict", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task StrongRouteWithoutStrongModelErrorsTheRequest()
+    {
+        AppSettings settings = FlowSettings(Mapping(1, "fast"), Mapping(2, "strong"));
+        settings.DecisionModelId = 2;
+        settings.ModelMappings.RemoveAll(m => m.Id == 2 && m.ProxyName == "strong");
+        DecisionFlowRunner runner = RunnerWith(settings, _ => new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"choices":[{"message":{"content":"ROUTE_STRONG"}}]}"""),
+        });
+        // Re-add the decision mapping under a different id so the verdict call still resolves.
+        settings.ModelMappings.Add(Mapping(3, "decider"));
+        settings.DecisionModelId = 3;
+
+        InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => runner.RunAsync(Request(FlowWith(
+                new FlowStep { Kind = FlowStepKind.Decide },
+                new FlowStep { Kind = FlowStepKind.Generate })), CancellationToken.None));
+
+        Assert.Contains("no strong model", error.Message, StringComparison.OrdinalIgnoreCase);
     }
 }

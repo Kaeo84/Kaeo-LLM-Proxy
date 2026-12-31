@@ -846,6 +846,22 @@ body.dashboard #alert-bar { flex: none; }
 .flow-step-body label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
 .flow-step-body textarea { min-width: 260px; }
 .flow-add { display: flex; gap: 8px; }
+.flow-view-toggle { display: flex; gap: 4px; }
+.flow-view-toggle button.active { background: var(--accent, #0f6cbd); color: #fff; }
+.flow-canvas-host { border: 1px solid var(--border); border-radius: 6px; background: var(--bg-inset); overflow: auto; max-height: 60vh; }
+.flow-canvas-host svg { display: block; }
+.flow-node { cursor: grab; }
+.flow-node.dragging { cursor: grabbing; }
+.flow-node rect { stroke-width: 1.5; rx: 8; }
+.flow-node text { pointer-events: none; font-family: inherit; }
+.flow-node .flow-node-title { font-size: 12px; font-weight: 600; fill: var(--fg, #1e1e1e); }
+.flow-node .flow-node-meta { font-size: 10px; fill: var(--fg-muted, #666); }
+.flow-edge { stroke: var(--fg-muted, #888); stroke-width: 1.5; fill: none; }
+.flow-edge-label { font-size: 10px; fill: var(--fg-muted, #666); }
+.flow-node.sim-current rect { stroke: var(--accent, #0f6cbd); stroke-width: 3; }
+.flow-node.sim-done rect { opacity: 0.55; }
+.flow-sim-log { font-family: Consolas, monospace; font-size: 12px; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 4px; padding: 8px; min-height: 120px; max-height: 220px; overflow: auto; white-space: pre-wrap; }
+.flow-sim-controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .usage-day-row { cursor: pointer; }
 .usage-day-row:hover { background: var(--row-hover); }
 .usage-caret { width: 22px; color: var(--fg-muted); }

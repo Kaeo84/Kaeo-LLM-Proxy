@@ -1920,14 +1920,35 @@
             renderSteps();
         });
 
+        var $canvasHost = $('<div class="flow-canvas-host">').hide();
+        var $addRow = $('<div class="flow-add">').append($addKind).append($add);
+        var $btnList = $('<button type="button" class="active">').text('Steps');
+        var $btnCanvas = $('<button type="button">').text('Canvas');
+        var $btnSim = $('<button type="button">').text('Simulate').on('click', function () { openFlowSimulation(flow); });
+        function refreshCanvas() { renderFlowCanvas(flow, $canvasHost, editStep, flowSimIndex); }
+        flowCanvasRefresh = refreshCanvas;
+        function editStep(st) {
+            openModal('Edit step', flowStepCard(st, 1, function () { }, function () { }, function () { }), [{ label: 'Done' }], true);
+        }
+        $btnList.on('click', function () {
+            $btnList.addClass('active'); $btnCanvas.removeClass('active');
+            $steps.add($addRow).show(); $canvasHost.hide();
+        });
+        $btnCanvas.on('click', function () {
+            $btnCanvas.addClass('active'); $btnList.removeClass('active');
+            $steps.add($addRow).hide(); $canvasHost.show(); refreshCanvas();
+        });
+
         var $body = $('<div class="flow-editor">')
-            .append($('<p class="muted">').text('Steps run top to bottom. Verdict steps call the global decision model; code search calls the Code Vector Store MCP tool. Retries re-run the step up to its limit before the on-fail action applies. The flow name labels this graph in the list and in the model editor\'s flow picker; the fast model is the default generation slot and the strong model is the escalation slot used by on-fail Escalate and verification retries.'))
+            .append($('<p class="muted">').text('Steps run top to bottom. Verdict steps call the global decision model; code search calls the Code Vector Store MCP tool. Retries re-run the step up to its limit before the on-fail action applies. The flow name labels this graph in the list and in the model editor\'s flow picker; the fast model is the default generation slot and the strong model is the escalation slot used by on-fail Escalate and verification retries. Canvas shows the same graph with loop counters and exits; Simulate walks it without calling any model.'))
             .append($('<div class="flow-models">')
                 .append($('<label>Flow name').append($name))
                 .append($('<label>Fast model').append($fast))
                 .append($('<label>Strong model').append($strong)))
+            .append($('<div class="flow-view-toggle">').append($btnList).append($btnCanvas).append($btnSim))
             .append($steps)
-            .append($('<div class="flow-add">').append($addKind).append($add));
+            .append($canvasHost)
+            .append($addRow);
 
         var actions = [{ label: 'Save', cls: 'primary', onClick: function () {
             var payload = { Name: $name.val().trim(), Definition: flow };
@@ -1952,6 +1973,174 @@
         }
         actions.push({ label: 'Close' });
         openModal(existing ? 'Edit flow — ' + existing.Name : 'New flow', $body, actions, true);
+    }
+
+    // ── Flow canvas: graph view + lightweight simulation ─────────────────────
+    // The canvas renders the same step list as an SVG graph: one node per step, arrows for the
+    // execution order, and a curved loop edge with the retry counter wherever a step declares a
+    // retry budget. Nodes drag freely; a click opens that step's editor. Simulate walks the graph
+    // in the browser without touching any model — verdict steps pause for your input and the loop
+    // counters follow the runner's rules (per-step limit AND the global cap).
+    var FLOW_NODE_W = 230, FLOW_NODE_H = 58, FLOW_NODE_GAP = 46, FLOW_SIM_GLOBAL_CAP_DEFAULT = 3;
+    var FLOW_KIND_FILL = { CodeSearch: '#dbeafe', Rerank: '#ede9fe', Decide: '#fef3c7', Generate: '#dcfce7', Verify: '#ffe4e6' };
+    var flowSimIndex = -1;
+    var flowCanvasRefresh = null;
+
+    function flowNodeMeta(st) {
+        var parts = [];
+        if (st.Kind === 'CodeSearch') parts.push('topK ' + (st.TopK || 30));
+        if (st.Kind === 'Rerank') parts.push('score ≥ ' + (st.Threshold != null ? st.Threshold : 0.45));
+        if (st.Kind === 'Decide' || st.Kind === 'Verify') parts.push(st.Preset || 'route');
+        if (st.Kind === 'Generate') parts.push(st.ModelSlot === 'strong' ? 'strong slot' : 'fast slot');
+        if ((st.MaxRetries || 0) > 0) parts.push('↻≤' + st.MaxRetries + ' ' + (st.OnFail || 'Stop'));
+        return parts.join(' · ');
+    }
+
+    function renderFlowCanvas(flow, host, onEdit, simIndex) {
+        host.empty();
+        var steps = flow.Steps || [];
+        if (!steps.length) {
+            host.append($('<p class="muted" style="padding:12px">').text('No steps yet — add some in the Steps view.'));
+            return;
+        }
+        var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('width', '660');
+        svg.setAttribute('height', String(40 + steps.length * (FLOW_NODE_H + FLOW_NODE_GAP)));
+        var defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+        defs.innerHTML = '<marker id="flow-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="context-stroke"/></marker>';
+        svg.appendChild(defs);
+
+        function pos(i) {
+            var st = steps[i];
+            return { x: 40 + (st.__x || 0), y: 24 + i * (FLOW_NODE_H + FLOW_NODE_GAP) + (st.__y || 0) };
+        }
+        function el(name, attrs, text) {
+            var n = document.createElementNS('http://www.w3.org/2000/svg', name);
+            for (var k in attrs) n.setAttribute(k, attrs[k]);
+            if (text != null) n.textContent = text;
+            return n;
+        }
+
+        // Edges first so nodes paint on top.
+        for (var i = 0; i < steps.length - 1; i++) {
+            var a = pos(i), b = pos(i + 1);
+            svg.appendChild(el('line', {
+                x1: a.x + FLOW_NODE_W / 2, y1: a.y + FLOW_NODE_H,
+                x2: b.x + FLOW_NODE_W / 2, y2: b.y - 2,
+                'class': 'flow-edge', 'marker-end': 'url(#flow-arrow)',
+                opacity: steps[i].Enabled === false || steps[i + 1].Enabled === false ? 0.35 : 1
+            }));
+        }
+        // Loop edges: one per step with a retry budget, curving out the right side and back into
+        // the node top, labelled with the counter limit.
+        steps.forEach(function (st, idx) {
+            if ((st.MaxRetries || 0) <= 0) return;
+            var p = pos(idx);
+            var x = p.x + FLOW_NODE_W, y = p.y;
+            svg.appendChild(el('path', {
+                d: 'M ' + x + ' ' + (y + FLOW_NODE_H / 2) +
+                   ' C ' + (x + 52) + ' ' + (y + FLOW_NODE_H / 2) + ', ' + (x + 52) + ' ' + (y - 20) + ', ' + (x + FLOW_NODE_W / 2) + ' ' + (y - 20) +
+                   ' L ' + (x + FLOW_NODE_W / 2 + 6) + ' ' + (y - 20),
+                'class': 'flow-edge', 'marker-end': 'url(#flow-arrow)', 'stroke-dasharray': '4 3'
+            }));
+            svg.appendChild(el('text', { x: x + 8, y: y - 26, 'class': 'flow-edge-label' },
+                '↻ retry ≤' + st.MaxRetries + (st.OnFail && st.OnFail !== 'Stop' ? ' then ' + st.OnFail : ' then stop')));
+        });
+
+        steps.forEach(function (st, idx) {
+            var p = pos(idx);
+            var g = el('g', { 'class': 'flow-node' + (simIndex === idx ? ' sim-current' : simIndex > idx ? ' sim-done' : ''), transform: 'translate(' + p.x + ',' + p.y + ')' });
+            g.appendChild(el('rect', { width: FLOW_NODE_W, height: FLOW_NODE_H, rx: 8, fill: FLOW_KIND_FILL[st.Kind] || '#eee', stroke: st.Enabled === false ? '#bbb' : '#555', 'stroke-dasharray': st.Enabled === false ? '4 3' : null, opacity: st.Enabled === false ? 0.55 : 1 }));
+            g.appendChild(el('text', { x: 10, y: 22, 'class': 'flow-node-title' }, (idx + 1) + '. ' + st.Kind + (st.Label ? ' — ' + st.Label : '')));
+            g.appendChild(el('text', { x: 10, y: 42, 'class': 'flow-node-meta' }, flowNodeMeta(st)));
+            var dragged = false;
+            g.addEventListener('pointerdown', function (ev) {
+                dragged = false;
+                var sx = ev.clientX, sy = ev.clientY, ox = st.__x || 0, oy = st.__y || 0;
+                g.classList.add('dragging');
+                function move(e2) {
+                    st.__x = ox + (e2.clientX - sx); st.__y = oy + (e2.clientY - sy);
+                    dragged = true;
+                    g.setAttribute('transform', 'translate(' + (40 + st.__x) + ',' + (24 + idx * (FLOW_NODE_H + FLOW_NODE_GAP) + st.__y) + ')');
+                }
+                function up() {
+                    window.removeEventListener('pointermove', move);
+                    window.removeEventListener('pointerup', up);
+                    g.classList.remove('dragging');
+                    if (dragged) renderFlowCanvas(flow, host, onEdit, simIndex);
+                    else if (onEdit) onEdit(st);
+                }
+                window.addEventListener('pointermove', move);
+                window.addEventListener('pointerup', up);
+                ev.preventDefault();
+            });
+            svg.appendChild(g);
+        });
+        host.append(svg);
+    }
+
+    function openFlowSimulation(flow) {
+        var $log = $('<div class="flow-sim-log">');
+        var $verdict = $('<div class="flow-sim-controls">');
+        var $cap = $('<input type="number" min="0" max="20" style="width:60px">').val(FLOW_SIM_GLOBAL_CAP_DEFAULT);
+        function line(s) { $log.append(document.createTextNode(s + '\n')); $log[0].scrollTop = $log[0].scrollHeight; }
+        function highlight(i) { flowSimIndex = i; if (flowCanvasRefresh) flowCanvasRefresh(); }
+        function ask(buttons, done) {
+            $verdict.empty();
+            buttons.forEach(function (b) {
+                $verdict.append($('<button type="button">').text(b).on('click', function () { $verdict.empty(); done(b); }));
+            });
+        }
+        function run() {
+            $log.empty(); $verdict.empty();
+            var slot = 'fast', chunks = 0, totalRetries = 0;
+            var steps = (flow.Steps || []).filter(function (s) { return s.Enabled !== false; });
+            var i = 0;
+            function next() {
+                if (i >= steps.length) { line('— simulation complete —'); highlight(-1); return; }
+                var st = steps[i];
+                highlight(i);
+                line('▸ ' + (i + 1) + '. ' + st.Kind + (st.Label ? ' (' + st.Label + ')' : ''));
+                if (st.Kind === 'CodeSearch') { chunks = st.TopK || 30; line('   search=' + chunks + ';'); i++; next(); }
+                else if (st.Kind === 'Rerank') { var kept = Math.max(0, Math.round(chunks * 0.6)); line('   gate1=' + kept + '/' + chunks + ';'); chunks = kept; i++; next(); }
+                else if (st.Kind === 'Decide') {
+                    ask(['ROUTE_FAST', 'ROUTE_STRONG'], function (v) {
+                        var strong = v.indexOf('STRONG') >= 0 || v.indexOf('EXPAND') >= 0;
+                        slot = strong ? 'strong' : 'fast';
+                        line('   gate2=' + v + ' → ' + slot + ';'); i++; next();
+                    });
+                }
+                else if (st.Kind === 'Generate') { line('   gen=' + slot + ' (draft buffered);'); i++; next(); }
+                else if (st.Kind === 'Verify') {
+                    ask(['PASS', 'FAIL'], function (v) {
+                        line('   gate3=' + v + ';');
+                        if (v !== 'PASS') {
+                            var attempts = 0;
+                            (function loop() {
+                                var cap = $cap.val() | 0;
+                                if (attempts < (st.MaxRetries || 0) && totalRetries < cap) {
+                                    attempts++; totalRetries++;
+                                    var rs = st.RetryModelSlots && attempts - 1 < st.RetryModelSlots.length ? st.RetryModelSlots[attempts - 1] : slot;
+                                    line('   retry' + attempts + '=' + rs + ' (step counter ' + attempts + '/' + (st.MaxRetries || 0) + ', global ' + totalRetries + '/' + cap + ');');
+                                    setTimeout(loop, 120);
+                                } else { i++; next(); }
+                            })();
+                        } else { i++; next(); }
+                    });
+                }
+                else { i++; next(); }
+            }
+            next();
+        }
+        var $controls = $('<div class="flow-sim-controls">')
+            .append($('<span>').text('Global retry cap:')).append($cap)
+            .append($('<button type="button" class="primary">Restart</button>').on('click', run));
+        openModal('Simulate flow — ' + (flow.Name || 'untitled'),
+            $('<div style="display:flex;flex-direction:column;gap:8px">')
+                .append($('<p class="muted">').text('Walks the graph without calling any model. Verdict steps pause for your input; loop counters follow the runner: per-step limit AND the global cap. The canvas (if open) highlights the path.'))
+                .append($controls).append($log).append($verdict),
+            [{ label: 'Close' }], true);
+        run();
     }
 
     // A focused change to one mapping: the PATCH endpoint overlays only the fields sent, so a

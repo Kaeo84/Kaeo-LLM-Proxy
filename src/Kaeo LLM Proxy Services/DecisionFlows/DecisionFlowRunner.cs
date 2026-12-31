@@ -107,19 +107,31 @@ internal sealed class DecisionFlowRunner
                 }
                 case FlowStepKind.Decide:
                 {
+                    // Routing is fail-closed: a Decide step exists precisely to choose a model, so a
+                    // missing decision model, a dead verdict call, or an unrecognized token all error
+                    // the request instead of silently guessing a slot.
+                    if (decision is null || string.IsNullOrWhiteSpace(decision.UpstreamUrl))
+                        throw new InvalidOperationException(
+                            "The flow has a Decide step but no decision model is configured (Settings → Decision flows → Decision model).");
                     string? verdict = await VerdictAsync(decision, step, BuildDecideUser(req.Messages, chunks), ct);
-                    if (verdict is not null)
-                    {
-                        bool strongRoute = verdict.Contains("STRONG", StringComparison.Ordinal)
-                            || verdict.Contains("EXPAND", StringComparison.Ordinal);
-                        slot = strongRoute ? "strong" : "fast";
-                        trace.Append($"gate2={verdict}; ");
-                    }
+                    if (verdict is null)
+                        throw new InvalidOperationException(
+                            "The flow's Decide step: the decision model verdict call failed; routing is fail-closed, so the request errors instead of guessing a model.");
+                    bool strongRoute = verdict.Contains("STRONG", StringComparison.Ordinal)
+                        || verdict.Contains("EXPAND", StringComparison.Ordinal);
+                    if (!strongRoute && !verdict.Contains("FAST", StringComparison.Ordinal))
+                        throw new InvalidOperationException(
+                            $"The flow's Decide step: the decision model returned an unrecognized verdict '{verdict}'; expected ROUTE_FAST or ROUTE_STRONG.");
+                    slot = strongRoute ? "strong" : "fast";
+                    trace.Append($"gate2={verdict}; ");
                     break;
                 }
                 case FlowStepKind.Generate:
                 {
                     ModelMapping? target = (slot == "strong" ? strong : fast) ?? fast;
+                    if (slot == "strong" && strong is null)
+                        throw new InvalidOperationException(
+                            "The flow routed to the strong slot but the flow has no strong model configured.");
                     if (target is null)
                     {
                         trace.Append("generate=skipped(no-model); ");
@@ -135,7 +147,11 @@ internal sealed class DecisionFlowRunner
                         break;
                     string? verdict = await VerdictAsync(decision, step, BuildVerifyUser(req.Messages, chunks, draft), ct);
                     trace.Append($"gate3={verdict ?? "unknown"}; ");
-                    if (verdict is not null && verdict.Contains("FAIL", StringComparison.Ordinal))
+                    // A bad decision here is handled conservatively: anything that is not an explicit
+                    // PASS counts as FAIL and triggers the retry path, so an ambiguous audit token can
+                    // never wave a draft through.
+                    bool failed = verdict is not null && !verdict.Contains("PASS", StringComparison.Ordinal);
+                    if (failed)
                     {
                         int attempts = 0;
                         while (attempts < step.MaxRetries && totalRetries < _settings.DecisionFlowMaxTotalRetries)
