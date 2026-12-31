@@ -1890,7 +1890,15 @@
             // The dashboard serializer is camelCase, so the wire fields are name/definition/…
             var def = f.definition || {};
             var $row = $('<tr>').toggleClass('selected', f.id === selectedFlowId)
-                .on('click', function () { selectedFlowId = f.id; renderFlows(); });
+                .on('click', function () {
+                    // Toggle selection in place: rebuilding the tbody here would replace the row
+                    // between the two clicks of a double-click, so the browser never fires dblclick.
+                    selectedFlowId = f.id;
+                    $row.addClass('selected').siblings().removeClass('selected');
+                    $row.find('input').prop('checked', true);
+                    $row.siblings().find('input').prop('checked', false);
+                    $('#btn-remove-flow, #btn-duplicate-flow, #btn-edit-flow').prop('disabled', false);
+                });
             $row.append($('<td>').append($('<input type="radio" name="flow-select">').prop('checked', f.id === selectedFlowId)));
             $row.append($('<td>').text(f.name));
             $row.append($('<td>').text(def.steps ? def.steps.length : 0));
