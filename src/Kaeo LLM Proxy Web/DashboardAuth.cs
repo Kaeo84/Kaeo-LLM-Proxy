@@ -325,7 +325,7 @@ internal static class DashboardAuth
 
         if (path.StartsWith("/api/settings", StringComparison.OrdinalIgnoreCase)
             || path.StartsWith("/api/credentials", StringComparison.OrdinalIgnoreCase)
-            || path.StartsWith("/api/instructions", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("/api/stored-prompts", StringComparison.OrdinalIgnoreCase)
             || path.StartsWith("/api/modules", StringComparison.OrdinalIgnoreCase))
         {
             return DashboardCapability.ManageSettings;

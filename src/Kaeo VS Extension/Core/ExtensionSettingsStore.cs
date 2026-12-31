@@ -144,9 +144,9 @@ internal sealed class ExtensionSettingsStore
         var copy = JsonSerializer.Deserialize<ExtensionSettings>(JsonSerializer.Serialize(settings))!;
         // A file entry's Content is only the transient editor buffer; the body lives on disk.
         // Never persist it (bloat + stale duplicated content in the settings store).
-        if (copy.Instructions is not null)
+        if (copy.Prompt is not null)
         {
-            foreach (var entry in copy.Instructions)
+            foreach (var entry in copy.Prompt)
             {
                 if (entry is not null && entry.IsFile)
                     entry.Content = null;
@@ -340,7 +340,7 @@ internal sealed class ExtensionSettings
     public Connection[]? Connections { get; set; } = [];
     public Agent[]? Agents { get; set; } = [];
     public McpServer[]? McpServers { get; set; } = [];
-    public InstructionEntry[]? Instructions { get; set; } = [];
+    public InstructionEntry[]? Prompt { get; set; } = [];
     public Logging? Logging { get; set; } = new Logging();
 }
 

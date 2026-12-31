@@ -15,7 +15,7 @@ internal static class SeedData
     /// Name of the seeded instruction set that drives compaction summarization. Preselected in the
     /// Settings tab so the operator has an editable prompt rather than an opaque built-in one.
     /// </summary>
-    internal const string CompactionInstructionSetName = "Compaction";
+    internal const string CompactionStoredPromptName = "Compaction";
 
     /// <summary>
     /// The canonical compaction summarizer prompt, and the proxy's built-in default when no
@@ -224,10 +224,10 @@ internal static class SeedData
     /// record which tools ran and what they returned, and dropping it silently loses that.
     /// </para>
     /// </remarks>
-    internal static InstructionSet CreateCompactionInstructionSet() => new()
+    internal static StoredPrompt CreateCompactionStoredPrompt() => new()
     {
-        Name = CompactionInstructionSetName,
-        Instructions = CompactionSummarizerInstructions,
+        Name = CompactionStoredPromptName,
+        Prompt = CompactionSummarizerInstructions,
         Description =
             "Summarizer prompt used for every context compaction. Seeded from the proxy's built-in "
             + "default; edit to change how compacted conversations are summarized.",
@@ -277,7 +277,7 @@ internal static class SeedData
                         MaxRetries = 2,
                         OnFail = FlowStepFailAction.Retry,
                         RetryModelSlots = ["strong", "strong"],
-                        RetryInstructions = ["Fix TODO / rest-of-code placeholders.", "Fix invented methods or types."],
+                        RetryStoredPrompts = ["Fix TODO / rest-of-code placeholders.", "Fix invented methods or types."],
                     },
                 ],
             },

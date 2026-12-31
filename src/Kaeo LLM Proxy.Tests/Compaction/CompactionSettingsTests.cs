@@ -32,47 +32,47 @@ public class CompactionSettingsTests
     }
 
     [Fact]
-    public void CompactionInstructionSetName_DefaultsToUnset()
+    public void CompactionStoredPromptName_DefaultsToUnset()
     {
-        Assert.Null(new AppSettings().CompactionInstructionSetName);
+        Assert.Null(new AppSettings().CompactionStoredPromptName);
     }
 
     // ── Instruction resolution ────────────────────────────────────────────
 
     [Fact]
-    public void ResolveCompactionInstructions_ReturnsNullWhenNoSelection()
+    public void ResolveCompactionStoredPrompt_ReturnsNullWhenNoSelection()
     {
         AppSettings settings = new();
 
-        Assert.Null(settings.ResolveCompactionInstructions());
+        Assert.Null(settings.ResolveCompactionStoredPrompt());
     }
 
     [Fact]
-    public void ResolveCompactionInstructions_ReturnsTheSelectedSet()
+    public void ResolveCompactionStoredPrompt_ReturnsTheSelectedSet()
     {
-        AppSettings settings = new() { CompactionInstructionSetName = "Mine" };
-        settings.InstructionSets.Add(new InstructionSet { Name = "Mine", Instructions = "Summarize tersely." });
+        AppSettings settings = new() { CompactionStoredPromptName = "Mine" };
+        settings.StoredPrompts.Add(new StoredPrompt { Name = "Mine", Prompt = "Summarize tersely." });
 
-        Assert.Equal("Summarize tersely.", settings.ResolveCompactionInstructions());
+        Assert.Equal("Summarize tersely.", settings.ResolveCompactionStoredPrompt());
     }
 
     [Fact]
-    public void ResolveCompactionInstructions_ReturnsNullWhenTheNameNoLongerExists()
+    public void ResolveCompactionStoredPrompt_ReturnsNullWhenTheNameNoLongerExists()
     {
         // A deleted set must degrade to the built-in prompt rather than throwing or compacting with
         // an empty system prompt.
-        AppSettings settings = new() { CompactionInstructionSetName = "Deleted" };
+        AppSettings settings = new() { CompactionStoredPromptName = "Deleted" };
 
-        Assert.Null(settings.ResolveCompactionInstructions());
+        Assert.Null(settings.ResolveCompactionStoredPrompt());
     }
 
     [Fact]
-    public void ResolveCompactionInstructions_ReturnsNullForABlankBody()
+    public void ResolveCompactionStoredPrompt_ReturnsNullForABlankBody()
     {
-        AppSettings settings = new() { CompactionInstructionSetName = "Empty" };
-        settings.InstructionSets.Add(new InstructionSet { Name = "Empty", Instructions = "   " });
+        AppSettings settings = new() { CompactionStoredPromptName = "Empty" };
+        settings.StoredPrompts.Add(new StoredPrompt { Name = "Empty", Prompt = "   " });
 
-        Assert.Null(settings.ResolveCompactionInstructions());
+        Assert.Null(settings.ResolveCompactionStoredPrompt());
     }
 
     // ── The ceiling raises the generation cap ─────────────────────────────
@@ -148,13 +148,13 @@ public class CompactionSettingsTests
     }
 
     [Fact]
-    public void Normalize_TreatsABlankInstructionSetNameAsNoSelection()
+    public void Normalize_TreatsABlankStoredPromptNameAsNoSelection()
     {
-        AppSettings settings = new() { CompactionInstructionSetName = "   " };
+        AppSettings settings = new() { CompactionStoredPromptName = "   " };
 
         settings.Normalize();
 
-        Assert.Null(settings.CompactionInstructionSetName);
+        Assert.Null(settings.CompactionStoredPromptName);
     }
 
     // ── Round-trips ───────────────────────────────────────────────────────
@@ -164,7 +164,7 @@ public class CompactionSettingsTests
     {
         AppSettings settings = new()
         {
-            CompactionInstructionSetName = "Mine",
+            CompactionStoredPromptName = "Mine",
             CompactionTargetTokens = 6000,
         };
 
@@ -172,7 +172,7 @@ public class CompactionSettingsTests
         AppSettings restored = new();
         restored.ApplyRuntimeSettings(runtime);
 
-        Assert.Equal("Mine", restored.CompactionInstructionSetName);
+        Assert.Equal("Mine", restored.CompactionStoredPromptName);
         Assert.Equal(6000, restored.CompactionTargetTokens);
     }
 
@@ -185,7 +185,7 @@ public class CompactionSettingsTests
         {
             setup.SaveRuntimeSettings(new RuntimeSettings
             {
-                CompactionInstructionSetName = "Mine",
+                CompactionStoredPromptName = "Mine",
                 CompactionTargetTokens = 6000,
             });
         }
@@ -193,7 +193,7 @@ public class CompactionSettingsTests
         using AppDatabase database = OpenDatabase(path);
         RuntimeSettings reloaded = database.LoadRuntimeSettings();
 
-        Assert.Equal("Mine", reloaded.CompactionInstructionSetName);
+        Assert.Equal("Mine", reloaded.CompactionStoredPromptName);
         Assert.Equal(6000, reloaded.CompactionTargetTokens);
 
         // The neighbours must read correctly too, which is what catches an ordinal shift.
@@ -204,22 +204,22 @@ public class CompactionSettingsTests
     // ── The default instruction set is seeded ─────────────────────────────
 
     [Fact]
-    public void FreshDatabaseContainsTheSeededCompactionInstructionSet()
+    public void FreshDatabaseContainsTheSeededCompactionStoredPrompt()
     {
         string path = NewDatabasePath();
 
         using AppDatabase database = OpenDatabase(path);
-        IReadOnlyList<InstructionSet> sets = database.LoadInstructionSets();
+        IReadOnlyList<StoredPrompt> sets = database.LoadStoredPrompts();
 
-        InstructionSet seeded = Assert.Single(sets);
-        Assert.Equal(SeedData.CompactionInstructionSetName, seeded.Name);
+        StoredPrompt seeded = Assert.Single(sets);
+        Assert.Equal(SeedData.CompactionStoredPromptName, seeded.Name);
 
         // It must carry the built-in prompt verbatim, or a fresh install and an install with no
         // selection would summarize differently for no visible reason.
-        Assert.Equal(AutoCompactionService.SummarizerInstructions, seeded.Instructions);
+        Assert.Equal(AutoCompactionService.SummarizerInstructions, seeded.Prompt);
 
         // The tool-activity requirement is load-bearing for compacted conversations.
-        Assert.Contains("## Tool activity", seeded.Instructions);
+        Assert.Contains("## Tool activity", seeded.Prompt);
     }
 
     [Fact]
@@ -228,11 +228,11 @@ public class CompactionSettingsTests
         string path = NewDatabasePath();
 
         using (AppDatabase first = OpenDatabase(path))
-            Assert.Single(first.LoadInstructionSets());
+            Assert.Single(first.LoadStoredPrompts());
 
         using AppDatabase second = OpenDatabase(path);
 
-        Assert.Single(second.LoadInstructionSets());
+        Assert.Single(second.LoadStoredPrompts());
     }
 
     [Fact]
@@ -244,19 +244,19 @@ public class CompactionSettingsTests
 
         using (AppDatabase setup = OpenDatabase(path))
         {
-            setup.SaveInstructionSets([
-                new InstructionSet
+            setup.SaveStoredPrompts([
+                new StoredPrompt
                 {
-                    Name = SeedData.CompactionInstructionSetName,
-                    Instructions = "My edited prompt.",
+                    Name = SeedData.CompactionStoredPromptName,
+                    Prompt = "My edited prompt.",
                 },
             ]);
         }
 
         using AppDatabase database = OpenDatabase(path);
-        InstructionSet reloaded = Assert.Single(database.LoadInstructionSets());
+        StoredPrompt reloaded = Assert.Single(database.LoadStoredPrompts());
 
-        Assert.Equal("My edited prompt.", reloaded.Instructions);
+        Assert.Equal("My edited prompt.", reloaded.Prompt);
     }
 
     [Fact]
@@ -278,14 +278,14 @@ public class CompactionSettingsTests
             setup.SaveModelMappings([mapping]);
 
             // Remove the seeded set to reproduce a database written before it existed.
-            setup.SaveInstructionSets([]);
-            Assert.Empty(setup.LoadInstructionSets());
+            setup.SaveStoredPrompts([]);
+            Assert.Empty(setup.LoadStoredPrompts());
         }
 
         using AppDatabase database = OpenDatabase(path);
 
-        InstructionSet reloaded = Assert.Single(database.LoadInstructionSets());
-        Assert.Equal(SeedData.CompactionInstructionSetName, reloaded.Name);
+        StoredPrompt reloaded = Assert.Single(database.LoadStoredPrompts());
+        Assert.Equal(SeedData.CompactionStoredPromptName, reloaded.Name);
         Assert.Single(database.LoadModelMappings());
     }
 }

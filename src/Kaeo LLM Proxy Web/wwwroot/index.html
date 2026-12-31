@@ -16,7 +16,7 @@
             <a href="#usage" data-tab="usage">Usage</a>
             <a href="#models" data-tab="models">Models</a>
             <a href="#flows" data-tab="flows">Flows</a>
-            <a href="#instructions" data-tab="instructions">Instructions</a>
+            <a href="#stored-prompts" data-tab="stored-prompts">Stored Prompts</a>
             <a href="#credentials" data-tab="credentials">Credentials</a>
             <a href="#users" data-tab="users">Users</a>
             <a href="#testconsole" data-tab="testconsole">Test Console</a>
@@ -257,7 +257,7 @@
                 <table id="mapping-table">
                     <thead>
                         <tr>
-                            <th>Enabled</th><th>Proxy name</th><th>Upstream model</th><th>Instruction set</th>
+                            <th>Enabled</th><th>Proxy name</th><th>Upstream model</th><th>Stored prompt</th>
                             <th>Type</th><th>Credential</th><th>Hidden</th><th>Auto</th>
                         </tr>
                     </thead>
@@ -286,11 +286,11 @@
             </div>
         </section>
 
-        <section id="tab-instructions" class="tab">
+        <section id="tab-stored-prompts" class="tab">
             <div class="toolbar">
                 <button id="btn-add-instruction" type="button" class="primary">Add instruction set</button>
-                <button id="btn-refresh-instructions" type="button">Refresh</button>
-                <span class="muted">Instruction sets are injected into requests for the models that select them. Changes apply immediately &mdash; no restart needed.</span>
+                <button id="btn-refresh-stored-prompts" type="button">Refresh</button>
+                <span class="muted">Stored prompts are injected into requests for the models that select them. Changes apply immediately &mdash; no restart needed.</span>
             </div>
             <div class="table-wrap table-fill">
                 <table id="instruction-table">

@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Text;
@@ -1671,7 +1671,7 @@ partial class OllamaProxyHandler
             TemperaturePriority = mapping.TemperaturePriority,
             RepeatPenaltyPriority = mapping.RepeatPenaltyPriority,
             Temperature = mapping.Temperature,
-            InstructionSetName = mapping.InstructionSetName,
+            StoredPromptName = mapping.StoredPromptName,
             RedactRequestBodies = mapping.RedactRequestBodies,
             RedactResponseBodies = mapping.RedactResponseBodies,
             RedactSensitiveJsonFields = mapping.RedactSensitiveJsonFields,

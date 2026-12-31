@@ -95,7 +95,7 @@ internal static partial class DashboardEndpoints
             compactionTargetTokens = s.CompactionTargetTokens,
             copilotCompactionModelName = s.CopilotCompactionModelName,
             enableCopilotCompactionRouting = s.EnableCopilotCompactionRouting,
-            compactionInstructionSetName = s.CompactionInstructionSetName,
+            compactionStoredPromptName = s.CompactionStoredPromptName,
             enableModelAutoDiscovery = s.EnableModelAutoDiscovery,
             modelAutoDiscoveryIntervalSeconds = s.ModelAutoDiscoveryIntervalSeconds,
             modelAutoDiscoveryOfflineMinutes = s.ModelAutoDiscoveryOfflineMinutes,
@@ -137,7 +137,7 @@ internal static partial class DashboardEndpoints
             },
             // Read-only convenience for the model editor's instruction-set picker. Names and
             // descriptions only — the injected instruction text never leaves the app.
-            instructionSets = s.InstructionSets
+            storedPrompts = s.StoredPrompts
                 .Select(i => new { name = i.Name, description = i.Description })
                 .ToArray(),
         };
@@ -283,7 +283,7 @@ internal static partial class DashboardEndpoints
         if (u.CompactionTargetTokens is { } ctt) s.CompactionTargetTokens = ctt;
         if (u.CopilotCompactionModelName is { } ccmn) s.CopilotCompactionModelName = string.IsNullOrWhiteSpace(ccmn) ? null : ccmn.Trim();
         if (u.EnableCopilotCompactionRouting is { } eccr) s.EnableCopilotCompactionRouting = eccr;
-        if (u.CompactionInstructionSetName is { } cinsn) s.CompactionInstructionSetName = string.IsNullOrWhiteSpace(cinsn) ? null : cinsn.Trim();
+        if (u.CompactionStoredPromptName is { } cinsn) s.CompactionStoredPromptName = string.IsNullOrWhiteSpace(cinsn) ? null : cinsn.Trim();
         if (u.EnableModelAutoDiscovery is { } emad) s.EnableModelAutoDiscovery = emad;
         if (u.ModelAutoDiscoveryIntervalSeconds is { } madi) s.ModelAutoDiscoveryIntervalSeconds = madi;
         if (u.ModelAutoDiscoveryOfflineMinutes is { } madm) s.ModelAutoDiscoveryOfflineMinutes = madm;

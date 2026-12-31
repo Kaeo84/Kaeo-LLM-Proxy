@@ -119,7 +119,7 @@ public class AppSettingsCloneTests
             HeartbeatIntervalSeconds = 60,
             CompactionFallbackContextTokens = 4096,
             MaxConcurrentCompactions = 2,
-            CompactionInstructionSetName = "test-instructions",
+            CompactionStoredPromptName = "test-instructions",
             CompactionTargetTokens = 8192,
             CopilotCompactionModelName = "compact-model",
             EnableCopilotCompactionRouting = true,
@@ -171,7 +171,7 @@ public class AppSettingsCloneTests
         });
 
         s.ModelMappings.Add(new ModelMapping { ProxyName = "test-model" });
-        s.InstructionSets.Add(new InstructionSet { Name = "test-instructions", Instructions = "be helpful" });
+        s.StoredPrompts.Add(new StoredPrompt { Name = "test-instructions", Prompt = "be helpful" });
 
         return s;
     }

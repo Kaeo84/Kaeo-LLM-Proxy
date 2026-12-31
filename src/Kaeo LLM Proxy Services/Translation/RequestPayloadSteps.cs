@@ -31,7 +31,7 @@ internal sealed class ResolveModelStep : IRequestPayloadStep
         context.Mapping = context.Settings.FindModelMapping(effectiveModel);
         context.ApplyThinkingCompatibility =
             OllamaProxyHandler.ShouldApplyThinkingCompatibility(context.Settings, effectiveModel);
-        context.InjectedInstructions = OllamaProxyHandler.GetInstructionTextForModel(context.Settings, effectiveModel);
+        context.InjectedPrompt = OllamaProxyHandler.GetInstructionTextForModel(context.Settings, effectiveModel);
 
         context.Log.Model = effectiveModel;
 
@@ -340,7 +340,7 @@ internal sealed class ConversationShapeStep : IRequestPayloadStep
 
     public void Apply(RequestPayloadContext context)
     {
-        context.ShouldInjectInstructions = !string.IsNullOrWhiteSpace(context.InjectedInstructions);
+        context.ShouldInjectPrompt = !string.IsNullOrWhiteSpace(context.InjectedPrompt);
 
         if (context.Payload["messages"] is not JsonArray messages)
             return;
@@ -366,7 +366,7 @@ internal sealed class ComposeMessagesStep : IRequestPayloadStep
     public bool Applies(RequestPayloadContext context)
         => context.HasConsecutiveSystemMessages
             || context.HasTrailingAssistantPrefill
-            || context.ShouldInjectInstructions;
+            || context.ShouldInjectPrompt;
 
     public void Apply(RequestPayloadContext context)
     {
@@ -374,7 +374,7 @@ internal sealed class ComposeMessagesStep : IRequestPayloadStep
             return;
 
         int leadingSystemCount = RequestPayloadReads.LeadingSystemCount(messages);
-        bool recomposeSystem = SystemPromptComposer.ShouldRecompose(context.InjectedInstructions, leadingSystemCount);
+        bool recomposeSystem = SystemPromptComposer.ShouldRecompose(context.InjectedPrompt, leadingSystemCount);
 
         JsonArray rebuilt = [];
 
@@ -384,7 +384,7 @@ internal sealed class ComposeMessagesStep : IRequestPayloadStep
             {
                 ["role"] = "system",
                 ["content"] = SystemPromptComposer.Merge(
-                    context.InjectedInstructions,
+                    context.InjectedPrompt,
                     LeadingSystemContents(messages, leadingSystemCount)),
             });
         }
@@ -413,8 +413,8 @@ internal sealed class ComposeMessagesStep : IRequestPayloadStep
 
         if (recomposeSystem)
         {
-            if (context.Mapping?.InstructionSetName is not null)
-                Note(context, DebugNotes.InstructionInjection(context.Mapping.InstructionSetName));
+            if (context.Mapping?.StoredPromptName is not null)
+                Note(context, DebugNotes.InstructionInjection(context.Mapping.StoredPromptName));
 
             if (leadingSystemCount > 1)
                 Note(context, "messages: merged consecutive leading system messages into a single system message");

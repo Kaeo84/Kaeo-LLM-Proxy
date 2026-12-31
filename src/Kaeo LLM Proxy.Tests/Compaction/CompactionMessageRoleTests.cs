@@ -125,7 +125,7 @@ public class CompactionMessageRoleTests
     }
 
     [Fact]
-    public async Task SummarizationRequest_HonorsAConfiguredInstructionSet()
+    public async Task SummarizationRequest_HonorsAConfiguredStoredPrompt()
     {
         // The Settings-tab instruction set replaces the summarizer prompt, and must survive the
         // demotion path unchanged.

@@ -38,8 +38,8 @@ internal sealed class ModelMappingDialog : Form
     private readonly Button _btnModelInfo = new();
     private readonly FlowLayoutPanel _flpModelButtons = new();
     private readonly Label _lblModelInfoStatus = new() { AutoSize = true, MaximumSize = new Size(460, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(0, 2, 0, 2) };
-    private readonly Label _lblInstructionSet = new();
-    private readonly ComboBox _cmbInstructionSet = new();
+    private readonly Label _lblStoredPrompt = new();
+    private readonly ComboBox _cmbStoredPrompt = new();
     private readonly Label _lblContextSummarizeModel = new();
     private readonly ComboBox _cmbContextSummarizeModel = new();
     private readonly Label _lblUpstreamTimeout = new();
@@ -317,11 +317,11 @@ internal sealed class ModelMappingDialog : Form
     }
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    private string? InstructionSetName
+    private string? StoredPromptName
     {
         get
         {
-            string? value = _cmbInstructionSet.SelectedItem?.ToString();
+            string? value = _cmbStoredPrompt.SelectedItem?.ToString();
             return string.Equals(value, NoneLabel, StringComparison.OrdinalIgnoreCase)
                 ? null
                 : value;
@@ -329,14 +329,14 @@ internal sealed class ModelMappingDialog : Form
         set
         {
             string target = string.IsNullOrWhiteSpace(value) ? NoneLabel : value!;
-            int idx = _cmbInstructionSet.FindStringExact(target);
-            _cmbInstructionSet.SelectedIndex = idx >= 0 ? idx : 0;
+            int idx = _cmbStoredPrompt.FindStringExact(target);
+            _cmbStoredPrompt.SelectedIndex = idx >= 0 ? idx : 0;
         }
     }
 
     /// <summary>
     /// The Compaction Model dropdown, addressed by proxy name — the same convention this dialog
-    /// already uses for <see cref="InstructionSetName"/> and <see cref="CredentialName"/>.
+    /// already uses for <see cref="StoredPromptName"/> and <see cref="CredentialName"/>.
     /// </summary>
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     private string? ContextSummarizeModelName
@@ -753,15 +753,15 @@ internal sealed class ModelMappingDialog : Form
         _nudRepeatPenalty.Enabled = RepeatPenaltyPriority == SamplingPriority.Proxy;
     }
 
-    private void PopulateInstructionSets(IEnumerable<InstructionSet> instructionSets)
+    private void PopulateStoredPrompts(IEnumerable<StoredPrompt> instructionSets)
     {
-        _cmbInstructionSet.Items.Clear();
-        _cmbInstructionSet.Items.Add(NoneLabel);
-        foreach (InstructionSet set in instructionSets)
+        _cmbStoredPrompt.Items.Clear();
+        _cmbStoredPrompt.Items.Add(NoneLabel);
+        foreach (StoredPrompt set in instructionSets)
         {
-            _cmbInstructionSet.Items.Add(set.Name);
+            _cmbStoredPrompt.Items.Add(set.Name);
         }
-        _cmbInstructionSet.SelectedIndex = 0;
+        _cmbStoredPrompt.SelectedIndex = 0;
     }
 
     /// <summary>
@@ -874,9 +874,9 @@ internal sealed class ModelMappingDialog : Form
         _flpModelButtons.Controls.Add(_btnModelInfo);
         _tlpMain.Controls.Add(_flpModelButtons, 2, 4);
 
-        _tlpMain.Controls.Add(_lblInstructionSet, 0, 5);
-        _tlpMain.SetColumnSpan(_cmbInstructionSet, 2);
-        _tlpMain.Controls.Add(_cmbInstructionSet, 1, 5);
+        _tlpMain.Controls.Add(_lblStoredPrompt, 0, 5);
+        _tlpMain.SetColumnSpan(_cmbStoredPrompt, 2);
+        _tlpMain.Controls.Add(_cmbStoredPrompt, 1, 5);
 
         // The model-info status gets its own full-width row; sharing row 5 with the instruction
         // combo made the two controls overlap whenever the status text was non-empty.
@@ -1054,14 +1054,14 @@ internal sealed class ModelMappingDialog : Form
         _btnModelInfo.Text = "Model Info";
         _btnModelInfo.Click += BtnModelInfo_Click;
 
-        _lblInstructionSet.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-        _lblInstructionSet.AutoSize = true;
-        _lblInstructionSet.Margin = new Padding(0, 8, 8, 4);
-        _lblInstructionSet.Text = "Instruction Set:";
+        _lblStoredPrompt.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        _lblStoredPrompt.AutoSize = true;
+        _lblStoredPrompt.Margin = new Padding(0, 8, 8, 4);
+        _lblStoredPrompt.Text = "Stored Prompt:";
 
-        _cmbInstructionSet.Dock = DockStyle.Fill;
-        _cmbInstructionSet.DropDownStyle = ComboBoxStyle.DropDownList;
-        _cmbInstructionSet.Margin = new Padding(0, 4, 0, 4);
+        _cmbStoredPrompt.Dock = DockStyle.Fill;
+        _cmbStoredPrompt.DropDownStyle = ComboBoxStyle.DropDownList;
+        _cmbStoredPrompt.Margin = new Padding(0, 4, 0, 4);
 
         _lblContextSummarizeModel.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         _lblContextSummarizeModel.AutoSize = true;
@@ -2214,7 +2214,7 @@ internal sealed class ModelMappingDialog : Form
     public static bool ShowConfigureDialog(
         IWin32Window owner,
         ModelMapping mapping,
-        IEnumerable<InstructionSet> instructionSets,
+        IEnumerable<StoredPrompt> instructionSets,
         IEnumerable<StoredCredential> credentials,
         IEnumerable<string> existingModelItems,
         IEnumerable<string> existingUpstreamUrls,
@@ -2233,7 +2233,7 @@ internal sealed class ModelMappingDialog : Form
         dlg._suppressReasoningPrefill = true;
         dlg._settings = settings;
         dlg._stats = stats;
-        dlg.PopulateInstructionSets(instructionSets);
+        dlg.PopulateStoredPrompts(instructionSets);
         dlg.PopulateContextSummarizeModels();
         dlg.PopulateCredentials(credentials);
         dlg.PopulateUpstreamTypes(mapping.UpstreamType);
@@ -2244,7 +2244,7 @@ internal sealed class ModelMappingDialog : Form
         dlg.CredentialName = mapping.CredentialName;
         dlg._upstreamUrl = mapping.UpstreamUrl ?? string.Empty;
         dlg.PopulateModelItems(existingModelItems, mapping.ModelName);
-        dlg.InstructionSetName = mapping.InstructionSetName;
+        dlg.StoredPromptName = mapping.StoredPromptName;
         // Show the target the proxy will actually resolve to, so a stale stored ID cannot leave
         // the dropdown displaying a different model than compaction uses.
         dlg.ContextSummarizeModelName = settings.FindContextSummarizeTarget(mapping)?.ProxyName;
@@ -2315,7 +2315,7 @@ internal sealed class ModelMappingDialog : Form
             ? null
             : dlg._settings?.Flows.FirstOrDefault(f => f.Name == flowName)?.Id;
         mapping.ModelName = (dlg._cmbModelName.SelectedItem?.ToString() ?? dlg._cmbModelName.Text ?? string.Empty).Trim();
-        mapping.InstructionSetName = dlg.InstructionSetName;
+        mapping.StoredPromptName = dlg.StoredPromptName;
         dlg.ApplyCompactionTarget(mapping);
         mapping.TemperaturePriority = dlg.TemperaturePriority;
         mapping.RepeatPenaltyPriority = dlg.RepeatPenaltyPriority;

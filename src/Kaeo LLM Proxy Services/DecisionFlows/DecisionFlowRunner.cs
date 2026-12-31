@@ -465,14 +465,14 @@ internal sealed class DecisionFlowRunner
     {
         string baseText =
             $"The previous answer was flagged as possibly incomplete or wrong. Fix missing implementations, invented APIs, and unclosed blocks. Previous draft:\n{draft}";
-        if (attempt - 1 < step.RetryInstructions.Count)
+        if (attempt - 1 < step.RetryStoredPrompts.Count)
         {
-            string? name = step.RetryInstructions[attempt - 1];
-            InstructionSet? set = string.IsNullOrWhiteSpace(name)
+            string? name = step.RetryStoredPrompts[attempt - 1];
+            StoredPrompt? set = string.IsNullOrWhiteSpace(name)
                 ? null
-                : _settings.InstructionSets.FirstOrDefault(i => string.Equals(i.Name, name, StringComparison.OrdinalIgnoreCase));
-            if (set is not null && !string.IsNullOrWhiteSpace(set.Instructions))
-                return baseText + "\n\n" + set.Instructions;
+                : _settings.StoredPrompts.FirstOrDefault(i => string.Equals(i.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (set is not null && !string.IsNullOrWhiteSpace(set.Prompt))
+                return baseText + "\n\n" + set.Prompt;
         }
         return baseText;
     }

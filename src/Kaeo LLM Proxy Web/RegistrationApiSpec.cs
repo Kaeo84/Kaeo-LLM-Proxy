@@ -309,7 +309,7 @@ internal static class RegistrationApiSpec
                     "description": "0 = LlamaCpp (legacy, treated as OpenAI), 1 = OpenAI-compatible, 2 = Ollama-native, 3 = Anthropic Messages."
                   },
                   "credentialName": { "type": "string", "nullable": true, "description": "Name of a credential in the credential store, used for the upstream Authorization header." },
-                  "instructionSetName": { "type": "string", "nullable": true, "description": "Name of the instruction set injected into requests for this model." },
+                  "storedPromptName": { "type": "string", "nullable": true, "description": "Name of the instruction set injected into requests for this model." },
                   "capabilities": {
                     "type": "array",
                     "items": { "type": "string" },

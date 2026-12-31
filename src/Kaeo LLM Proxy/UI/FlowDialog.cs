@@ -284,11 +284,11 @@ internal sealed class FlowDialog : Form
         if (step.MaxRetries > 0)
         {
             row++;
-            TextBox retryInstructions = new() { Text = string.Join(", ", step.RetryInstructions), Width = 220 };
-            retryInstructions.TextChanged += (_, _) => step.RetryInstructions =
-                retryInstructions.Text.Split(',').Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
-            grid.Controls.Add(new Label { Text = "Retry instructions (names, one per retry)", AutoSize = true, Margin = new Padding(0, 4, 4, 0) }, 0, row);
-            grid.Controls.Add(retryInstructions, 1, row);
+            TextBox retryPrompt = new() { Text = string.Join(", ", step.RetryStoredPrompts), Width = 220 };
+            retryPrompt.TextChanged += (_, _) => step.RetryStoredPrompts =
+                retryPrompt.Text.Split(',').Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
+            grid.Controls.Add(new Label { Text = "Retry stored prompts (names, one per retry)", AutoSize = true, Margin = new Padding(0, 4, 4, 0) }, 0, row);
+            grid.Controls.Add(retryPrompt, 1, row);
 
             TextBox retrySlots = new() { Text = string.Join(", ", step.RetryModelSlots), Width = 140 };
             retrySlots.TextChanged += (_, _) => step.RetryModelSlots =

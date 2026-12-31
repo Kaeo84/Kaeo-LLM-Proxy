@@ -727,24 +727,24 @@ public sealed class WebDashboardEndpointTests
     }
 
     [Fact]
-    public async Task Settings_Get_ExposesInstructionSetNamesOnly()
+    public async Task Settings_Get_ExposesStoredPromptNamesOnly()
     {
         await using Bundle b = await CreateBundleAsync();
 
-        // The controller replaces Settings.InstructionSets from the database at construction, so
+        // The controller replaces Settings.StoredPrompts from the database at construction, so
         // seed the live list afterwards.
-        b.Controller.Settings.InstructionSets.Add(new InstructionSet
+        b.Controller.Settings.StoredPrompts.Add(new StoredPrompt
         {
             Name = "Be Terse",
             Description = "Short answers",
-            Instructions = "instruction-text-must-not-leak",
+            Prompt = "instruction-text-must-not-leak",
         });
 
         string body = await b.Client.GetStringAsync("/api/settings");
         Assert.DoesNotContain("instruction-text-must-not-leak", body);
 
         using JsonDocument doc = JsonDocument.Parse(body);
-        JsonElement sets = doc.RootElement.GetProperty("instructionSets");
+        JsonElement sets = doc.RootElement.GetProperty("storedPrompts");
         JsonElement entry = default;
         foreach (JsonElement candidate in sets.EnumerateArray())
         {
@@ -753,7 +753,7 @@ public sealed class WebDashboardEndpointTests
         }
         Assert.Equal(JsonValueKind.Object, entry.ValueKind);
         Assert.Equal("Short answers", entry.GetProperty("description").GetString());
-        Assert.False(entry.TryGetProperty("instructions", out _));
+        Assert.False(entry.TryGetProperty("prompt", out _));
     }
 
     [Fact]

@@ -374,7 +374,7 @@
         usage: 'ViewUsage',
         models: ['ManageModels', 'ViewModels', 'ViewOwnModels'],
         flows: ['ManageModels', 'ViewModels', 'ViewOwnModels'],
-        instructions: 'ManageSettings',
+        'stored-prompts': 'ManageSettings',
         credentials: 'ManageSettings',
         users: 'ManageUsers',
         settings: 'ManageSettings',
@@ -1597,7 +1597,7 @@
         { key: 'isEnabled', label: 'Enabled', type: 'bool', get: function (m) { return m.isEnabled; } },
         { key: 'proxyName', label: 'Proxy name', type: 'text', get: function (m) { return m.OllamaName; } },
         { key: 'upstreamModel', label: 'Upstream model', type: 'text', get: function (m) { return m.LlamaCppName; } },
-        { key: 'instructionSet', label: 'Instruction set', type: 'text', get: function (m) { return m.instructionSetName; } },
+        { key: 'instructionSet', label: 'Stored prompt', type: 'text', get: function (m) { return m.storedPromptName; } },
         { key: 'type', label: 'Type', type: 'text', get: function (m) { return upstreamTypeName(m.upstreamType); } },
         { key: 'credential', label: 'Credential', type: 'text', get: function (m) { return m.credentialName; } },
         { key: 'hidden', label: 'Hidden', type: 'bool', get: function (m) { return m.hidden; } },
@@ -1608,7 +1608,7 @@
     function mappingSearchText(m) {
         return [
             m.isEnabled ? 'yes' : 'no',
-            m.OllamaName || '', m.LlamaCppName || '', m.instructionSetName || '',
+            m.OllamaName || '', m.LlamaCppName || '', m.storedPromptName || '',
             upstreamTypeName(m.upstreamType), m.credentialName || '',
             m.hidden ? 'yes' : 'no',
             m.autoManaged ? (m.autoDisabledUtc ? 'off' : 'yes') : ''
@@ -1622,7 +1622,7 @@
         var aliases = {
             OllamaName: 'ollamaName', LlamaCppName: 'llamaCppName', ProxyName: 'proxyName',
             UpstreamUrl: 'upstreamUrl', ModelName: 'modelName', FlowId: 'flowId',
-            InstructionSetName: 'instructionSetName', Enabled: 'enabled', Hidden: 'hidden',
+            StoredPromptName: 'storedPromptName', Enabled: 'enabled', Hidden: 'hidden',
             AutoManaged: 'autoManaged'
         };
         for (var pascal in aliases) {
@@ -1677,7 +1677,7 @@
                 .append($('<td>').append($('<span class="pill">').addClass(m.isEnabled ? 'ok' : '').text(m.isEnabled ? 'yes' : 'no')))
                 .append($('<td class="truncate">').attr('title', m.OllamaName || '').text(truncateText(m.OllamaName, UPSTREAM_MODEL_MAX_CHARS)))
                 .append($('<td class="truncate">').attr('title', model).text(truncateText(model, UPSTREAM_MODEL_MAX_CHARS)))
-                .append($('<td>').text(m.instructionSetName || '\u2014'))
+                .append($('<td>').text(m.storedPromptName || '\u2014'))
                 .append($('<td>').text(upstreamTypeName(m.upstreamType)))
                 .append($('<td>').text(m.credentialName || '\u2014'))
                 .append($('<td>').text(m.hidden ? 'yes' : 'no'))
@@ -1891,10 +1891,10 @@
             'Loop budget: up to ' + (step.MaxRetries || 0) + ' retry' + ((step.MaxRetries || 0) === 1 ? '' : 's') +
             ' on this step; the whole run is additionally capped by Settings → Decision flows → Max total retries. On fail: ' + (step.OnFail || 'Stop') + '.'));
         if ((step.MaxRetries || 0) > 0) {
-            $body.append($('<label>Retry instructions (instruction-set names, one per retry; blank = generic fix prompt)')
-                .append($('<input type="text">').val((step.RetryInstructions || []).join(', '))
+            $body.append($('<label>Retry stored prompts (stored prompt names, one per retry; blank = generic fix prompt)')
+                .append($('<input type="text">').val((step.RetryStoredPrompts || []).join(', '))
                     .on('input', function () {
-                        step.RetryInstructions = String(this.value).split(',').map(function (s) { return s.trim(); }).filter(function (s) { return s; });
+                        step.RetryStoredPrompts = String(this.value).split(',').map(function (s) { return s.trim(); }).filter(function (s) { return s; });
                     })));
             $body.append($('<label>Retry model slots (fast/strong per retry; blank = step slot)')
                 .append($('<input type="text">').val((step.RetryModelSlots || []).join(', '))
@@ -2362,7 +2362,7 @@
                 patchMapping(m, { hidden: !m.hidden }, m.hidden ? 'Model shown in listings.' : 'Model hidden from listings.');
             } });
             items.push({ label: 'Auto-Managed', checked: m.autoManaged, action: function () { toggleMappingAutoManaged(m); } });
-            items.push({ label: 'Instruction Set', sub: true, action: function ($sub) { fillInstructionSetSubmenu($sub, m); } });
+            items.push({ label: 'Instruction Set', sub: true, action: function ($sub) { fillStoredPromptSubmenu($sub, m); } });
             items.push({ separator: true });
         }
         items.push({ label: 'Copy', action: function () { copyTableRow($row, 'Model row copied to clipboard.'); } });
@@ -2371,18 +2371,18 @@
 
     // Fetched when the sub-list is expanded so the picker never shows a stale set list; the
     // check marks mirror the Windows submenu, including its case-insensitive name compare.
-    function fillInstructionSetSubmenu($sub, m) {
+    function fillStoredPromptSubmenu($sub, m) {
         $sub.text('Loading\u2026');
-        api('GET', '/api/instructions', undefined, { silent: true }).then(function (list) {
+        api('GET', '/api/stored-prompts', undefined, { silent: true }).then(function (list) {
             $sub.empty();
-            var current = String(m.instructionSetName || '').toLowerCase();
+            var current = String(m.storedPromptName || '').toLowerCase();
             var none = $('<button type="button" role="menuitem">')
                 .append($('<span class="ctx-check">').text(current ? '' : '\u2713'))
                 .append(document.createTextNode('(None)'));
             none.on('click', function (ev) {
                 ev.stopPropagation();
                 hideContextMenu();
-                patchMapping(m, { instructionSetName: null }, 'Instruction set removed from the model.');
+                patchMapping(m, { storedPromptName: null }, 'Instruction set removed from the model.');
             });
             $sub.append(none);
             (list || []).filter(function (s) { return s.name; })
@@ -2395,11 +2395,11 @@
                     $item.on('click', function (ev) {
                         ev.stopPropagation();
                         hideContextMenu();
-                        patchMapping(m, { instructionSetName: s.name }, 'Instruction set "' + s.name + '" applied to the model.');
+                        patchMapping(m, { storedPromptName: s.name }, 'Instruction set "' + s.name + '" applied to the model.');
                     });
                     $sub.append($item);
                 });
-        }).catch(function () { $sub.text('Could not load instruction sets.'); });
+        }).catch(function () { $sub.text('Could not load stored prompts.'); });
     }
 
     // Enum shapes as the API serializes them (numbers), mirroring the Windows editor's combos.
@@ -2533,7 +2533,7 @@
         var $shaping = section('Request shaping');
         // A dropdown with an explicit "None" entry (like the Windows dialog) instead of a blank
         // text box, so "no instruction set" reads as a deliberate choice rather than a GUI fail.
-        var $instructionSet = selectField($shaping, 'Instruction set', [['', 'None']], base.instructionSetName, '', 'Optional named instruction set prepended to this model\'s requests.');
+        var $instructionSet = selectField($shaping, 'Stored prompt', [['', 'None']], base.storedPromptName, '', 'Optional named stored prompt prepended to this model\'s requests.');
 
         // Capability table mirroring the Windows dialog: Auto-Detect / Set Defaults / Add /
         // Remove over a small Capability + Enabled grid, instead of a comma-separated text box.
@@ -2735,13 +2735,13 @@
             (creds || []).forEach(function (c) { $('<option>').val(c.name).appendTo('#credential-names'); });
         }).catch(function () { /* datalist is a convenience only */ });
         api('GET', '/api/settings', undefined, { silent: true }).then(function (settings) {
-            ((settings && settings.instructionSets) || []).forEach(function (set) {
+            ((settings && settings.storedPrompts) || []).forEach(function (set) {
                 var exists = $instructionSet.children('option').filter(function () { return this.value === set.name; }).length > 0;
                 if (!exists) $('<option>').val(set.name).text(set.name).appendTo($instructionSet);
             });
             // Re-apply the stored name now that the options exist. A name that is no longer in
             // the settings falls back to None, exactly like the Windows dialog's dropdown.
-            $instructionSet.val(base.instructionSetName || '');
+            $instructionSet.val(base.storedPromptName || '');
         }).catch(function () { /* the dropdown keeps just None */ });
 
         function probeBody(modelId) {
@@ -2833,7 +2833,7 @@
             merged.hidden = $hidden.prop('checked');
             merged.autoManaged = $autoManaged.prop('checked');
 
-            merged.instructionSetName = $instructionSet.val() || null;
+            merged.storedPromptName = $instructionSet.val() || null;
             merged.modelType = $modelType.val();
             merged.flowId = $flow.val() === '' ? null : parseInt($flow.val(), 10);
             merged.capabilities = capNormalize(capCollect());
@@ -3056,36 +3056,36 @@
         ]);
     }
 
-    // ------------------------------------------------------------------ instructions tab
-    function loadInstructions() {
-        api('GET', '/api/instructions').then(function (list) {
-            var $tbody = $('#instruction-table tbody').empty();
+    // ------------------------------------------------------------------ stored prompts tab
+    function loadStoredPrompts() {
+        api('GET', '/api/stored-prompts').then(function (list) {
+            var $tbody = $('#stored-prompt-table tbody').empty();
             if (!list.length) {
-                $tbody.append($('<tr>').append($('<td colspan="3" class="muted">').text('No instruction sets configured.')));
+                $tbody.append($('<tr>').append($('<td colspan="3" class="muted">').text('No stored prompts configured.')));
                 return;
             }
             list.forEach(function (s) {
                 var $preview = $('<button type="button">').text('Preview').on('click', function () {
                     openModal('Instruction set: ' + s.name,
                         $('<div class="field">')
-                            .append($('<label>').text('Instructions'))
-                            .append($('<pre class="tc-response">').text(s.instructions || '(empty)')),
+                            .append($('<label>').text('Prompt'))
+                            .append($('<pre class="tc-response">').text(s.prompt || '(empty)')),
                         [{ label: 'Close' }], true);
                 });
                 var $edit = $('<button type="button">').text('Edit').on('click', function () { instructionDialog(s); });
                 var $del = $('<button type="button" class="danger">').text('Delete').on('click', function () {
-                    confirmDialog('Delete instruction set',
-                        'Delete instruction set "' + s.name + '"? Models referencing it will lose the instruction set.',
+                    confirmDialog('Delete stored prompt',
+                        'Delete stored prompt "' + s.name + '"? Models referencing it will lose the stored prompt.',
                         function () {
-                            api('DELETE', '/api/instructions/' + encodeURIComponent(s.name)).then(function (res) {
+                            api('DELETE', '/api/stored-prompts/' + encodeURIComponent(s.name)).then(function (res) {
                                 toast('Instruction set deleted.' + (res && res.clearedMappings ? ' Cleared from ' + res.clearedMappings + ' model(s).' : ''));
-                                loadInstructions();
+                                loadStoredPrompts();
                             });
                         });
                 });
                 $tbody.append($('<tr>')
                     // The name clips at ~42 characters and the description wraps to at most two
-                    // lines (see #instruction-table in app.css); the title attributes carry the
+                    // lines (see #stored-prompt-table in app.css); the title attributes carry the
                     // full text on hover so nothing is unreachable, and the table never grows a
                     // horizontal scrollbar because of long text.
                     .append($('<td class="cell-name">').attr('title', s.name).text(s.name))
@@ -3096,7 +3096,7 @@
         });
     }
 
-    // Mirrors the Windows InstructionSetDialog: name and instructions are required, description is
+    // Mirrors the Windows StoredPromptDialog: name and prompt are required, description is
     // optional, and renaming a set follows every model that referenced the old name (the server
     // rewrites those references, so the Models tab shows the new name on its next load).
     function instructionDialog(existing) {
@@ -3111,35 +3111,35 @@
         var $name = field('Name', $('<input type="text">').val(editing ? existing.name : ''),
             editing ? 'Renaming updates every model that references this set.' : null);
         var $description = field('Description', $('<input type="text">').val(editing ? (existing.description || '') : ''));
-        var $instructions = field('Instructions', $('<textarea rows="12" spellcheck="false">').val(editing ? existing.instructions : ''));
+        var $prompt = field('Prompt', $('<textarea rows="12" spellcheck="false">').val(editing ? existing.prompt : ''));
 
         function save() {
             var name = $name.val().trim();
             if (!name) { modalError('Name is required.'); return; }
-            var instructions = $instructions.val().trim();
-            if (!instructions) { modalError('Instructions text is required.'); return; }
+            var prompt = $prompt.val().trim();
+            if (!prompt) { modalError('Prompt text is required.'); return; }
             var payload = {
                 name: name,
                 description: $description.val().trim() || null,
-                instructions: instructions
+                prompt: prompt
             };
             var request = editing
-                ? api('PUT', '/api/instructions/' + encodeURIComponent(existing.name), payload)
-                : api('POST', '/api/instructions', payload);
+                ? api('PUT', '/api/stored-prompts/' + encodeURIComponent(existing.name), payload)
+                : api('POST', '/api/stored-prompts', payload);
             request.then(function () {
                 closeModal();
                 toast(editing ? 'Instruction set updated.' : 'Instruction set added.');
-                loadInstructions();
+                loadStoredPrompts();
             }).catch(function (err) { modalError(err.message); });
         }
 
-        openModal(editing ? 'Edit instruction set' : 'Add instruction set', $body, [
+        openModal(editing ? 'Edit stored prompt' : 'Add stored prompt', $body, [
             { label: 'Cancel' },
             { label: 'Save', cls: 'primary', onClick: save }
         ], true);
     }
 
-    loaders.instructions = loadInstructions;
+    loaders.prompt = loadStoredPrompts;
 
     // ------------------------------------------------------------------ modules (rendered inside the MCP tab)
     function loadModules() {
@@ -3291,7 +3291,7 @@
 
     function schemaChoices(schema) {
         var kinds = schemaKinds(schema);
-        var choices = { credential: [], model: [], listenAddress: [], instructionSets: [] };
+        var choices = { credential: [], model: [], listenAddress: [], storedPrompts: [] };
         var jobs = [];
         if (kinds.credential) {
             jobs.push(api('GET', '/api/credentials', undefined, { silent: true }).then(function (l) {
@@ -4707,7 +4707,7 @@
                 { path: 'maxConcurrentCompactions', label: 'Max concurrent compactions', type: 'number', hint: '1–16. How many summarizations may run at once.' },
                 { path: 'enableCopilotCompactionRouting', label: 'Copilot compaction routing', type: 'bool', hint: 'Route Copilot-style compaction requests through the proxy\u2019s own summarizer.' },
                 { path: 'copilotCompactionModelName', label: 'Compaction model', type: 'models', hint: 'Model used for compaction summarization, chosen from the registered models. (none) clears the override.' },
-                { path: 'compactionInstructionSetName', label: 'Compaction instruction set', type: 'instructionSets', hint: 'Named instruction set prepended to summarization requests. (none) clears it.' }
+                { path: 'compactionStoredPromptName', label: 'Compaction stored prompt', type: 'storedPrompts', hint: 'Named stored prompt prepended to summarization requests. (none) clears it.' }
             ]
         },
         {
@@ -4746,7 +4746,7 @@
         }
     ];
 
-    // A stored value that is no longer offered — a deleted model, a renamed instruction set — has to
+    // A stored value that is no longer offered — a deleted model, a renamed stored prompt — has to
     // stay selectable. Left out of the list, the select falls back to its blank option and the next
     // unrelated Save writes the blank back, clearing a setting the operator never touched.
     function keepKnownValue($select, value) {
@@ -4928,7 +4928,7 @@
                 case 'credential':
                 case 'model':
                 case 'listenAddress':
-                case 'instructionSets': {
+                case 'storedPrompts': {
                     var $sel = $('<select>').attr('id', id);
                     if (f.kind !== 'enum') $sel.append($('<option>').val('').text(f.kind === 'credential' ? '(none)' : '(default)'));
                     if (f.kind === 'enum') {
@@ -5295,11 +5295,11 @@
                     levels.forEach(function (lvl) { $('<option>').val(lvl).text(lvl).appendTo($input); });
                     keepKnownValue($input, value);
                     $input.val(value || (levels.length ? levels[2] : 'Information'));
-                } else if (f.type === 'instructionSets') {
+                } else if (f.type === 'storedPrompts') {
                     // The names ship in this same view, so unlike the credential picker this needs no
                     // second round trip and can never land after Save has already run.
                     $input = $('<select>').append($('<option>').val('').text('(none)'));
-                    (getPath(view, 'instructionSets') || []).forEach(function (set) {
+                    (getPath(view, 'storedPrompts') || []).forEach(function (set) {
                         $('<option>').val(set.name).text(set.name).appendTo($input);
                     });
                     keepKnownValue($input, value);
@@ -6105,8 +6105,8 @@
             e.preventDefault();
             openCredentialContextMenu(e.originalEvent, findCredential($(this).attr('data-name')), $(this));
         });
-        $('#btn-add-instruction').on('click', function () { instructionDialog(); });
-        $('#btn-refresh-instructions').on('click', loadInstructions);
+        $('#btn-add-stored-prompt').on('click', function () { instructionDialog(); });
+        $('#btn-refresh-stored-prompts').on('click', loadStoredPrompts);
         $('#btn-add-credential').on('click', function () { credentialDialog(); });
         $('#btn-refresh-credentials').on('click', loadCredentials);
         $('#btn-refresh-modules').on('click', loadModules);

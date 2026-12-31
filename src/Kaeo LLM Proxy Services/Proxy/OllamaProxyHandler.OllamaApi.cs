@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Text;
@@ -348,8 +348,8 @@ partial class OllamaProxyHandler
             ? ollamaReq.Prompt
             : $"{systemPrefix}{SystemPromptComposer.Separator}{ollamaReq.Prompt}";
 
-        if (genDebugNotes is not null && mapping?.InstructionSetName is not null && instructionText is not null)
-            genDebugNotes.AppendLine(DebugNotes.InstructionInjection(mapping.InstructionSetName));
+        if (genDebugNotes is not null && mapping?.StoredPromptName is not null && instructionText is not null)
+            genDebugNotes.AppendLine(DebugNotes.InstructionInjection(mapping.StoredPromptName));
 
         var llamaReq = new LlamaCppCompletionRequest
         {
@@ -513,8 +513,8 @@ partial class OllamaProxyHandler
 
             if (debugNotes is not null)
             {
-                if (mapping?.InstructionSetName is not null)
-                    debugNotes.AppendLine(DebugNotes.InstructionInjection(mapping.InstructionSetName));
+                if (mapping?.StoredPromptName is not null)
+                    debugNotes.AppendLine(DebugNotes.InstructionInjection(mapping.StoredPromptName));
                 if (leadingSystemCount > 1)
                     debugNotes.AppendLine("messages: merged consecutive leading system messages into a single system message");
             }

@@ -366,7 +366,7 @@ public class ModelMappingCloneTests
             ReasoningEffort = "high",
             ReasoningEffortValues = ["low", "medium", "high"],
             ReasoningEffortFormat = ReasoningEffortFormat.Legacy | ReasoningEffortFormat.Modern,
-            InstructionSetName = "test-instructions",
+            StoredPromptName = "test-instructions",
             ContextSummarizeModelId = 7,
             ContextSummarizeModelName = "compact-target",
             RedactRequestBodies = true,

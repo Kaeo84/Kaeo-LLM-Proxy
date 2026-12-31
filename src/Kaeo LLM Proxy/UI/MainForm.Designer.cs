@@ -20,7 +20,7 @@ partial class MainForm
         _tabDashboard = new TabPage();
         _tabLogs = new TabPage();
         _tabSettings = new TabPage();
-        _tabInstructions = new TabPage();
+        _tabStoredPrompts = new TabPage();
         _tabCredentials = new TabPage();
         _tabModules = new TabPage();
         _tabMcp = new TabPage();
@@ -240,8 +240,8 @@ partial class MainForm
         _lblCopilotCompactionModel = new Label();
         _cmbCopilotCompactionModel = new ComboBox();
         _chkCopilotCompactionRouting = new CheckBox();
-        _lblCompactionInstructionSet = new Label();
-        _cmbCompactionInstructionSet = new ComboBox();
+        _lblCompactionStoredPrompt = new Label();
+        _cmbCompactionStoredPrompt = new ComboBox();
         _lblCompactionTarget = new Label();
         _txtCompactionTarget = new TextBox();
         _lblMaxConcurrentCompactions = new Label();
@@ -251,7 +251,7 @@ partial class MainForm
         _colMappingEnabled = new DataGridViewTextBoxColumn();
         _colProxyName = new DataGridViewTextBoxColumn();
         _colModelName = new DataGridViewTextBoxColumn();
-        _colInstructionSet = new DataGridViewTextBoxColumn();
+        _colStoredPrompt = new DataGridViewTextBoxColumn();
         _colReasoningEffort = new DataGridViewTextBoxColumn();
         _colMappingAuto = new DataGridViewTextBoxColumn();
         _grpListener = new GroupBox();
@@ -329,17 +329,17 @@ partial class MainForm
 
         _refreshTimer = new System.Windows.Forms.Timer(components);
 
-        // Instructions tab controls
-        _tlpInstructions = new TableLayoutPanel();
-        _lstInstructions = new ListView();
+        // StoredPrompts tab controls
+        _tlpStoredPrompts = new TableLayoutPanel();
+        _lstStoredPrompts = new ListView();
         _colInstrName = new ColumnHeader();
         _colInstrDescription = new ColumnHeader();
-        _flpInstructionButtons = new FlowLayoutPanel();
-        _btnAddInstruction = new Button();
-        _btnEditInstruction = new Button();
-        _btnRemoveInstruction = new Button();
-        _txtInstructionPreview = new TextBox();
-        _lblInstructionPreview = new Label();
+        _flpStoredPromptButtons = new FlowLayoutPanel();
+        _btnAddStoredPrompt = new Button();
+        _btnEditStoredPrompt = new Button();
+        _btnRemoveStoredPrompt = new Button();
+        _txtStoredPromptPreview = new TextBox();
+        _lblStoredPromptPreview = new Label();
 
         // Credentials tab controls
         _tlpCredentials = new TableLayoutPanel();
@@ -508,7 +508,7 @@ partial class MainForm
         _tabControl.Controls.Add(_tabDashboard);
         _tabControl.Controls.Add(_tabLogs);
         _tabControl.Controls.Add(_tabSettings);
-        _tabControl.Controls.Add(_tabInstructions);
+        _tabControl.Controls.Add(_tabStoredPrompts);
         _tabControl.Controls.Add(_tabCredentials);
         _tabControl.Controls.Add(_tabMcp);
         _tabControl.Controls.Add(_tabTest);
@@ -1627,8 +1627,8 @@ partial class MainForm
         _tlpSettings.Controls.Add(_grpSseKeepAlive, 0, 20);
         _tlpSettings.SetColumnSpan(_grpLogging, 2);
         _tlpSettings.Controls.Add(_grpLogging, 0, 21);
-        _tlpSettings.Controls.Add(_lblCompactionInstructionSet, 0, 22);
-        _tlpSettings.Controls.Add(_cmbCompactionInstructionSet, 1, 22);
+        _tlpSettings.Controls.Add(_lblCompactionStoredPrompt, 0, 22);
+        _tlpSettings.Controls.Add(_cmbCompactionStoredPrompt, 1, 22);
         _tlpSettings.Controls.Add(_lblCompactionTarget, 0, 23);
         _tlpSettings.Controls.Add(_txtCompactionTarget, 1, 23);
         _tlpSettings.Controls.Add(_lblMaxConcurrentCompactions, 0, 24);
@@ -1748,16 +1748,16 @@ partial class MainForm
         _txtOctopusVersion.Margin = new Padding(4, 6, 4, 4);
         _txtOctopusVersion.Name = "_txtOctopusVersion";
 
-        _lblCompactionInstructionSet.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-        _lblCompactionInstructionSet.AutoSize = true;
-        _lblCompactionInstructionSet.Margin = new Padding(4, 8, 8, 4);
-        _lblCompactionInstructionSet.Name = "_lblCompactionInstructionSet";
-        _lblCompactionInstructionSet.Text = "Compaction Instructions:";
+        _lblCompactionStoredPrompt.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        _lblCompactionStoredPrompt.AutoSize = true;
+        _lblCompactionStoredPrompt.Margin = new Padding(4, 8, 8, 4);
+        _lblCompactionStoredPrompt.Name = "_lblCompactionStoredPrompt";
+        _lblCompactionStoredPrompt.Text = "Compaction Stored Prompt:";
 
-        _cmbCompactionInstructionSet.Dock = DockStyle.Fill;
-        _cmbCompactionInstructionSet.DropDownStyle = ComboBoxStyle.DropDownList;
-        _cmbCompactionInstructionSet.Margin = new Padding(4, 6, 4, 4);
-        _cmbCompactionInstructionSet.Name = "_cmbCompactionInstructionSet";
+        _cmbCompactionStoredPrompt.Dock = DockStyle.Fill;
+        _cmbCompactionStoredPrompt.DropDownStyle = ComboBoxStyle.DropDownList;
+        _cmbCompactionStoredPrompt.Margin = new Padding(4, 6, 4, 4);
+        _cmbCompactionStoredPrompt.Name = "_cmbCompactionStoredPrompt";
 
         _lblCompactionTarget.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         _lblCompactionTarget.AutoSize = true;
@@ -1946,7 +1946,7 @@ partial class MainForm
         _dgvMappings.Columns.Add(_colMappingEnabled);
         _dgvMappings.Columns.Add(_colProxyName);
         _dgvMappings.Columns.Add(_colModelName);
-        _dgvMappings.Columns.Add(_colInstructionSet);
+        _dgvMappings.Columns.Add(_colStoredPrompt);
         _dgvMappings.Columns.Add(_colReasoningEffort);
         _dgvMappings.Columns.Add(_colMappingAuto);
         _dgvMappings.Dock = DockStyle.Fill;
@@ -1967,10 +1967,10 @@ partial class MainForm
         _colModelName.Name = "_colModelName";
         _colModelName.FillWeight = 120;
 
-        _colInstructionSet.HeaderText = "Instruction Set";
-        _colInstructionSet.Name = "_colInstructionSet";
-        _colInstructionSet.FillWeight = 120;
-        _colInstructionSet.DefaultCellStyle.NullValue = string.Empty;
+        _colStoredPrompt.HeaderText = "StoredPrompt Set";
+        _colStoredPrompt.Name = "_colStoredPrompt";
+        _colStoredPrompt.FillWeight = 120;
+        _colStoredPrompt.DefaultCellStyle.NullValue = string.Empty;
 
         _colReasoningEffort.HeaderText = "Reasoning Effort";
         _colReasoningEffort.Name = "_colReasoningEffort";
@@ -2279,91 +2279,91 @@ partial class MainForm
         _refreshTimer.Interval = 1500;
         _refreshTimer.Tick += RefreshTimer_Tick;
 
-        // ── Instructions tab ───────────────────────────────────────────────────
+        // ── StoredPrompts tab ───────────────────────────────────────────────────
 
-        // _tabInstructions
-        _tabInstructions.Controls.Add(_tlpInstructions);
-        _tabInstructions.Dock = DockStyle.Fill;
-        _tabInstructions.Name = "_tabInstructions";
-        _tabInstructions.Padding = new Padding(8);
-        _tabInstructions.Text = "Instructions";
+        // _tabStoredPrompts
+        _tabStoredPrompts.Controls.Add(_tlpStoredPrompts);
+        _tabStoredPrompts.Dock = DockStyle.Fill;
+        _tabStoredPrompts.Name = "_tabStoredPrompts";
+        _tabStoredPrompts.Padding = new Padding(8);
+        _tabStoredPrompts.Text = "Stored Prompts";
 
-        // _tlpInstructions — 1 column, 4 rows: list | buttons | preview label | preview text
-        _tlpInstructions.ColumnCount = 1;
-        _tlpInstructions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-        _tlpInstructions.Controls.Add(_lstInstructions, 0, 0);
-        _tlpInstructions.Controls.Add(_flpInstructionButtons, 0, 1);
-        _tlpInstructions.Controls.Add(_lblInstructionPreview, 0, 2);
-        _tlpInstructions.Controls.Add(_txtInstructionPreview, 0, 3);
-        _tlpInstructions.Dock = DockStyle.Fill;
-        _tlpInstructions.Name = "_tlpInstructions";
-        _tlpInstructions.RowCount = 4;
-        _tlpInstructions.RowStyles.Add(new RowStyle(SizeType.Percent, 50F));
-        _tlpInstructions.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        _tlpInstructions.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        _tlpInstructions.RowStyles.Add(new RowStyle(SizeType.Percent, 50F));
+        // _tlpStoredPrompts — 1 column, 4 rows: list | buttons | preview label | preview text
+        _tlpStoredPrompts.ColumnCount = 1;
+        _tlpStoredPrompts.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        _tlpStoredPrompts.Controls.Add(_lstStoredPrompts, 0, 0);
+        _tlpStoredPrompts.Controls.Add(_flpStoredPromptButtons, 0, 1);
+        _tlpStoredPrompts.Controls.Add(_lblStoredPromptPreview, 0, 2);
+        _tlpStoredPrompts.Controls.Add(_txtStoredPromptPreview, 0, 3);
+        _tlpStoredPrompts.Dock = DockStyle.Fill;
+        _tlpStoredPrompts.Name = "_tlpStoredPrompts";
+        _tlpStoredPrompts.RowCount = 4;
+        _tlpStoredPrompts.RowStyles.Add(new RowStyle(SizeType.Percent, 50F));
+        _tlpStoredPrompts.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        _tlpStoredPrompts.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        _tlpStoredPrompts.RowStyles.Add(new RowStyle(SizeType.Percent, 50F));
 
-        // _lstInstructions
-        _lstInstructions.Columns.Add(_colInstrName);
-        _lstInstructions.Columns.Add(_colInstrDescription);
-        _lstInstructions.Dock = DockStyle.Fill;
-        _lstInstructions.FullRowSelect = true;
-        _lstInstructions.GridLines = true;
-        _lstInstructions.Margin = new Padding(0, 0, 0, 8);
-        _lstInstructions.MultiSelect = false;
-        _lstInstructions.Name = "_lstInstructions";
-        _lstInstructions.View = View.Details;
-        _lstInstructions.SelectedIndexChanged += LstInstructions_SelectedIndexChanged;
-        _lstInstructions.DoubleClick += LstInstructions_DoubleClick;
+        // _lstStoredPrompts
+        _lstStoredPrompts.Columns.Add(_colInstrName);
+        _lstStoredPrompts.Columns.Add(_colInstrDescription);
+        _lstStoredPrompts.Dock = DockStyle.Fill;
+        _lstStoredPrompts.FullRowSelect = true;
+        _lstStoredPrompts.GridLines = true;
+        _lstStoredPrompts.Margin = new Padding(0, 0, 0, 8);
+        _lstStoredPrompts.MultiSelect = false;
+        _lstStoredPrompts.Name = "_lstStoredPrompts";
+        _lstStoredPrompts.View = View.Details;
+        _lstStoredPrompts.SelectedIndexChanged += LstStoredPrompts_SelectedIndexChanged;
+        _lstStoredPrompts.DoubleClick += LstStoredPrompts_DoubleClick;
 
         _colInstrName.Text = "Name";
         _colInstrName.Width = 200;
         _colInstrDescription.Text = "Description";
         _colInstrDescription.Width = 400;
 
-        // _flpInstructionButtons
-        _flpInstructionButtons.AutoSize = true;
-        _flpInstructionButtons.Controls.Add(_btnAddInstruction);
-        _flpInstructionButtons.Controls.Add(_btnEditInstruction);
-        _flpInstructionButtons.Controls.Add(_btnRemoveInstruction);
-        _flpInstructionButtons.Dock = DockStyle.Fill;
-        _flpInstructionButtons.FlowDirection = FlowDirection.LeftToRight;
-        _flpInstructionButtons.Margin = new Padding(0, 0, 0, 8);
-        _flpInstructionButtons.Name = "_flpInstructionButtons";
-        _flpInstructionButtons.WrapContents = false;
+        // _flpStoredPromptButtons
+        _flpStoredPromptButtons.AutoSize = true;
+        _flpStoredPromptButtons.Controls.Add(_btnAddStoredPrompt);
+        _flpStoredPromptButtons.Controls.Add(_btnEditStoredPrompt);
+        _flpStoredPromptButtons.Controls.Add(_btnRemoveStoredPrompt);
+        _flpStoredPromptButtons.Dock = DockStyle.Fill;
+        _flpStoredPromptButtons.FlowDirection = FlowDirection.LeftToRight;
+        _flpStoredPromptButtons.Margin = new Padding(0, 0, 0, 8);
+        _flpStoredPromptButtons.Name = "_flpStoredPromptButtons";
+        _flpStoredPromptButtons.WrapContents = false;
 
-        _btnAddInstruction.AutoSize = true;
-        _btnAddInstruction.Margin = new Padding(0, 0, 8, 0);
-        _btnAddInstruction.Name = "_btnAddInstruction";
-        _btnAddInstruction.Text = "Add New";
-        _btnAddInstruction.Click += BtnAddInstruction_Click;
+        _btnAddStoredPrompt.AutoSize = true;
+        _btnAddStoredPrompt.Margin = new Padding(0, 0, 8, 0);
+        _btnAddStoredPrompt.Name = "_btnAddStoredPrompt";
+        _btnAddStoredPrompt.Text = "Add New";
+        _btnAddStoredPrompt.Click += BtnAddStoredPrompt_Click;
 
-        _btnEditInstruction.AutoSize = true;
-        _btnEditInstruction.Margin = new Padding(0, 0, 8, 0);
-        _btnEditInstruction.Name = "_btnEditInstruction";
-        _btnEditInstruction.Text = "Edit";
-        _btnEditInstruction.Click += BtnEditInstruction_Click;
+        _btnEditStoredPrompt.AutoSize = true;
+        _btnEditStoredPrompt.Margin = new Padding(0, 0, 8, 0);
+        _btnEditStoredPrompt.Name = "_btnEditStoredPrompt";
+        _btnEditStoredPrompt.Text = "Edit";
+        _btnEditStoredPrompt.Click += BtnEditStoredPrompt_Click;
 
-        _btnRemoveInstruction.AutoSize = true;
-        _btnRemoveInstruction.Margin = new Padding(0, 0, 8, 0);
-        _btnRemoveInstruction.Name = "_btnRemoveInstruction";
-        _btnRemoveInstruction.Text = "Remove";
-        _btnRemoveInstruction.Click += BtnRemoveInstruction_Click;
+        _btnRemoveStoredPrompt.AutoSize = true;
+        _btnRemoveStoredPrompt.Margin = new Padding(0, 0, 8, 0);
+        _btnRemoveStoredPrompt.Name = "_btnRemoveStoredPrompt";
+        _btnRemoveStoredPrompt.Text = "Remove";
+        _btnRemoveStoredPrompt.Click += BtnRemoveStoredPrompt_Click;
 
-        // _lblInstructionPreview
-        _lblInstructionPreview.AutoSize = true;
-        _lblInstructionPreview.Dock = DockStyle.Fill;
-        _lblInstructionPreview.Margin = new Padding(0, 0, 0, 4);
-        _lblInstructionPreview.Name = "_lblInstructionPreview";
-        _lblInstructionPreview.Text = "Preview:";
+        // _lblStoredPromptPreview
+        _lblStoredPromptPreview.AutoSize = true;
+        _lblStoredPromptPreview.Dock = DockStyle.Fill;
+        _lblStoredPromptPreview.Margin = new Padding(0, 0, 0, 4);
+        _lblStoredPromptPreview.Name = "_lblStoredPromptPreview";
+        _lblStoredPromptPreview.Text = "Preview:";
 
-        // _txtInstructionPreview
-        _txtInstructionPreview.Dock = DockStyle.Fill;
-        _txtInstructionPreview.Margin = new Padding(0);
-        _txtInstructionPreview.Multiline = true;
-        _txtInstructionPreview.Name = "_txtInstructionPreview";
-        _txtInstructionPreview.ReadOnly = true;
-        _txtInstructionPreview.ScrollBars = ScrollBars.Vertical;
+        // _txtStoredPromptPreview
+        _txtStoredPromptPreview.Dock = DockStyle.Fill;
+        _txtStoredPromptPreview.Margin = new Padding(0);
+        _txtStoredPromptPreview.Multiline = true;
+        _txtStoredPromptPreview.Name = "_txtStoredPromptPreview";
+        _txtStoredPromptPreview.ReadOnly = true;
+        _txtStoredPromptPreview.ScrollBars = ScrollBars.Vertical;
 
         // ── Credentials tab ─────────────────────────────────────────────────
 
@@ -3242,10 +3242,10 @@ partial class MainForm
         _flpLogsButtons.ResumeLayout(false);
         _flpLogsButtons.PerformLayout();
         _tabSettings.ResumeLayout(false);
-        _tabInstructions.ResumeLayout(false);
-        _tlpInstructions.ResumeLayout(false);
-        _tlpInstructions.PerformLayout();
-        _flpInstructionButtons.ResumeLayout(false);
+        _tabStoredPrompts.ResumeLayout(false);
+        _tlpStoredPrompts.ResumeLayout(false);
+        _tlpStoredPrompts.PerformLayout();
+        _flpStoredPromptButtons.ResumeLayout(false);
         _tabCredentials.ResumeLayout(false);
         _tlpCredentials.ResumeLayout(false);
         _tlpCredentials.PerformLayout();
@@ -3509,8 +3509,8 @@ partial class MainForm
     private Label _lblCopilotCompactionModel;
     private ComboBox _cmbCopilotCompactionModel;
     private CheckBox _chkCopilotCompactionRouting;
-    private Label _lblCompactionInstructionSet;
-    private ComboBox _cmbCompactionInstructionSet;
+    private Label _lblCompactionStoredPrompt;
+    private ComboBox _cmbCompactionStoredPrompt;
     private Label _lblCompactionTarget;
     private TextBox _txtCompactionTarget;
     private Label _lblMaxConcurrentCompactions;
@@ -3520,7 +3520,7 @@ partial class MainForm
     private DataGridViewTextBoxColumn _colMappingEnabled;
     private DataGridViewTextBoxColumn _colProxyName;
     private DataGridViewTextBoxColumn _colModelName;
-    private DataGridViewTextBoxColumn _colInstructionSet;
+    private DataGridViewTextBoxColumn _colStoredPrompt;
     private DataGridViewTextBoxColumn _colReasoningEffort;
     private DataGridViewTextBoxColumn _colMappingAuto;
     private FlowLayoutPanel _flpMappingButtons;
@@ -3601,18 +3601,18 @@ partial class MainForm
     private Label _lblLogRetention;
     private TextBox _txtLogRetention;
 
-    // Instructions tab
-    private TabPage _tabInstructions;
-    private TableLayoutPanel _tlpInstructions;
-    private ListView _lstInstructions;
+    // StoredPrompts tab
+    private TabPage _tabStoredPrompts;
+    private TableLayoutPanel _tlpStoredPrompts;
+    private ListView _lstStoredPrompts;
     private ColumnHeader _colInstrName;
     private ColumnHeader _colInstrDescription;
-    private FlowLayoutPanel _flpInstructionButtons;
-    private Button _btnAddInstruction;
-    private Button _btnEditInstruction;
-    private Button _btnRemoveInstruction;
-    private Label _lblInstructionPreview;
-    private TextBox _txtInstructionPreview;
+    private FlowLayoutPanel _flpStoredPromptButtons;
+    private Button _btnAddStoredPrompt;
+    private Button _btnEditStoredPrompt;
+    private Button _btnRemoveStoredPrompt;
+    private Label _lblStoredPromptPreview;
+    private TextBox _txtStoredPromptPreview;
 
     // Credentials tab
     private TabPage _tabCredentials;

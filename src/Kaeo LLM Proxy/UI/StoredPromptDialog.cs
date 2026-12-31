@@ -2,15 +2,15 @@ using Kaeo.LlmProxy.Core.Models;
 
 namespace Kaeo.LlmProxy;
 
-internal sealed class InstructionSetDialog : Form
+internal sealed class StoredPromptDialog : Form
 {
     private readonly TableLayoutPanel _tlpMain = new();
     private readonly Label _lblName = new();
     private readonly TextBox _txtName = new();
     private readonly Label _lblDescription = new();
     private readonly TextBox _txtDescription = new();
-    private readonly Label _lblInstructions = new();
-    private readonly TextBox _txtInstructions = new();
+    private readonly Label _lblStoredPrompts = new();
+    private readonly TextBox _txtStoredPrompts = new();
     private readonly FlowLayoutPanel _flpButtons = new();
     private readonly Button _btnOk = new();
     private readonly Button _btnCancel = new();
@@ -21,7 +21,7 @@ internal sealed class InstructionSetDialog : Form
     private string? _originalName;
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-    public string InstructionName
+    public string StoredPromptName
     {
         get => _txtName.Text.Trim();
         set => _txtName.Text = value;
@@ -35,13 +35,13 @@ internal sealed class InstructionSetDialog : Form
     }
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-    public string Instructions
+    public string StoredPrompts
     {
-        get => _txtInstructions.Text.Trim();
-        set => _txtInstructions.Text = value;
+        get => _txtStoredPrompts.Text.Trim();
+        set => _txtStoredPrompts.Text = value;
     }
 
-    public InstructionSetDialog()
+    public StoredPromptDialog()
     {
         SuspendLayout();
 
@@ -53,9 +53,9 @@ internal sealed class InstructionSetDialog : Form
         _tlpMain.Controls.Add(_txtName, 1, 0);
         _tlpMain.Controls.Add(_lblDescription, 0, 1);
         _tlpMain.Controls.Add(_txtDescription, 1, 1);
-        _tlpMain.Controls.Add(_lblInstructions, 0, 2);
-        _tlpMain.SetColumnSpan(_txtInstructions, 2);
-        _tlpMain.Controls.Add(_txtInstructions, 0, 3);
+        _tlpMain.Controls.Add(_lblStoredPrompts, 0, 2);
+        _tlpMain.SetColumnSpan(_txtStoredPrompts, 2);
+        _tlpMain.Controls.Add(_txtStoredPrompts, 0, 3);
         _tlpMain.SetColumnSpan(_flpButtons, 2);
         _tlpMain.Controls.Add(_flpButtons, 0, 4);
         _tlpMain.Dock = DockStyle.Fill;
@@ -87,17 +87,17 @@ internal sealed class InstructionSetDialog : Form
         _txtDescription.Dock = DockStyle.Fill;
         _txtDescription.Margin = new Padding(0, 4, 0, 4);
 
-        // _lblInstructions
-        _lblInstructions.AutoSize = true;
-        _lblInstructions.Margin = new Padding(0, 8, 0, 4);
-        _lblInstructions.Text = "Instructions:";
+        // _lblStoredPrompts
+        _lblStoredPrompts.AutoSize = true;
+        _lblStoredPrompts.Margin = new Padding(0, 8, 0, 4);
+        _lblStoredPrompts.Text = "StoredPrompts:";
 
-        // _txtInstructions
-        _txtInstructions.Dock = DockStyle.Fill;
-        _txtInstructions.Margin = new Padding(0, 0, 0, 8);
-        _txtInstructions.Multiline = true;
-        _txtInstructions.ScrollBars = ScrollBars.Vertical;
-        _txtInstructions.AcceptsReturn = true;
+        // _txtStoredPrompts
+        _txtStoredPrompts.Dock = DockStyle.Fill;
+        _txtStoredPrompts.Margin = new Padding(0, 0, 0, 8);
+        _txtStoredPrompts.Multiline = true;
+        _txtStoredPrompts.ScrollBars = ScrollBars.Vertical;
+        _txtStoredPrompts.AcceptsReturn = true;
 
         // _flpButtons
         _flpButtons.AutoSize = true;
@@ -134,7 +134,7 @@ internal sealed class InstructionSetDialog : Form
         MinimizeBox = false;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.CenterParent;
-        Text = "Instruction Set";
+        Text = "StoredPrompt Set";
 
         ResumeLayout(false);
     }
@@ -145,7 +145,7 @@ internal sealed class InstructionSetDialog : Form
     /// </summary>
     private void BtnOk_Click(object? sender, EventArgs e)
     {
-        string name = InstructionName;
+        string name = StoredPromptName;
         if (string.IsNullOrWhiteSpace(name))
         {
             MessageBox.Show(this, "Name is required.", "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -156,46 +156,46 @@ internal sealed class InstructionSetDialog : Form
         if (!string.Equals(name, _originalName, StringComparison.OrdinalIgnoreCase)
             && _existingNames.Any(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase)))
         {
-            MessageBox.Show(this, $"An instruction set named '{name}' already exists.", "Duplicate Name",
+            MessageBox.Show(this, $"A stored prompt named '{name}' already exists.", "Duplicate Name",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
             DialogResult = DialogResult.None;
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(Instructions))
+        if (string.IsNullOrWhiteSpace(StoredPrompts))
         {
-            MessageBox.Show(this, "Instructions text is required.", "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, "StoredPrompts text is required.", "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             DialogResult = DialogResult.None;
         }
     }
 
-    public static InstructionSet? ShowAddEditDialog(
-        IWin32Window owner, InstructionSet? existingSet = null, IReadOnlyCollection<string>? existingNames = null)
+    public static StoredPrompt? ShowAddEditDialog(
+        IWin32Window owner, StoredPrompt? existingSet = null, IReadOnlyCollection<string>? existingNames = null)
     {
-        using InstructionSetDialog dlg = new();
+        using StoredPromptDialog dlg = new();
         dlg._existingNames = existingNames ?? [];
         dlg._originalName = existingSet?.Name;
 
         if (existingSet is not null)
         {
-            dlg.Text = "Edit Instruction Set";
-            dlg.InstructionName = existingSet.Name;
+            dlg.Text = "Edit Stored Prompt";
+            dlg.StoredPromptName = existingSet.Name;
             dlg.Description = existingSet.Description ?? string.Empty;
-            dlg.Instructions = existingSet.Instructions;
+            dlg.StoredPrompts = existingSet.Prompt;
         }
         else
         {
-            dlg.Text = "Add Instruction Set";
+            dlg.Text = "Add Stored Prompt";
         }
 
         if (dlg.ShowDialog(owner) != DialogResult.OK)
             return null;
 
-        return new InstructionSet
+        return new StoredPrompt
         {
-            Name = dlg.InstructionName,
+            Name = dlg.StoredPromptName,
             Description = string.IsNullOrWhiteSpace(dlg.Description) ? null : dlg.Description,
-            Instructions = dlg.Instructions
+            Prompt = dlg.StoredPrompts
         };
     }
 }

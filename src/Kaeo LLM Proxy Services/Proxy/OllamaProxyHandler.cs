@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Text;
@@ -86,7 +86,7 @@ internal sealed partial class OllamaProxyHandler(AppSettings settings, Statistic
         private static AutoCompactionService CreateAutoCompactionService(AppSettings settings)
         {
             AutoCompactionService service = new(BuildHttpClient());
-            service.Configure(settings.ResolveCompactionInstructions(), settings.CompactionTargetTokens);
+            service.Configure(settings.ResolveCompactionStoredPrompt(), settings.CompactionTargetTokens);
             service.SetMaxConcurrentCompactions(settings.MaxConcurrentCompactions);
             return service;
         }
@@ -103,7 +103,7 @@ internal sealed partial class OllamaProxyHandler(AppSettings settings, Statistic
         private void ApplyCompactionSettings()
                 {
                     _autoCompactionService.Configure(
-                        _settings.ResolveCompactionInstructions(),
+                        _settings.ResolveCompactionStoredPrompt(),
                         _settings.CompactionTargetTokens);
 
                     _autoCompactionService.SetMaxConcurrentCompactions(_settings.MaxConcurrentCompactions);

@@ -93,8 +93,8 @@ public sealed class VsPackage : AsyncPackage
                 if (root is null)
                     return;
                 var settings = await new ExtensionSettingsStore().LoadAsync().ConfigureAwait(false);
-                IEnumerable<InstructionEntry> entries = settings.Instructions is { Length: > 0 }
-                    ? settings.Instructions
+                IEnumerable<InstructionEntry> entries = settings.Prompt is { Length: > 0 }
+                    ? settings.Prompt
                     : InstructionFileLoader.DefaultEntries();
                 await Task.Run(() => InstructionFileLoader.EnsureDefaultFiles(entries, root)).ConfigureAwait(false);
             }

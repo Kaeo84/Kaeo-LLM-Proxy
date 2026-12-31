@@ -28,15 +28,15 @@ internal sealed class ModuleScanRequest
 }
 
 /// <summary>
-/// Instruction set create/update payload for the Instructions tab. Name and Instructions are
+/// Stored prompt create/update payload for the Instructions tab. Name and Instructions are
 /// required; Description is optional. On update the route's {name} identifies the set and the
 /// payload's Name may rename it.
 /// </summary>
-internal sealed class InstructionSetWrite
+internal sealed class StoredPromptWrite
 {
     public string Name { get; set; } = "";
     public string? Description { get; set; }
-    public string Instructions { get; set; } = "";
+    public string Prompt { get; set; } = "";
 }
 
 /// <summary>
@@ -79,7 +79,7 @@ internal sealed class SettingsUpdate
     public bool? EnableCopilotCompactionRouting { get; set; }
 
     /// <summary>Empty string clears the selection ("none"); null leaves it untouched.</summary>
-    public string? CompactionInstructionSetName { get; set; }
+    public string? CompactionStoredPromptName { get; set; }
 
     public int? ModelDiscoveryTimeoutSeconds { get; set; }
 

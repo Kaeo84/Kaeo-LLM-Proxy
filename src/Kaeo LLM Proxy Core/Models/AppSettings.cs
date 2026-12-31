@@ -208,13 +208,13 @@ internal static class AutoCompactPathsExtensions
 }
 
 /// <summary>Named custom instruction set that can be injected into AI requests.</summary>
-internal sealed class InstructionSet
+internal sealed class StoredPrompt
 {
     /// <summary>Unique name for this instruction set.</summary>
     public string Name { get; set; } = string.Empty;
 
     /// <summary>The instruction text to inject into requests.</summary>
-    public string Instructions { get; set; } = string.Empty;
+    public string Prompt { get; set; } = string.Empty;
 
     /// <summary>Optional description for this instruction set.</summary>
     public string? Description { get; set; }
@@ -494,15 +494,15 @@ internal sealed class RuntimeSettings
         /// Name of the instruction set that drives every compaction summarization, or null to use the
         /// built-in summarizer prompt. One installation-wide choice, matching
         /// <see cref="CopilotCompactionModelName"/>: the compaction model is global, so its instructions
-        /// are too. Resolved through <see cref="FindInstructionSet"/>; read the text through
-        /// <see cref="ResolveCompactionInstructions"/> rather than dereferencing this name.
+        /// are too. Resolved through <see cref="FindStoredPrompt"/>; read the text through
+        /// <see cref="ResolveCompactionStoredPrompt"/> rather than dereferencing this name.
         /// </summary>
         /// <remarks>
         /// This replaces the summarizer prompt only. The reducer that merges chunk summaries keeps its
         /// own prompt, because merging and summarizing are different instructions — substituting one for
         /// the other would lose the tool-activity consolidation the reducer exists to perform.
         /// </remarks>
-        public string? CompactionInstructionSetName { get; set; }
+        public string? CompactionStoredPromptName { get; set; }
 
         /// <summary>
         /// Advisory ceiling, in tokens, for the summary the compaction model produces. 0 (default) means
@@ -828,7 +828,7 @@ internal sealed class ModelMapping
     /// Optional name of the instruction set to inject into requests for this model.
     /// When specified, the instructions will be prepended to the conversation.
     /// </summary>
-    public string? InstructionSetName { get; set; }
+    public string? StoredPromptName { get; set; }
 
     /// <summary>
     /// Optional ID of another proxy model to route context-summarize /compact requests to.
@@ -1104,7 +1104,7 @@ internal sealed class ModelMapping
             ReasoningEffort = ReasoningEffort,
             ReasoningEffortValues = [.. ReasoningEffortValues],
             ReasoningEffortFormat = ReasoningEffortFormat,
-            InstructionSetName = InstructionSetName,
+            StoredPromptName = StoredPromptName,
             ContextSummarizeModelId = ContextSummarizeModelId,
             ContextSummarizeModelName = ContextSummarizeModelName,
             RedactRequestBodies = RedactRequestBodies,
@@ -1414,7 +1414,7 @@ internal sealed class AppSettings
 
     /// <summary>Named instruction sets loaded from the application database at startup.</summary>
     [JsonIgnore]
-    public List<InstructionSet> InstructionSets { get; set; } = [];
+    public List<StoredPrompt> StoredPrompts { get; set; } = [];
 
     /// <summary>Named credentials (secrets) loaded from the application database at startup.</summary>
     [JsonIgnore]
@@ -1764,7 +1764,7 @@ internal sealed class AppSettings
     /// built-in summarizer prompt. Installation-wide, like the compaction model it accompanies.
     /// </summary>
     [JsonIgnore]
-    public string? CompactionInstructionSetName { get; set; }
+    public string? CompactionStoredPromptName { get; set; }
 
     /// <summary>
     /// Advisory ceiling, in tokens, for the summary the compaction model produces. Min: 0,
@@ -2145,10 +2145,10 @@ internal sealed class AppSettings
 
         // Same treatment for the instructions: a blank name means "use the built-in summarizer
         // prompt", not an instruction set named " ".
-        if (string.IsNullOrWhiteSpace(CompactionInstructionSetName))
-            CompactionInstructionSetName = null;
+        if (string.IsNullOrWhiteSpace(CompactionStoredPromptName))
+            CompactionStoredPromptName = null;
         else
-            CompactionInstructionSetName = CompactionInstructionSetName.Trim();
+            CompactionStoredPromptName = CompactionStoredPromptName.Trim();
 
         // Deployment labels are free text with no validation, but a blank entry means "not set" so
         // the dashboard can distinguish an unset label from one the pipeline actually supplied.
@@ -2243,7 +2243,7 @@ internal sealed class AppSettings
             EnableModelAutoDiscovery = EnableModelAutoDiscovery,
             ModelAutoDiscoveryIntervalSeconds = ModelAutoDiscoveryIntervalSeconds,
             ModelAutoDiscoveryOfflineMinutes = ModelAutoDiscoveryOfflineMinutes,
-            CompactionInstructionSetName = CompactionInstructionSetName,
+            CompactionStoredPromptName = CompactionStoredPromptName,
             CompactionTargetTokens = CompactionTargetTokens,
             CopilotCompactionModelName = CopilotCompactionModelName,
             EnableCopilotCompactionRouting = EnableCopilotCompactionRouting,
@@ -2282,10 +2282,10 @@ internal sealed class AppSettings
             RuntimePassphrase = RuntimePassphrase,
             ModelMappings = [.. ModelMappings.Select(m => m.Clone())],
             Flows = [.. Flows.Select(f => new FlowRecord { Id = f.Id, Name = f.Name, Definition = f.Definition.Duplicate() })],
-            InstructionSets = [.. InstructionSets.Select(i => new InstructionSet
+            StoredPrompts = [.. StoredPrompts.Select(i => new StoredPrompt
             {
                 Name = i.Name,
-                Instructions = i.Instructions,
+                Prompt = i.Prompt,
                 Description = i.Description,
             })],
             Credentials = [.. credentialSnapshot.Select(c => new StoredCredential
@@ -2325,7 +2325,7 @@ internal sealed class AppSettings
         ModelAutoDiscoveryOfflineMinutes = ModelAutoDiscoveryOfflineMinutes,
         CopilotCompactionModelName = CopilotCompactionModelName,
         EnableCopilotCompactionRouting = EnableCopilotCompactionRouting,
-        CompactionInstructionSetName = CompactionInstructionSetName,
+        CompactionStoredPromptName = CompactionStoredPromptName,
         CompactionTargetTokens = CompactionTargetTokens,
         EnablePerformanceSampling = EnablePerformanceSampling,
         EnableApiExplorer = EnableApiExplorer,
@@ -2360,7 +2360,7 @@ internal sealed class AppSettings
         ModelAutoDiscoveryOfflineMinutes = runtimeSettings.ModelAutoDiscoveryOfflineMinutes;
         CopilotCompactionModelName = runtimeSettings.CopilotCompactionModelName;
         EnableCopilotCompactionRouting = runtimeSettings.EnableCopilotCompactionRouting;
-        CompactionInstructionSetName = runtimeSettings.CompactionInstructionSetName;
+        CompactionStoredPromptName = runtimeSettings.CompactionStoredPromptName;
         CompactionTargetTokens = runtimeSettings.CompactionTargetTokens;
         EnablePerformanceSampling = runtimeSettings.EnablePerformanceSampling;
         EnableApiExplorer = runtimeSettings.EnableApiExplorer;
@@ -2568,12 +2568,12 @@ internal sealed class AppSettings
     /// Finds an instruction set by name (case-insensitive).
     /// Returns null when no instruction set with the given name exists.
     /// </summary>
-    public InstructionSet? FindInstructionSet(string? name)
+    public StoredPrompt? FindStoredPrompt(string? name)
     {
         if (string.IsNullOrWhiteSpace(name))
             return null;
 
-        foreach (InstructionSet instructionSet in InstructionSets)
+        foreach (StoredPrompt instructionSet in StoredPrompts)
         {
             if (string.Equals(instructionSet.Name, name, StringComparison.OrdinalIgnoreCase))
                 return instructionSet;
@@ -2587,16 +2587,16 @@ internal sealed class AppSettings
     /// built-in summarizer prompt.
     /// </summary>
     /// <remarks>
-    /// The single resolution point for <see cref="CompactionInstructionSetName"/>, so the text handed
+    /// The single resolution point for <see cref="CompactionStoredPromptName"/>, so the text handed
     /// to the compaction service and the text the Settings tab reports cannot disagree. A name that
     /// no longer matches an instruction set — or one whose body is blank — resolves to null rather
     /// than throwing, which leaves the built-in prompt in place so compaction keeps working after the
     /// set is deleted.
     /// </remarks>
-    public string? ResolveCompactionInstructions()
+    public string? ResolveCompactionStoredPrompt()
     {
-        InstructionSet? instructionSet = FindInstructionSet(CompactionInstructionSetName);
-        return string.IsNullOrWhiteSpace(instructionSet?.Instructions) ? null : instructionSet!.Instructions;
+        StoredPrompt? instructionSet = FindStoredPrompt(CompactionStoredPromptName);
+        return string.IsNullOrWhiteSpace(instructionSet?.Prompt) ? null : instructionSet!.Prompt;
     }
 
     /// <summary>

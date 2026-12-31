@@ -94,7 +94,7 @@ public sealed class FlowStep
     /// A retry with no entry falls back to the runner's generic fix prompt, so the base instruction
     /// is never repeated on top of a variation. Names resolve against the stored instruction sets.
     /// </summary>
-    public List<string> RetryInstructions { get; set; } = [];
+    public List<string> RetryStoredPrompts { get; set; } = [];
 
     /// <summary>
     /// Optional model slot ("fast"/"strong") per retry attempt, so a refinement loop can hop to a
@@ -194,7 +194,7 @@ public sealed class FlowDefinition
                 ModelSlot = s.ModelSlot,
                 MaxRetries = s.MaxRetries,
                 OnFail = s.OnFail,
-                RetryInstructions = [.. s.RetryInstructions],
+                RetryStoredPrompts = [.. s.RetryStoredPrompts],
                 RetryModelSlots = [.. s.RetryModelSlots],
                 Next = s.Next,
                 ErrorTargetId = s.ErrorTargetId,

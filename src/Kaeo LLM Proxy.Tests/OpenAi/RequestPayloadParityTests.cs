@@ -336,8 +336,8 @@ public class RequestPayloadParityTests
     public void InstructionTextIsInjectedMatchesLegacy()
     {
         AppSettings settings = SettingsWith();
-        settings.InstructionSets.Add(new InstructionSet { Name = "MySet", Instructions = "Always be terse." });
-        AddMapping(settings, "m", mapping => mapping.InstructionSetName = "MySet");
+        settings.StoredPrompts.Add(new StoredPrompt { Name = "MySet", Prompt = "Always be terse." });
+        AddMapping(settings, "m", mapping => mapping.StoredPromptName = "MySet");
 
         AssertParity(ChatBody("m", "system", "client system", "user", "hi"), settings);
     }
@@ -376,11 +376,11 @@ public class RequestPayloadParityTests
     public void AllTransformsTogetherMatchLegacy()
     {
         AppSettings settings = SettingsWith();
-        settings.InstructionSets.Add(new InstructionSet { Name = "Set", Instructions = "Be brief." });
+        settings.StoredPrompts.Add(new StoredPrompt { Name = "Set", Prompt = "Be brief." });
         AddMapping(settings, "combo", mapping =>
         {
             mapping.ModelName = "combo-upstream";
-            mapping.InstructionSetName = "Set";
+            mapping.StoredPromptName = "Set";
             mapping.TemperaturePriority = SamplingPriority.Proxy;
             mapping.Temperature = 0.3;
             mapping.RepeatPenaltyPriority = SamplingPriority.Provider;

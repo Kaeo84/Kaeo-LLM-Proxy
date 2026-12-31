@@ -1,4 +1,4 @@
-﻿using Kaeo.LlmProxy.VSExtension.Core;
+using Kaeo.LlmProxy.VSExtension.Core;
 using System;
 using System.ComponentModel;
 using System.Collections.ObjectModel;
@@ -195,7 +195,7 @@ namespace Kaeo.LlmProxy.VSExtension.Settings
                 // ever been saved, so they are manageable like any other server.
                 EnsureBuiltinVm(persistedBuiltin);
 
-                var instructionEntries = _settings.Instructions;
+                var instructionEntries = _settings.Prompt;
                 if (instructionEntries is null || instructionEntries.Length == 0)
                     instructionEntries = [.. InstructionFileLoader.DefaultEntries()];
                 foreach (var i in instructionEntries)
@@ -713,7 +713,7 @@ namespace Kaeo.LlmProxy.VSExtension.Settings
 
             _settings.Connections = [.. _connections.Select(MapToConnection)];
             _settings.McpServers = [.. _mcpServers.Select(MapToMcpServer)];
-            _settings.Instructions = [.. _instructions.Select(MapToInstructionEntry)];
+            _settings.Prompt = [.. _instructions.Select(MapToInstructionEntry)];
             // Keep the always-allowed list in sync on every save path: Remove/Clear only
             // schedule a debounced save, so without this their changes would never persist.
             _settings.Defaults ??= new Defaults();
@@ -1007,7 +1007,7 @@ namespace Kaeo.LlmProxy.VSExtension.Settings
             // window) are preserved because the dialog never edits them.
             var connections = _settings.Connections;
             var mcpServers = _settings.McpServers;
-            var instructions = _settings.Instructions;
+            var instructions = _settings.Prompt;
             var agents = _settings.Agents;
             var edited = _settings.Defaults;
 
@@ -1015,7 +1015,7 @@ namespace Kaeo.LlmProxy.VSExtension.Settings
             {
                 current.Connections = connections;
                 current.McpServers = mcpServers;
-                current.Instructions = instructions;
+                current.Prompt = instructions;
                 current.Agents = agents;
                 var d = current.Defaults ??= new Defaults();
                 if (edited is not null)

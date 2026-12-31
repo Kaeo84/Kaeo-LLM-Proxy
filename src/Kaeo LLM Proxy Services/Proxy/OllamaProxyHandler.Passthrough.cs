@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Text;
@@ -2563,7 +2563,7 @@ partial class OllamaProxyHandler
                 ResolveCompactRedirect(settings, original, firstContent, log, "request");
             log.Model = effectiveModel;
             bool applyThinkingCompatibility = shouldApplyThinkingCompatibility?.Invoke(effectiveModel) ?? true;
-            string? injectedInstructions = GetInstructionTextForModel(settings, effectiveModel);
+            string? injectedPrompt = GetInstructionTextForModel(settings, effectiveModel);
             ModelMapping? normalizeMapping = settings.FindModelMapping(effectiveModel);
             SamplingPriority tempPriority = normalizeMapping?.TemperaturePriority ?? SamplingPriority.ClientApp;
             SamplingPriority repeatPriority = normalizeMapping?.RepeatPenaltyPriority ?? SamplingPriority.ClientApp;
@@ -2609,13 +2609,13 @@ partial class OllamaProxyHandler
             // Check whether the messages array has consecutive leading system messages.
             bool hasConsecutiveSystemMessages = false;
             bool hasTrailingAssistantPrefill = false;
-            bool shouldInjectInstructions = false;
+            bool shouldInjectPrompt = false;
             bool repairedMessageContent = false;
             if (root.TryGetProperty("messages", out JsonElement messagesEl)
                 && messagesEl.ValueKind == JsonValueKind.Array)
             {
                 List<JsonElement> messages = [.. messagesEl.EnumerateArray()];
-                shouldInjectInstructions = !string.IsNullOrWhiteSpace(injectedInstructions);
+                shouldInjectPrompt = !string.IsNullOrWhiteSpace(injectedPrompt);
 
                 // A client that sends "content": null (or omits it) on an assistant tool-call turn is
                 // legal for OpenAI/llama.cpp but a hard 400 for strict providers such as Qwen Cloud.
@@ -2641,7 +2641,7 @@ partial class OllamaProxyHandler
             if (string.Equals(original, resolved, StringComparison.Ordinal)
                 && !hasConsecutiveSystemMessages
                 && !hasTrailingAssistantPrefill
-                && !shouldInjectInstructions
+                && !shouldInjectPrompt
                 && !repairedMessageContent
                 && tempPriority == SamplingPriority.ClientApp
                 && repeatPriority == SamplingPriority.ClientApp
@@ -2768,7 +2768,7 @@ partial class OllamaProxyHandler
                 }
                 else if (prop.Name.Equals("messages", StringComparison.OrdinalIgnoreCase)
                       && prop.Value.ValueKind == JsonValueKind.Array
-                      && (hasConsecutiveSystemMessages || hasTrailingAssistantPrefill || shouldInjectInstructions || repairedMessageContent))
+                      && (hasConsecutiveSystemMessages || hasTrailingAssistantPrefill || shouldInjectPrompt || repairedMessageContent))
                 {
                     writer.WritePropertyName("messages");
                     writer.WriteStartArray();
@@ -2779,14 +2779,14 @@ partial class OllamaProxyHandler
                     // instruction-set text and every leading system message are folded into exactly
                     // one system message, because strict chat templates reject a second one.
                     int leadingSystemCount = SystemPromptComposer.LeadingSystemCount(messages);
-                    bool recomposeSystem = SystemPromptComposer.ShouldRecompose(injectedInstructions, leadingSystemCount);
+                    bool recomposeSystem = SystemPromptComposer.ShouldRecompose(injectedPrompt, leadingSystemCount);
 
                     if (recomposeSystem)
                     {
                         writer.WriteStartObject();
                         writer.WriteString("role", "system");
                         writer.WriteString("content", SystemPromptComposer.Merge(
-                            injectedInstructions,
+                            injectedPrompt,
                             SystemPromptComposer.LeadingSystemContents(messages, leadingSystemCount)));
                         writer.WriteEndObject();
                     }
@@ -2864,7 +2864,7 @@ partial class OllamaProxyHandler
                     reasoningPriority,
                     proxyReasoningEffort,
                     reasoningFormat,
-                    injectedInstructions,
+                    injectedPrompt,
                     hasConsecutiveSystemMessages,
                     hasTrailingAssistantPrefill,
                     repairedMessageContent);
@@ -2907,7 +2907,7 @@ partial class OllamaProxyHandler
         SamplingPriority reasoningPriority,
         string proxyReasoningEffort,
         ReasoningEffortFormat reasoningFormat,
-        string? injectedInstructions,
+        string? injectedPrompt,
         bool hasConsecutiveSystemMessages,
         bool hasTrailingAssistantPrefill,
         bool repairedMessageContent)
@@ -2931,8 +2931,8 @@ partial class OllamaProxyHandler
         sb.AppendLine(DebugNotes.SamplingDecision("repeat_penalty", repeatPriority, clientRepeatPenalty, (float)proxyRepeatPenalty));
         sb.AppendLine(DebugNotes.ReasoningEffortDecision(reasoningPriority, clientReasoningEffort, proxyReasoningEffort, reasoningFormat));
 
-        if (!string.IsNullOrWhiteSpace(injectedInstructions))
-            sb.AppendLine(DebugNotes.InstructionInjection(mapping?.InstructionSetName ?? string.Empty));
+        if (!string.IsNullOrWhiteSpace(injectedPrompt))
+            sb.AppendLine(DebugNotes.InstructionInjection(mapping?.StoredPromptName ?? string.Empty));
         if (hasConsecutiveSystemMessages)
             sb.AppendLine("messages: merged consecutive leading system messages into a single system message");
         if (hasTrailingAssistantPrefill)
@@ -3049,10 +3049,10 @@ partial class OllamaProxyHandler
     internal static string? GetInstructionTextForModel(AppSettings settings, string modelName)
     {
         ModelMapping? mapping = settings.FindModelMapping(modelName);
-        InstructionSet? instructionSet = settings.FindInstructionSet(mapping?.InstructionSetName);
-        return string.IsNullOrWhiteSpace(instructionSet?.Instructions)
+        StoredPrompt? instructionSet = settings.FindStoredPrompt(mapping?.StoredPromptName);
+        return string.IsNullOrWhiteSpace(instructionSet?.Prompt)
             ? null
-            : instructionSet.Instructions;
+            : instructionSet.Prompt;
     }
 
     /// <summary>

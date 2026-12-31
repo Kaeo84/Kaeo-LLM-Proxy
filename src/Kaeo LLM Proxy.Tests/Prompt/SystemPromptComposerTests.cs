@@ -13,21 +13,21 @@ namespace Kaeo.LlmProxy.Tests;
 /// </summary>
 public class SystemPromptComposerTests
 {
-    private const string Instructions = "PROXY-INSTRUCTIONS";
+    private const string Prompt = "PROXY-Prompt";
 
     private static List<LlamaCppMessage> Chat(params (string Role, string Content)[] messages) =>
         [.. messages.Select(m => new LlamaCppMessage(m.Role, m.Content))];
 
-    private static AppSettings SettingsWithInstructions(string? instructionSetName)
+    private static AppSettings SettingsWithInstructions(string? storedPromptName)
     {
         AppSettings settings = new();
-        settings.InstructionSets.Add(new InstructionSet { Name = "set-a", Instructions = Instructions });
+        settings.StoredPrompts.Add(new StoredPrompt { Name = "set-a", Prompt = Prompt });
         settings.ModelMappings.Add(new ModelMapping
         {
             ProxyName = "test-model",
             ModelName = "upstream-model",
             UpstreamUrl = "http://localhost:8080",
-            InstructionSetName = instructionSetName,
+            StoredPromptName = storedPromptName,
         });
 
         return settings;
@@ -49,17 +49,17 @@ public class SystemPromptComposerTests
     [Fact]
     public void MergePutsInstructionsBeforeTheClientSystemPrompt()
     {
-        string merged = SystemPromptComposer.Merge(Instructions, ["CLIENT-SYSTEM"]);
+        string merged = SystemPromptComposer.Merge(Prompt, ["CLIENT-SYSTEM"]);
 
-        Assert.Equal("PROXY-INSTRUCTIONS\n\nCLIENT-SYSTEM", merged);
+        Assert.Equal("PROXY-Prompt\n\nCLIENT-SYSTEM", merged);
     }
 
     [Fact]
     public void MergePreservesEveryLeadingSystemMessageInOrder()
     {
-        string merged = SystemPromptComposer.Merge(Instructions, ["FIRST", "SECOND", "THIRD"]);
+        string merged = SystemPromptComposer.Merge(Prompt, ["FIRST", "SECOND", "THIRD"]);
 
-        Assert.Equal("PROXY-INSTRUCTIONS\n\nFIRST\n\nSECOND\n\nTHIRD", merged);
+        Assert.Equal("PROXY-Prompt\n\nFIRST\n\nSECOND\n\nTHIRD", merged);
     }
 
     [Fact]
@@ -73,9 +73,9 @@ public class SystemPromptComposerTests
     [Fact]
     public void MergeReturnsJustTheInstructionsWhenTheClientSentNoSystemPrompt()
     {
-        string merged = SystemPromptComposer.Merge(Instructions, []);
+        string merged = SystemPromptComposer.Merge(Prompt, []);
 
-        Assert.Equal(Instructions, merged);
+        Assert.Equal(Prompt, merged);
     }
 
     [Fact]
@@ -101,7 +101,7 @@ public class SystemPromptComposerTests
     [Fact]
     public void ShouldRecomposeIsTrueWhenInstructionsAreConfigured()
     {
-        Assert.True(SystemPromptComposer.ShouldRecompose(Instructions, 0));
+        Assert.True(SystemPromptComposer.ShouldRecompose(Prompt, 0));
     }
 
     [Fact]
@@ -145,7 +145,7 @@ public class SystemPromptComposerTests
             SettingsWithInstructions("set-a"));
 
         Assert.Equal(2, messages.Count);
-        Assert.Equal("PROXY-INSTRUCTIONS\n\nCLIENT-SYSTEM", messages[0].GetProperty("content").GetString());
+        Assert.Equal("PROXY-Prompt\n\nCLIENT-SYSTEM", messages[0].GetProperty("content").GetString());
     }
 
     [Fact]
@@ -159,7 +159,7 @@ public class SystemPromptComposerTests
         Assert.Single(
             messages,
             m => m.GetProperty("role").GetString() == "system");
-        Assert.Equal(Instructions, messages[0].GetProperty("content").GetString());
+        Assert.Equal(Prompt, messages[0].GetProperty("content").GetString());
     }
 
     [Fact]
@@ -167,7 +167,7 @@ public class SystemPromptComposerTests
     {
         List<JsonElement> messages = NormalizeMessages(
             """{"model":"test-model","messages":[{"role":"system","content":"A"},{"role":"system","content":"B"},{"role":"user","content":"hi"}]}""",
-            SettingsWithInstructions(instructionSetName: null));
+            SettingsWithInstructions(storedPromptName: null));
 
         Assert.Equal(2, messages.Count);
         Assert.Equal("A\n\nB", messages[0].GetProperty("content").GetString());
@@ -181,7 +181,7 @@ public class SystemPromptComposerTests
         // concern from system-prompt composition.
         List<JsonElement> messages = NormalizeMessages(
             """{"model":"test-model","messages":[{"role":"system","content":"A"},{"role":"assistant","content":"ok"},{"role":"system","content":"LATER"},{"role":"user","content":"hi"}]}""",
-            SettingsWithInstructions(instructionSetName: null));
+            SettingsWithInstructions(storedPromptName: null));
 
         Assert.Equal(4, messages.Count);
         Assert.Equal("LATER", messages[2].GetProperty("content").GetString());
@@ -193,7 +193,7 @@ public class SystemPromptComposerTests
         // No rewrite is needed, so the client's own object survives untouched.
         List<JsonElement> messages = NormalizeMessages(
             """{"model":"test-model","messages":[{"role":"system","content":"A"},{"role":"user","content":"hi"}]}""",
-            SettingsWithInstructions(instructionSetName: null));
+            SettingsWithInstructions(storedPromptName: null));
 
         Assert.Equal(2, messages.Count);
         Assert.Equal("A", messages[0].GetProperty("content").GetString());
@@ -207,12 +207,12 @@ public class SystemPromptComposerTests
         List<LlamaCppMessage> messages = Chat(("system", "A"), ("system", "B"), ("user", "hi"));
 
         int leading = SystemPromptComposer.LeadingSystemCount(messages);
-        string merged = SystemPromptComposer.Merge(Instructions, SystemPromptComposer.LeadingSystemContents(messages, leading));
+        string merged = SystemPromptComposer.Merge(Prompt, SystemPromptComposer.LeadingSystemContents(messages, leading));
         messages.RemoveRange(0, leading);
         messages.Insert(0, new LlamaCppMessage("system", merged));
 
         Assert.Equal(2, messages.Count);
-        Assert.Equal("PROXY-INSTRUCTIONS\n\nA\n\nB", messages[0].Content);
+        Assert.Equal("PROXY-Prompt\n\nA\n\nB", messages[0].Content);
     }
 
     [Fact]

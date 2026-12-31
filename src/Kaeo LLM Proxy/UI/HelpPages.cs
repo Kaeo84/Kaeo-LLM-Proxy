@@ -50,8 +50,8 @@ internal static class HelpPages
         "Run as administrator on launch" re-launches the app elevated at the next start (release builds only) so non-localhost listener bindings are permitted; debug builds never elevate and listen on localhost instead.
         """;
 
-    internal const string Instructions = """
-        Instruction sets are named text blocks that can be prepended to requests. Create, edit, and remove sets here, then reference a set from a model mapping's configuration to inject it for that model only.
+    internal const string StoredPrompts = """
+        Stored prompts are named text blocks that can be prepended to requests. Create, edit, and remove sets here, then reference a set from a model mapping's configuration to inject it for that model only.
         """;
 
     internal const string Credentials = """

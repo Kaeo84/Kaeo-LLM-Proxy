@@ -43,7 +43,7 @@ public class RealDatabaseVerificationTests
 
         // Every other reader that names baseline columns must also survive the real file.
         Assert.NotNull(database.LoadModelMappings());
-        Assert.NotNull(database.LoadInstructionSets());
+        Assert.NotNull(database.LoadStoredPrompts());
         Assert.NotNull(database.LoadCredentials());
         Assert.NotNull(database.LoadRecent(10));
         Assert.NotNull(database.LoadRecent(10, LogSource.Mcp));

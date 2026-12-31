@@ -12,7 +12,7 @@ namespace Kaeo.LlmProxy.Infrastructure;
 
 /// <summary>
 /// Central SQLite application database. Stores application data in tables, including
-/// request logs, exceptions, model mappings, instruction sets, and SSE keep-alive counters.
+/// request logs, exceptions, model mappings, stored prompts, and SSE keep-alive counters.
 /// </summary>
 internal sealed class AppDatabase : IDisposable
 {
@@ -74,7 +74,7 @@ internal sealed class AppDatabase : IDisposable
                 PrepareDatabaseFile();
                 InitializeDatabase();
                 SeedDefaultsIfEmpty();
-                SeedCompactionInstructionSetIfMissing();
+                SeedCompactionStoredPromptIfMissing();
                 SeedExampleFlowsIfEmpty();
                 break;
             }
@@ -122,7 +122,7 @@ internal sealed class AppDatabase : IDisposable
 
             InitializeDatabase();
             SeedDefaultsIfEmpty();
-            SeedCompactionInstructionSetIfMissing();
+            SeedCompactionStoredPromptIfMissing();
             SeedExampleFlowsIfEmpty();
         }
         catch (Exception ex)
@@ -132,8 +132,8 @@ internal sealed class AppDatabase : IDisposable
     }
 
     /// <summary>
-    /// Ensures the seeded <c>Compaction</c> instruction set exists, so the Settings tab's compaction
-    /// instructions dropdown has a preselected, editable prompt on any install.
+    /// Ensures the seeded <c>Compaction</c> stored prompt exists, so the Settings tab's compaction
+    /// stored prompt dropdown has a preselected, editable prompt on any install.
     /// </summary>
     /// <remarks>
     /// Deliberately separate from <see cref="SeedDefaultsIfEmpty"/>, which returns early once
@@ -147,7 +147,7 @@ internal sealed class AppDatabase : IDisposable
     /// skipped.
     /// </para>
     /// </remarks>
-    private void SeedCompactionInstructionSetIfMissing()
+    private void SeedCompactionStoredPromptIfMissing()
     {
         try
         {
@@ -155,35 +155,35 @@ internal sealed class AppDatabase : IDisposable
 
             using (SqliteCommand existsCommand = connection.CreateCommand())
             {
-                existsCommand.CommandText = "SELECT COUNT(*) FROM instruction_sets WHERE name = $name;";
-                existsCommand.Parameters.AddWithValue("$name", SeedData.CompactionInstructionSetName);
+                existsCommand.CommandText = "SELECT COUNT(*) FROM stored_prompts WHERE name = $name;";
+                existsCommand.Parameters.AddWithValue("$name", SeedData.CompactionStoredPromptName);
 
                 if (Convert.ToInt64(existsCommand.ExecuteScalar()) > 0)
                     return;
             }
 
-            InstructionSet instructionSet = SeedData.CreateCompactionInstructionSet();
+            StoredPrompt storedPrompt = SeedData.CreateCompactionStoredPrompt();
 
             using SqliteCommand insertCommand = connection.CreateCommand();
             insertCommand.CommandText =
                 """
-                INSERT INTO instruction_sets (name, instructions, description)
-                VALUES ($name, $instructions, $description);
+                INSERT INTO stored_prompts (name, prompt, description)
+                VALUES ($name, $prompt, $description);
                 """;
-            insertCommand.Parameters.AddWithValue("$name", instructionSet.Name);
-            insertCommand.Parameters.AddWithValue("$instructions", instructionSet.Instructions);
-            insertCommand.Parameters.AddWithValue("$description", DbValue(instructionSet.Description));
+            insertCommand.Parameters.AddWithValue("$name", storedPrompt.Name);
+            insertCommand.Parameters.AddWithValue("$prompt", storedPrompt.Prompt);
+            insertCommand.Parameters.AddWithValue("$description", DbValue(storedPrompt.Description));
             insertCommand.ExecuteNonQuery();
 
             Log.Information(
-                "Seeded the default compaction instruction set '{Name}' into {Path}",
-                instructionSet.Name, _configuredDbPath);
+                "Seeded the default compaction stored prompt '{Name}' into {Path}",
+                storedPrompt.Name, _configuredDbPath);
         }
         catch (Exception ex) when (ex is SqliteException or IOException)
         {
             // Optional seed data must never prevent startup, and a concurrent instance may hold the
             // file. The dropdown simply shows no selection until the next successful start.
-            Log.Warning(ex, "Skipped seeding the default compaction instruction set for {Path}", _configuredDbPath);
+            Log.Warning(ex, "Skipped seeding the default compaction stored prompt for {Path}", _configuredDbPath);
         }
     }
 
@@ -398,7 +398,7 @@ internal sealed class AppDatabase : IDisposable
                     upstream_timeout_seconds,
                     repeat_penalty,
                     temperature,
-                    instruction_set_name,
+                    stored_prompt_name,
                     redact_request_bodies,
                     redact_response_bodies,
                     redact_sensitive_json_fields,
@@ -557,7 +557,7 @@ internal sealed class AppDatabase : IDisposable
                         upstream_timeout_seconds,
                         repeat_penalty,
                         temperature,
-                        instruction_set_name,
+                        stored_prompt_name,
                         redact_request_bodies,
                         redact_response_bodies,
                         redact_sensitive_json_fields,
@@ -604,7 +604,7 @@ internal sealed class AppDatabase : IDisposable
                         $upstreamTimeoutSeconds,
                         $repeatPenalty,
                         $temperature,
-                        $instructionSetName,
+                        $storedPromptName,
                         $redactRequestBodies,
                         $redactResponseBodies,
                         $redactSensitiveJsonFields,
@@ -652,7 +652,7 @@ internal sealed class AppDatabase : IDisposable
         ModelMappingsSaved?.Invoke();
     }
 
-    public IReadOnlyList<InstructionSet> LoadInstructionSets()
+    public IReadOnlyList<StoredPrompt> LoadStoredPrompts()
     {
         lock (_lock)
         {
@@ -660,31 +660,31 @@ internal sealed class AppDatabase : IDisposable
             using SqliteCommand command = connection.CreateCommand();
             command.CommandText =
                 """
-                SELECT name, instructions, description
-                FROM instruction_sets
+                SELECT name, prompt, description
+                FROM stored_prompts
                 ORDER BY name;
                 """;
 
             using SqliteDataReader reader = command.ExecuteReader();
-            List<InstructionSet> instructionSets = [];
+            List<StoredPrompt> storedPrompts = [];
 
             while (reader.Read())
             {
-                instructionSets.Add(new InstructionSet
+                storedPrompts.Add(new StoredPrompt
                 {
                     Name = reader.GetString(0),
-                    Instructions = reader.GetString(1),
+                    Prompt = reader.GetString(1),
                     Description = reader.IsDBNull(2) ? null : reader.GetString(2),
                 });
             }
 
-            return instructionSets;
+            return storedPrompts;
         }
     }
 
-    public void SaveInstructionSets(IEnumerable<InstructionSet> instructionSets)
+    public void SaveStoredPrompts(IEnumerable<StoredPrompt> storedPrompts)
     {
-        ArgumentNullException.ThrowIfNull(instructionSets);
+        ArgumentNullException.ThrowIfNull(storedPrompts);
 
         lock (_lock)
         {
@@ -694,22 +694,22 @@ internal sealed class AppDatabase : IDisposable
             using (SqliteCommand deleteCommand = connection.CreateCommand())
             {
                 deleteCommand.Transaction = transaction;
-                deleteCommand.CommandText = "DELETE FROM instruction_sets;";
+                deleteCommand.CommandText = "DELETE FROM stored_prompts;";
                 deleteCommand.ExecuteNonQuery();
             }
 
-            foreach (InstructionSet instructionSet in instructionSets)
+            foreach (StoredPrompt storedPrompt in storedPrompts)
             {
                 using SqliteCommand insertCommand = connection.CreateCommand();
                 insertCommand.Transaction = transaction;
                 insertCommand.CommandText =
                     """
-                    INSERT INTO instruction_sets (name, instructions, description)
-                    VALUES ($name, $instructions, $description);
+                    INSERT INTO stored_prompts (name, prompt, description)
+                    VALUES ($name, $prompt, $description);
                     """;
-                insertCommand.Parameters.AddWithValue("$name", instructionSet.Name);
-                insertCommand.Parameters.AddWithValue("$instructions", instructionSet.Instructions);
-                insertCommand.Parameters.AddWithValue("$description", DbValue(instructionSet.Description));
+                insertCommand.Parameters.AddWithValue("$name", storedPrompt.Name);
+                insertCommand.Parameters.AddWithValue("$prompt", storedPrompt.Prompt);
+                insertCommand.Parameters.AddWithValue("$description", DbValue(storedPrompt.Description));
                 insertCommand.ExecuteNonQuery();
             }
 
@@ -892,7 +892,7 @@ internal sealed class AppDatabase : IDisposable
                     enable_ir_translation,
                     copilot_compaction_model_name,
                     enable_copilot_compaction_routing,
-                    compaction_instruction_set_name,
+                    compaction_stored_prompt_name,
                     compaction_target_tokens,
                     max_concurrent_compactions,
                     hide_heartbeat_logs,
@@ -938,7 +938,7 @@ internal sealed class AppDatabase : IDisposable
                 EnableIrTranslation = ReadBoolean(reader, 16),
                 CopilotCompactionModelName = reader.IsDBNull(17) ? null : reader.GetString(17),
                 EnableCopilotCompactionRouting = ReadBoolean(reader, 18),
-                CompactionInstructionSetName = reader.IsDBNull(19) ? null : reader.GetString(19),
+                CompactionStoredPromptName = reader.IsDBNull(19) ? null : reader.GetString(19),
                 CompactionTargetTokens = reader.GetInt32(20),
                 MaxConcurrentCompactions = reader.GetInt32(21),
                 HideHeartbeatLogs = ReadBoolean(reader, 22),
@@ -985,7 +985,7 @@ internal sealed class AppDatabase : IDisposable
                     enable_ir_translation,
                     copilot_compaction_model_name,
                     enable_copilot_compaction_routing,
-                    compaction_instruction_set_name,
+                    compaction_stored_prompt_name,
                     compaction_target_tokens,
                     max_concurrent_compactions,
                     hide_heartbeat_logs,
@@ -1017,7 +1017,7 @@ internal sealed class AppDatabase : IDisposable
                     $enableIrTranslation,
                     $copilotCompactionModelName,
                     $enableCopilotCompactionRouting,
-                    $compactionInstructionSetName,
+                    $compactionStoredPromptName,
                     $compactionTargetTokens,
                     $maxConcurrentCompactions,
                     $hideHeartbeatLogs,
@@ -1048,7 +1048,7 @@ internal sealed class AppDatabase : IDisposable
                     enable_ir_translation = excluded.enable_ir_translation,
                     copilot_compaction_model_name = excluded.copilot_compaction_model_name,
                     enable_copilot_compaction_routing = excluded.enable_copilot_compaction_routing,
-                    compaction_instruction_set_name = excluded.compaction_instruction_set_name,
+                    compaction_stored_prompt_name = excluded.compaction_stored_prompt_name,
                     compaction_target_tokens = excluded.compaction_target_tokens,
                     max_concurrent_compactions = excluded.max_concurrent_compactions,
                     hide_heartbeat_logs = excluded.hide_heartbeat_logs,
@@ -1086,7 +1086,7 @@ internal sealed class AppDatabase : IDisposable
             command.Parameters.AddWithValue("$enableIrTranslation", ToSqliteBoolean(settings.EnableIrTranslation));
             command.Parameters.AddWithValue("$copilotCompactionModelName", DbValue(settings.CopilotCompactionModelName));
             command.Parameters.AddWithValue("$enableCopilotCompactionRouting", ToSqliteBoolean(settings.EnableCopilotCompactionRouting));
-            command.Parameters.AddWithValue("$compactionInstructionSetName", DbValue(settings.CompactionInstructionSetName));
+            command.Parameters.AddWithValue("$compactionStoredPromptName", DbValue(settings.CompactionStoredPromptName));
             command.Parameters.AddWithValue("$compactionTargetTokens", settings.CompactionTargetTokens);
             command.Parameters.AddWithValue("$maxConcurrentCompactions", settings.MaxConcurrentCompactions);
             command.Parameters.AddWithValue("$hideHeartbeatLogs", ToSqliteBoolean(settings.HideHeartbeatLogs));
@@ -1986,7 +1986,7 @@ internal sealed class AppDatabase : IDisposable
                     upstream_timeout_seconds INTEGER NOT NULL,
                     repeat_penalty REAL NOT NULL,
                     temperature REAL NOT NULL,
-                    instruction_set_name TEXT NULL,
+                    stored_prompt_name TEXT NULL,
                     redact_request_bodies INTEGER NOT NULL,
                     redact_response_bodies INTEGER NOT NULL,
                     redact_sensitive_json_fields INTEGER NOT NULL,
@@ -2031,9 +2031,9 @@ internal sealed class AppDatabase : IDisposable
                     definition_json TEXT NOT NULL
                 );
 
-                CREATE TABLE IF NOT EXISTS instruction_sets (
+                CREATE TABLE IF NOT EXISTS stored_prompts (
                     name TEXT PRIMARY KEY,
-                    instructions TEXT NOT NULL,
+                    prompt TEXT NOT NULL,
                     description TEXT NULL
                 );
 
@@ -2074,7 +2074,7 @@ internal sealed class AppDatabase : IDisposable
                     enable_ir_translation INTEGER NOT NULL DEFAULT 0,
                     copilot_compaction_model_name TEXT NULL,
                     enable_copilot_compaction_routing INTEGER NOT NULL DEFAULT 1,
-                    compaction_instruction_set_name TEXT NULL,
+                    compaction_stored_prompt_name TEXT NULL,
                     compaction_target_tokens INTEGER NOT NULL DEFAULT 0,
                     max_concurrent_compactions INTEGER NOT NULL DEFAULT 1,
                     hide_heartbeat_logs INTEGER NOT NULL DEFAULT 0,
@@ -2142,6 +2142,7 @@ internal sealed class AppDatabase : IDisposable
             command.ExecuteNonQuery();
             transaction.Commit();
 
+                        MigrateLegacyStoredPrompts(connection);
                         ReconcileExistingTables(connection);
                         MigrateLegacyFlowJson(connection);
                         EnsureModuleIdUniqueIndex(connection);
@@ -2243,6 +2244,32 @@ internal sealed class AppDatabase : IDisposable
                             WHERE flow_id IS NULL AND flow_json IS NOT NULL;
                         """;
                     command.ExecuteNonQuery();
+                }
+
+                /// <summary>
+                /// One-time rename of the pre-"Stored Prompts" schema: the old stored_prompts table and its
+                /// instructions column become stored_prompts.prompt. Idempotent — each step is a no-op once the
+                /// new name is in place, so both fresh and upgraded databases land on the same schema.
+                /// </summary>
+                private static void MigrateLegacyStoredPrompts(SqliteConnection connection)
+                {
+                    using SqliteCommand tableCheck = connection.CreateCommand();
+                    tableCheck.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'instruction_sets';";
+                    if (Convert.ToInt64(tableCheck.ExecuteScalar()) > 0)
+                    {
+                        using SqliteCommand renameTable = connection.CreateCommand();
+                        renameTable.CommandText = "ALTER TABLE instruction_sets RENAME TO stored_prompts;";
+                        renameTable.ExecuteNonQuery();
+                    }
+
+                    using SqliteCommand columnCheck = connection.CreateCommand();
+                    columnCheck.CommandText = "SELECT COUNT(*) FROM pragma_table_info('stored_prompts') WHERE name = 'instructions';";
+                    if (Convert.ToInt64(columnCheck.ExecuteScalar()) > 0)
+                    {
+                        using SqliteCommand renameColumn = connection.CreateCommand();
+                        renameColumn.CommandText = "ALTER TABLE stored_prompts RENAME COLUMN instructions TO prompt;";
+                        renameColumn.ExecuteNonQuery();
+                    }
                 }
 
                 private void ReconcileExistingTables(SqliteConnection connection)
@@ -2422,7 +2449,7 @@ internal sealed class AppDatabase : IDisposable
                                 ("model_mappings", "upstream_timeout_seconds", "INTEGER NOT NULL DEFAULT 300"),
                                 ("model_mappings", "repeat_penalty", "REAL NOT NULL DEFAULT 1"),
                                 ("model_mappings", "temperature", "REAL NOT NULL DEFAULT 0.7"),
-                                ("model_mappings", "instruction_set_name", "TEXT NULL"),
+                                ("model_mappings", "stored_prompt_name", "TEXT NULL"),
                                 ("model_mappings", "redact_request_bodies", "INTEGER NOT NULL DEFAULT 0"),
                                 ("model_mappings", "redact_response_bodies", "INTEGER NOT NULL DEFAULT 0"),
                                 ("model_mappings", "redact_sensitive_json_fields", "INTEGER NOT NULL DEFAULT 1"),
@@ -2481,7 +2508,7 @@ internal sealed class AppDatabase : IDisposable
                                 ("runtime_settings", "enable_ir_translation", "INTEGER NOT NULL DEFAULT 0"),
                                 ("runtime_settings", "copilot_compaction_model_name", "TEXT NULL"),
                                 ("runtime_settings", "enable_copilot_compaction_routing", "INTEGER NOT NULL DEFAULT 1"),
-                                ("runtime_settings", "compaction_instruction_set_name", "TEXT NULL"),
+                                ("runtime_settings", "compaction_stored_prompt_name", "TEXT NULL"),
                                 ("runtime_settings", "compaction_target_tokens", "INTEGER NOT NULL DEFAULT 0"),
                                 ("runtime_settings", "max_concurrent_compactions", "INTEGER NOT NULL DEFAULT 1"),
                                 ("runtime_settings", "hide_heartbeat_logs", "INTEGER NOT NULL DEFAULT 0"),
@@ -2502,9 +2529,9 @@ internal sealed class AppDatabase : IDisposable
                                 ("sse_keep_alive", "count", "INTEGER NOT NULL DEFAULT 0"),
                                 ("sse_keep_alive", "last_sent_utc", "TEXT NOT NULL DEFAULT ''"),
 
-                                // ── instruction_sets / system_logs ────────────────────────────
-                                ("instruction_sets", "instructions", "TEXT NOT NULL DEFAULT ''"),
-                                ("instruction_sets", "description", "TEXT NULL"),
+                                // ── stored_prompts / system_logs ────────────────────────────
+                                ("stored_prompts", "prompt", "TEXT NOT NULL DEFAULT ''"),
+                                ("stored_prompts", "description", "TEXT NULL"),
 
                                 ("system_logs", "timestamp_utc", "TEXT NOT NULL DEFAULT ''"),
                                 ("system_logs", "level", "TEXT NOT NULL DEFAULT ''"),
@@ -3292,7 +3319,7 @@ internal sealed class AppDatabase : IDisposable
         command.Parameters.AddWithValue("$upstreamTimeoutSeconds", mapping.UpstreamTimeoutSeconds);
         command.Parameters.AddWithValue("$repeatPenalty", mapping.RepeatPenalty);
         command.Parameters.AddWithValue("$temperature", mapping.Temperature);
-        command.Parameters.AddWithValue("$instructionSetName", DbValue(mapping.InstructionSetName));
+        command.Parameters.AddWithValue("$storedPromptName", DbValue(mapping.StoredPromptName));
         command.Parameters.AddWithValue("$redactRequestBodies", ToSqliteBoolean(mapping.RedactRequestBodies));
         command.Parameters.AddWithValue("$redactResponseBodies", ToSqliteBoolean(mapping.RedactResponseBodies));
         command.Parameters.AddWithValue("$redactSensitiveJsonFields", ToSqliteBoolean(mapping.RedactSensitiveJsonFields));
@@ -3361,7 +3388,7 @@ internal sealed class AppDatabase : IDisposable
         mapping.UpstreamTimeoutSeconds = reader.GetInt32(10);
         mapping.RepeatPenalty = reader.GetDouble(11);
         mapping.Temperature = reader.GetDouble(12);
-        mapping.InstructionSetName = reader.IsDBNull(13) ? null : reader.GetString(13);
+        mapping.StoredPromptName = reader.IsDBNull(13) ? null : reader.GetString(13);
         mapping.RedactRequestBodies = ReadBoolean(reader, 14);
         mapping.RedactResponseBodies = ReadBoolean(reader, 15);
         mapping.RedactSensitiveJsonFields = ReadBoolean(reader, 16);

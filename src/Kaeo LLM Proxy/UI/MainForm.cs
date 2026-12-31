@@ -118,12 +118,12 @@ internal partial class MainForm : Form
     private readonly ErrorProvider _inputErrors = new();
 
     // Right-click menus for the Models grid and the Credentials list. The menus are built once
-    // in the constructor; checked states and the instruction-set submenu are refreshed on each
+    // in the constructor; checked states and the stored-prompt submenu are refreshed on each
     // Opening so they always describe the row under the cursor.
     private readonly ContextMenuStrip _mappingsContextMenu = new();
     private readonly ContextMenuStrip _credentialsContextMenu = new();
     private readonly ToolStripMenuItem _mnuMappingEnabled = new("Enabled");
-    private readonly ToolStripMenuItem _mnuMappingInstructionSet = new("Instruction Set");
+    private readonly ToolStripMenuItem _mnuMappingStoredPrompt = new("Instruction Set");
     private readonly ToolStripMenuItem _mnuMappingHidden = new("Hidden");
     private readonly ToolStripMenuItem _mnuMappingAuto = new("Auto-Managed");
     private readonly ToolStripMenuItem _mnuMappingCopy = new("Copy");
@@ -209,7 +209,7 @@ internal partial class MainForm : Form
         _txtCompactionFallback.Validated += (_, _) => SaveGeneralSettings();
         _cmbCopilotCompactionModel.SelectedIndexChanged += (_, _) => SaveGeneralSettings();
         _chkCopilotCompactionRouting.CheckedChanged += (_, _) => SaveGeneralSettings();
-        _cmbCompactionInstructionSet.SelectedIndexChanged += (_, _) => SaveGeneralSettings();
+        _cmbCompactionStoredPrompt.SelectedIndexChanged += (_, _) => SaveGeneralSettings();
         _txtCompactionTarget.Validated += (_, _) => SaveGeneralSettings();
         _txtMaxConcurrentCompactions.Validated += (_, _) => SaveGeneralSettings();
         _chkAutoStart.CheckedChanged += (_, _) => SaveGeneralSettings();
@@ -2460,7 +2460,7 @@ internal partial class MainForm : Form
         _txtMaxLogs.Text = _settings.MaxLogEntries.ToString();
         _txtCompactionFallback.Text = _settings.CompactionFallbackContextTokens.ToString();
         PopulateCopilotCompactionModels();
-        PopulateCompactionInstructionSets();
+        PopulateCompactionStoredPrompts();
         _txtCompactionTarget.Text = _settings.CompactionTargetTokens > 0
             ? _settings.CompactionTargetTokens.ToString()
             : string.Empty;
@@ -2508,12 +2508,12 @@ internal partial class MainForm : Form
         {
             // Carry the full per-row advanced configuration on the row Tag — these fields are
             // edited in the modal Configure dialog. Clone so no property is dropped when the
-            // grid is rebuilt (e.g. after instruction-set edits).
+            // grid is rebuilt (e.g. after stored-prompt edits).
             AddMappingRow(mapping.Clone());
         }
 
-        // Load instructions list
-        RefreshInstructionsList();
+        // Load stored prompts list
+        RefreshStoredPromptsList();
 
         // Logging settings
         _txtLogDir.Text = _settings.Logging.LogDirectory;
@@ -2545,7 +2545,7 @@ internal partial class MainForm : Form
             mapping.IsEnabled ? "Yes" : "No",
             mapping.ProxyName,
             mapping.ModelName,
-            mapping.InstructionSetName ?? string.Empty,
+            mapping.StoredPromptName ?? string.Empty,
             mapping.ReasoningEffort ?? string.Empty,
             // "Off" is discovery's own disable, which the operator can distinguish from a model they
             // switched off themselves — the ToolTip carries the reason.
@@ -2565,8 +2565,8 @@ internal partial class MainForm : Form
     /// <summary>Placeholder shown in the Global Copilot Compaction Model dropdown for "no target".</summary>
     private const string NoCopilotCompactionModelLabel = "(None)";
 
-    /// <summary>Instruction-set submenu entry that clears a mapping's instruction set.</summary>
-    private const string NoInstructionSetLabel = "(None)";
+    /// <summary>Instruction-set submenu entry that clears a mapping's stored prompt.</summary>
+    private const string NoStoredPromptLabel = "(None)";
 
     /// <summary>
     /// Fills the Global Copilot Compaction Model dropdown with "(None)" plus every configured
@@ -2609,50 +2609,50 @@ internal partial class MainForm : Form
         }
     }
 
-    /// <summary>Placeholder shown in the Compaction Instructions dropdown for "use the built-in prompt".</summary>
-    private const string NoCompactionInstructionSetLabel = "(Built-in default)";
+    /// <summary>Placeholder shown in the Compaction Stored Prompt dropdown for "use the built-in prompt".</summary>
+    private const string NoCompactionStoredPromptLabel = "(Built-in default)";
 
     /// <summary>
-    /// Fills the Compaction Instructions dropdown with the built-in default plus every configured
-    /// instruction set, then selects the stored choice.
+    /// Fills the Compaction Stored Prompt dropdown with the built-in default plus every configured
+    /// stored prompt, then selects the stored choice.
     /// </summary>
     /// <remarks>
     /// The default option is deliberately labelled rather than blank: an empty dropdown would be
     /// indistinguishable from "the feature is not wired up", and the built-in prompt is a real,
     /// working choice, not an absence of one.
     /// </remarks>
-    private void PopulateCompactionInstructionSets()
+    private void PopulateCompactionStoredPrompts()
     {
-        string? current = _settings.CompactionInstructionSetName;
+        string? current = _settings.CompactionStoredPromptName;
 
-        _cmbCompactionInstructionSet.Items.Clear();
-        _cmbCompactionInstructionSet.Items.Add(NoCompactionInstructionSetLabel);
-        foreach (InstructionSet instructionSet in _settings.InstructionSets.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase))
+        _cmbCompactionStoredPrompt.Items.Clear();
+        _cmbCompactionStoredPrompt.Items.Add(NoCompactionStoredPromptLabel);
+        foreach (StoredPrompt instructionSet in _settings.StoredPrompts.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase))
         {
             if (!string.IsNullOrWhiteSpace(instructionSet.Name))
-                _cmbCompactionInstructionSet.Items.Add(instructionSet.Name);
+                _cmbCompactionStoredPrompt.Items.Add(instructionSet.Name);
         }
 
         // A stored name whose set no longer exists still appears, so a deleted-then-renamed set is
         // visible rather than silently collapsing to the built-in default.
-        if (!string.IsNullOrWhiteSpace(current) && !_cmbCompactionInstructionSet.Items.Contains(current))
-            _cmbCompactionInstructionSet.Items.Add(current);
+        if (!string.IsNullOrWhiteSpace(current) && !_cmbCompactionStoredPrompt.Items.Contains(current))
+            _cmbCompactionStoredPrompt.Items.Add(current);
 
-        string target = string.IsNullOrWhiteSpace(current) ? NoCompactionInstructionSetLabel : current;
-        int idx = _cmbCompactionInstructionSet.FindStringExact(target);
-        _cmbCompactionInstructionSet.SelectedIndex = idx >= 0 ? idx : 0;
+        string target = string.IsNullOrWhiteSpace(current) ? NoCompactionStoredPromptLabel : current;
+        int idx = _cmbCompactionStoredPrompt.FindStringExact(target);
+        _cmbCompactionStoredPrompt.SelectedIndex = idx >= 0 ? idx : 0;
     }
 
     /// <summary>
-    /// The Compaction Instructions dropdown value as an instruction-set name, or null when the
+    /// The Compaction Stored Prompt dropdown value as an stored-prompt name, or null when the
     /// built-in default is selected.
     /// </summary>
-    private string? CompactionInstructionSetName
+    private string? CompactionStoredPromptName
     {
         get
         {
-            string? value = _cmbCompactionInstructionSet.SelectedItem?.ToString();
-            return string.Equals(value, NoCompactionInstructionSetLabel, StringComparison.OrdinalIgnoreCase)
+            string? value = _cmbCompactionStoredPrompt.SelectedItem?.ToString();
+            return string.Equals(value, NoCompactionStoredPromptLabel, StringComparison.OrdinalIgnoreCase)
                 ? null
                 : value;
         }
@@ -2867,7 +2867,7 @@ internal partial class MainForm : Form
         _settings.CompactionFallbackContextTokens = compactionFallback;
         _settings.CopilotCompactionModelName = CopilotCompactionModelName;
         _settings.EnableCopilotCompactionRouting = _chkCopilotCompactionRouting.Checked;
-        _settings.CompactionInstructionSetName = CompactionInstructionSetName;
+        _settings.CompactionStoredPromptName = CompactionStoredPromptName;
         _settings.CompactionTargetTokens = compactionTargetTokens;
         _settings.MaxConcurrentCompactions = maxConcurrentCompactions;
         _settings.AutoStartProxy = _chkAutoStart.Checked;
@@ -3018,7 +3018,7 @@ internal partial class MainForm : Form
     }
 
     /// <summary>
-    /// Writes the current in-memory settings, credentials, mappings, and instruction sets to
+    /// Writes the current in-memory settings, credentials, mappings, and stored prompts to
     /// their stores. Shared by the immediate-save paths and the listener save button.
     /// </summary>
     private bool PersistSettingsCore()
@@ -3030,7 +3030,7 @@ internal partial class MainForm : Form
 
         _database.SaveModelMappings(_settings.ModelMappings);
         _database.SaveCredentials(persistedCredentials);
-        _database.SaveInstructionSets(_settings.InstructionSets);
+        _database.SaveStoredPrompts(_settings.StoredPrompts);
         _database.SaveRuntimeSettings(_settings.CreateRuntimeSettings());
         _settings.Save();
         _handler.UpdateSettings(_settings);
@@ -3103,7 +3103,7 @@ internal partial class MainForm : Form
             _loadingSettings = false;
         }
 
-        RefreshMappingInstructionCells();
+        RefreshMappingStoredPromptCells();
     }
 
     /// <summary>Identity and editable names of the rows currently in the mappings grid.</summary>
@@ -3351,7 +3351,7 @@ internal partial class MainForm : Form
         ModelMapping mapping = new();
         mapping.EnsureId();
 
-        if (!ModelMappingDialog.ShowConfigureDialog(this, mapping, _settings.InstructionSets, _settings.Credentials, [], CollectUpstreamUrls(), _settings, _stats, out _))
+        if (!ModelMappingDialog.ShowConfigureDialog(this, mapping, _settings.StoredPrompts, _settings.Credentials, [], CollectUpstreamUrls(), _settings, _stats, out _))
             return;
 
         int idx = AddMappingRow(mapping);
@@ -3403,14 +3403,14 @@ internal partial class MainForm : Form
             ? []
             : [mapping.ModelName];
 
-        if (ModelMappingDialog.ShowConfigureDialog(this, mapping, _settings.InstructionSets, _settings.Credentials, existingItems, CollectUpstreamUrls(), _settings, _stats, out _))
+        if (ModelMappingDialog.ShowConfigureDialog(this, mapping, _settings.StoredPrompts, _settings.Credentials, existingItems, CollectUpstreamUrls(), _settings, _stats, out _))
         {
             // Write user-edited values back into the grid cells. The grid is read-only;
             // these values come exclusively from the modal.
             row.Cells[_colMappingEnabled.Name].Value = mapping.IsEnabled ? "Yes" : "No";
             row.Cells[_colProxyName.Name].Value = mapping.ProxyName;
             row.Cells[_colModelName.Name].Value = mapping.ModelName;
-            row.Cells[_colInstructionSet.Name].Value = mapping.InstructionSetName ?? string.Empty;
+            row.Cells[_colStoredPrompt.Name].Value = mapping.StoredPromptName ?? string.Empty;
             row.Cells[_colReasoningEffort.Name].Value = mapping.ReasoningEffort ?? string.Empty;
 
             CommitMappingsFromGrid();
@@ -3483,7 +3483,7 @@ internal partial class MainForm : Form
 
     /// <summary>
     /// Builds the Models grid right-click menu. The menu is created once; checked states and
-    /// the instruction-set submenu are refreshed on every Opening so they always describe the
+    /// the stored-prompt submenu are refreshed on every Opening so they always describe the
     /// row under the cursor.
     /// </summary>
     private void BuildMappingsContextMenu()
@@ -3494,7 +3494,7 @@ internal partial class MainForm : Form
         _mnuMappingCopy.Click += (_, _) => CopySelectedMappingRowsToClipboard();
 
         _mappingsContextMenu.Items.Add(_mnuMappingEnabled);
-        _mappingsContextMenu.Items.Add(_mnuMappingInstructionSet);
+        _mappingsContextMenu.Items.Add(_mnuMappingStoredPrompt);
         _mappingsContextMenu.Items.Add(_mnuMappingHidden);
         _mappingsContextMenu.Items.Add(_mnuMappingAuto);
         _mappingsContextMenu.Items.Add(new ToolStripSeparator());
@@ -3525,7 +3525,7 @@ internal partial class MainForm : Form
         _mnuMappingEnabled.Checked = mapping.IsEnabled;
         _mnuMappingHidden.Checked = mapping.Hidden;
         _mnuMappingAuto.Checked = mapping.AutoManaged;
-        PopulateMappingInstructionSubmenu(mapping);
+        PopulateMappingStoredPromptSubmenu(mapping);
     }
 
     /// <summary>The non-header mapping row under the mouse cursor, or null when over empty space.</summary>
@@ -3540,29 +3540,29 @@ internal partial class MainForm : Form
         return row.IsNewRow ? null : row;
     }
 
-    /// <summary>Rebuilds the instruction-set submenu so it lists every configured set plus "(None)".</summary>
-    private void PopulateMappingInstructionSubmenu(ModelMapping mapping)
+    /// <summary>Rebuilds the stored-prompt submenu so it lists every configured set plus "(None)".</summary>
+    private void PopulateMappingStoredPromptSubmenu(ModelMapping mapping)
     {
-        _mnuMappingInstructionSet.DropDownItems.Clear();
+        _mnuMappingStoredPrompt.DropDownItems.Clear();
 
-        ToolStripMenuItem noneItem = new(NoInstructionSetLabel)
+        ToolStripMenuItem noneItem = new(NoStoredPromptLabel)
         {
-            Checked = string.IsNullOrWhiteSpace(mapping.InstructionSetName)
+            Checked = string.IsNullOrWhiteSpace(mapping.StoredPromptName)
         };
-        noneItem.Click += (_, _) => SetSelectedMappingInstructionSet(null);
-        _mnuMappingInstructionSet.DropDownItems.Add(noneItem);
+        noneItem.Click += (_, _) => SetSelectedMappingStoredPrompt(null);
+        _mnuMappingStoredPrompt.DropDownItems.Add(noneItem);
 
-        foreach (InstructionSet set in _settings.InstructionSets.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase))
+        foreach (StoredPrompt set in _settings.StoredPrompts.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase))
         {
             if (string.IsNullOrWhiteSpace(set.Name))
                 continue;
 
             ToolStripMenuItem item = new(set.Name)
             {
-                Checked = string.Equals(mapping.InstructionSetName, set.Name, StringComparison.OrdinalIgnoreCase)
+                Checked = string.Equals(mapping.StoredPromptName, set.Name, StringComparison.OrdinalIgnoreCase)
             };
-            item.Click += (_, _) => SetSelectedMappingInstructionSet(set.Name);
-            _mnuMappingInstructionSet.DropDownItems.Add(item);
+            item.Click += (_, _) => SetSelectedMappingStoredPrompt(set.Name);
+            _mnuMappingStoredPrompt.DropDownItems.Add(item);
         }
     }
 
@@ -3604,13 +3604,13 @@ internal partial class MainForm : Form
         CommitMappingsFromGrid();
     }
 
-    private void SetSelectedMappingInstructionSet(string? instructionSetName)
+    private void SetSelectedMappingStoredPrompt(string? instructionSetName)
     {
         if (GetSelectedMappingRow() is not { } row || row.Tag is not ModelMapping mapping)
             return;
 
-        mapping.InstructionSetName = instructionSetName;
-        row.Cells[_colInstructionSet.Name].Value = instructionSetName ?? string.Empty;
+        mapping.StoredPromptName = instructionSetName;
+        row.Cells[_colStoredPrompt.Name].Value = instructionSetName ?? string.Empty;
 
         CommitMappingsFromGrid();
     }
@@ -3691,132 +3691,132 @@ internal partial class MainForm : Form
         return $"{baseName} - Copy {counter}";
     }
 
-    private void RefreshInstructionsList()
+    private void RefreshStoredPromptsList()
     {
-        _lstInstructions.BeginUpdate();
-        _lstInstructions.Items.Clear();
+        _lstStoredPrompts.BeginUpdate();
+        _lstStoredPrompts.Items.Clear();
 
-        foreach (InstructionSet instructionSet in _settings.InstructionSets)
+        foreach (StoredPrompt instructionSet in _settings.StoredPrompts)
         {
             var item = new ListViewItem(instructionSet.Name);
             item.SubItems.Add(instructionSet.Description ?? string.Empty);
             item.Tag = instructionSet;
-            _lstInstructions.Items.Add(item);
+            _lstStoredPrompts.Items.Add(item);
         }
 
-        _lstInstructions.EndUpdate();
-        RefreshInstructionPreview();
+        _lstStoredPrompts.EndUpdate();
+        RefreshStoredPromptPreview();
 
-        // The compaction dropdown lists instruction sets, so adding, renaming, editing, or removing
+        // The compaction dropdown lists stored prompts, so adding, renaming, editing, or removing
         // one can change it. Refreshing here keeps a stale entry from lingering until restart.
-        // Guarded because RefreshInstructionsList also runs while settings load, and repopulating the
+        // Guarded because RefreshStoredPromptsList also runs while settings load, and repopulating the
         // dropdown mid-load would overwrite the stored selection before it has been read.
         if (!_loadingSettings)
-            PopulateCompactionInstructionSets();
+            PopulateCompactionStoredPrompts();
     }
 
-    private void RefreshInstructionPreview()
+    private void RefreshStoredPromptPreview()
     {
-        if (_lstInstructions.SelectedItems.Count > 0 && _lstInstructions.SelectedItems[0].Tag is InstructionSet selected)
+        if (_lstStoredPrompts.SelectedItems.Count > 0 && _lstStoredPrompts.SelectedItems[0].Tag is StoredPrompt selected)
         {
-            _txtInstructionPreview.Text = selected.Instructions;
+            _txtStoredPromptPreview.Text = selected.Prompt;
         }
         else
         {
-            _txtInstructionPreview.Text = string.Empty;
+            _txtStoredPromptPreview.Text = string.Empty;
         }
     }
 
-    private static void RefreshInstructionDropdowns()
+    private static void RefreshStoredPromptDropdowns()
     {
         // Instruction set selection has moved to the modal ModelMappingDialog,
-        // which populates its own combo from _settings.InstructionSets each time
+        // which populates its own combo from _settings.StoredPrompts each time
         // it is opened. No grid-level dropdown to refresh.
     }
 
-    private void LstInstructions_SelectedIndexChanged(object? sender, EventArgs e)
+    private void LstStoredPrompts_SelectedIndexChanged(object? sender, EventArgs e)
     {
-        RefreshInstructionPreview();
+        RefreshStoredPromptPreview();
     }
 
-    private void LstInstructions_DoubleClick(object? sender, EventArgs e)
+    private void LstStoredPrompts_DoubleClick(object? sender, EventArgs e)
     {
-        BtnEditInstruction_Click(sender, e);
+        BtnEditStoredPrompt_Click(sender, e);
     }
 
-    private void BtnAddInstruction_Click(object? sender, EventArgs e)
+    private void BtnAddStoredPrompt_Click(object? sender, EventArgs e)
     {
-        InstructionSet? newSet = InstructionSetDialog.ShowAddEditDialog(this,
-            existingNames: [.. _settings.InstructionSets.Select(i => i.Name)]);
+        StoredPrompt? newSet = StoredPromptDialog.ShowAddEditDialog(this,
+            existingNames: [.. _settings.StoredPrompts.Select(i => i.Name)]);
         if (newSet is null)
             return;
 
         // Check for duplicate name
-        if (_settings.InstructionSets.Any(i => string.Equals(i.Name, newSet.Name, StringComparison.OrdinalIgnoreCase)))
+        if (_settings.StoredPrompts.Any(i => string.Equals(i.Name, newSet.Name, StringComparison.OrdinalIgnoreCase)))
         {
-            MessageBox.Show($"An instruction set named '{newSet.Name}' already exists.", "Duplicate Name",
+            MessageBox.Show($"A stored prompt named '{newSet.Name}' already exists.", "Duplicate Name",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
-        _settings.InstructionSets.Add(newSet);
-        TryPersist("Instruction sets", () =>
+        _settings.StoredPrompts.Add(newSet);
+        TryPersist("Stored prompts", () =>
         {
-            _database.SaveInstructionSets(_settings.InstructionSets);
+            _database.SaveStoredPrompts(_settings.StoredPrompts);
             _settings.Save();
             // Republish so the running proxy picks the change up immediately, without a restart.
             _handler.UpdateSettings(_settings);
             return true;
-        }, () => _settings.InstructionSets.Remove(newSet));
-        RefreshInstructionsList();
-        RefreshInstructionDropdowns();
+        }, () => _settings.StoredPrompts.Remove(newSet));
+        RefreshStoredPromptsList();
+        RefreshStoredPromptDropdowns();
     }
 
-    private void BtnEditInstruction_Click(object? sender, EventArgs e)
+    private void BtnEditStoredPrompt_Click(object? sender, EventArgs e)
     {
-        if (_lstInstructions.SelectedItems.Count == 0)
+        if (_lstStoredPrompts.SelectedItems.Count == 0)
             return;
 
-        if (_lstInstructions.SelectedItems[0].Tag is not InstructionSet existing)
+        if (_lstStoredPrompts.SelectedItems[0].Tag is not StoredPrompt existing)
             return;
 
-        InstructionSet? edited = InstructionSetDialog.ShowAddEditDialog(this, existing,
-            [.. _settings.InstructionSets.Select(i => i.Name)]);
+        StoredPrompt? edited = StoredPromptDialog.ShowAddEditDialog(this, existing,
+            [.. _settings.StoredPrompts.Select(i => i.Name)]);
         if (edited is null)
             return;
 
         string oldName = existing.Name;
 
         // Check for duplicate name (excluding the one being edited)
-        if (_settings.InstructionSets.Any(i => i != existing && 
+        if (_settings.StoredPrompts.Any(i => i != existing && 
             string.Equals(i.Name, edited.Name, StringComparison.OrdinalIgnoreCase)))
         {
-            MessageBox.Show($"An instruction set named '{edited.Name}' already exists.", "Duplicate Name",
+            MessageBox.Show($"A stored prompt named '{edited.Name}' already exists.", "Duplicate Name",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
         // Update in place, keeping the old values so a failed save can be reverted.
         string? oldDescription = existing.Description;
-        string oldInstructions = existing.Instructions;
+        string oldPrompt = existing.Prompt;
         existing.Name = edited.Name;
         existing.Description = edited.Description;
-        existing.Instructions = edited.Instructions;
+        existing.Prompt = edited.Prompt;
 
         bool renamed = !string.Equals(oldName, edited.Name, StringComparison.OrdinalIgnoreCase);
         if (renamed)
         {
             foreach (ModelMapping mapping in _settings.ModelMappings)
             {
-                if (string.Equals(mapping.InstructionSetName, oldName, StringComparison.OrdinalIgnoreCase))
-                    mapping.InstructionSetName = edited.Name;
+                if (string.Equals(mapping.StoredPromptName, oldName, StringComparison.OrdinalIgnoreCase))
+                    mapping.StoredPromptName = edited.Name;
             }
         }
 
-        TryPersist("Instruction sets", () =>
+        TryPersist("Stored prompts", () =>
         {
             _settings.Save();
-            _database.SaveInstructionSets(_settings.InstructionSets);
+            _database.SaveStoredPrompts(_settings.StoredPrompts);
             _database.SaveModelMappings(_settings.ModelMappings);
             // Republish so the running proxy picks the edit (or rename) up immediately.
             _handler.UpdateSettings(_settings);
@@ -3825,30 +3825,30 @@ internal partial class MainForm : Form
         {
             existing.Name = oldName;
             existing.Description = oldDescription;
-            existing.Instructions = oldInstructions;
+            existing.Prompt = oldPrompt;
             if (renamed)
             {
                 foreach (ModelMapping mapping in _settings.ModelMappings)
                 {
-                    if (string.Equals(mapping.InstructionSetName, edited.Name, StringComparison.OrdinalIgnoreCase))
-                        mapping.InstructionSetName = oldName;
+                    if (string.Equals(mapping.StoredPromptName, edited.Name, StringComparison.OrdinalIgnoreCase))
+                        mapping.StoredPromptName = oldName;
                 }
             }
         });
 
         // Refresh only what changed; a full LoadSettingsToForm would reset unsaved listener edits.
-        RefreshInstructionsList();
-        RefreshInstructionDropdowns();
-        RefreshMappingInstructionCells();
-        PopulateCompactionInstructionSets();
+        RefreshStoredPromptsList();
+        RefreshStoredPromptDropdowns();
+        RefreshMappingStoredPromptCells();
+        PopulateCompactionStoredPrompts();
     }
 
     /// <summary>
-    /// Syncs each mapping row's instruction set from the live settings (row Tags are clones) and
+    /// Syncs each mapping row's stored prompt from the live settings (row Tags are clones) and
     /// re-reads the display cell, so renames and removals show up — and survive the next grid
     /// commit — without rebuilding the whole form.
     /// </summary>
-    private void RefreshMappingInstructionCells()
+    private void RefreshMappingStoredPromptCells()
     {
         foreach (DataGridViewRow row in _dgvMappings.Rows)
         {
@@ -3858,22 +3858,22 @@ internal partial class MainForm : Form
             ModelMapping? live = _settings.ModelMappings.FirstOrDefault(m =>
                 string.Equals(m.ProxyName, mapping.ProxyName, StringComparison.OrdinalIgnoreCase));
             if (live is not null)
-                mapping.InstructionSetName = live.InstructionSetName;
+                mapping.StoredPromptName = live.StoredPromptName;
 
-            row.Cells[3].Value = mapping.InstructionSetName ?? string.Empty;
+            row.Cells[3].Value = mapping.StoredPromptName ?? string.Empty;
         }
     }
 
-    private void BtnRemoveInstruction_Click(object? sender, EventArgs e)
+    private void BtnRemoveStoredPrompt_Click(object? sender, EventArgs e)
     {
-        if (_lstInstructions.SelectedItems.Count == 0)
+        if (_lstStoredPrompts.SelectedItems.Count == 0)
             return;
 
-        if (_lstInstructions.SelectedItems[0].Tag is not InstructionSet toRemove)
+        if (_lstStoredPrompts.SelectedItems[0].Tag is not StoredPrompt toRemove)
             return;
 
         DialogResult result = MessageBox.Show(
-            $"Are you sure you want to remove the instruction set '{toRemove.Name}'?",
+            $"Are you sure you want to remove the stored prompt '{toRemove.Name}'?",
             "Confirm Removal", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
 
         if (result != DialogResult.Yes)
@@ -3882,18 +3882,18 @@ internal partial class MainForm : Form
         List<ModelMapping> cleared = [];
         foreach (ModelMapping mapping in _settings.ModelMappings)
         {
-            if (string.Equals(mapping.InstructionSetName, toRemove.Name, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(mapping.StoredPromptName, toRemove.Name, StringComparison.OrdinalIgnoreCase))
             {
-                mapping.InstructionSetName = null;
+                mapping.StoredPromptName = null;
                 cleared.Add(mapping);
             }
         }
 
-        int removedIndex = _settings.InstructionSets.IndexOf(toRemove);
-        _settings.InstructionSets.Remove(toRemove);
-        bool saved = TryPersist("Instruction sets", () =>
+        int removedIndex = _settings.StoredPrompts.IndexOf(toRemove);
+        _settings.StoredPrompts.Remove(toRemove);
+        bool saved = TryPersist("Stored prompts", () =>
         {
-            _database.SaveInstructionSets(_settings.InstructionSets);
+            _database.SaveStoredPrompts(_settings.StoredPrompts);
             _database.SaveModelMappings(_settings.ModelMappings);
             _settings.Save();
             // Republish so the running proxy stops injecting the removed set immediately.
@@ -3901,21 +3901,21 @@ internal partial class MainForm : Form
             return true;
         }, () =>
         {
-            _settings.InstructionSets.Insert(Math.Clamp(removedIndex, 0, _settings.InstructionSets.Count), toRemove);
+            _settings.StoredPrompts.Insert(Math.Clamp(removedIndex, 0, _settings.StoredPrompts.Count), toRemove);
             foreach (ModelMapping mapping in cleared)
-                mapping.InstructionSetName = toRemove.Name;
+                mapping.StoredPromptName = toRemove.Name;
         });
 
         // Refresh only what changed; a full LoadSettingsToForm would reset unsaved listener edits.
-        RefreshInstructionsList();
-        RefreshInstructionDropdowns();
-        RefreshMappingInstructionCells();
-        PopulateCompactionInstructionSets();
+        RefreshStoredPromptsList();
+        RefreshStoredPromptDropdowns();
+        RefreshMappingStoredPromptCells();
+        PopulateCompactionStoredPrompts();
 
         if (saved && cleared.Count > 0)
         {
-            MessageBox.Show($"Removed instruction set and cleared it from {cleared.Count} model mapping(s).",
-                "Instruction Set Removed", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show($"Removed stored prompt and cleared it from {cleared.Count} model mapping(s).",
+                "Stored Prompt Removed", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
     }
 
@@ -4511,7 +4511,7 @@ internal partial class MainForm : Form
         _helpTabs.TabPages.Add(HelpPages.TextPage("Dashboard", HelpPages.Dashboard));
         _helpTabs.TabPages.Add(HelpPages.TextPage("Logs", HelpPages.Logs));
         _helpTabs.TabPages.Add(HelpPages.TextPage("Settings", HelpPages.Settings));
-        _helpTabs.TabPages.Add(HelpPages.TextPage("Instructions", HelpPages.Instructions));
+        _helpTabs.TabPages.Add(HelpPages.TextPage("Stored Prompts", HelpPages.StoredPrompts));
         _helpTabs.TabPages.Add(HelpPages.TextPage("Credentials", HelpPages.Credentials));
 
         TabPage mcpPage = new() { Text = "MCP", Padding = new Padding(8) };

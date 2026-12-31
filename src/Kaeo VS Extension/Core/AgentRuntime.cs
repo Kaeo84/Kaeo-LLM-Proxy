@@ -485,7 +485,7 @@ internal sealed class AgentRuntime
         {
             var solutionRoot = await InstructionFileLoader.GetSolutionRootPathAsync();
             var settings = await _settings.LoadAsync().ConfigureAwait(false);
-            var entries = settings.Instructions;
+            var entries = settings.Prompt;
             if (entries is null || entries.Length == 0)
                 entries = [.. InstructionFileLoader.DefaultEntries()];
             // Default files are seeded at package/settings init, not here: recreating them

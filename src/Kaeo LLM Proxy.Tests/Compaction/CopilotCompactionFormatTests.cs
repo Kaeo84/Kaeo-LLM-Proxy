@@ -99,12 +99,12 @@ public class CopilotCompactionFormatTests
         /// calling the service directly and leaving the flag at its false default.
         /// </remarks>
         private static async Task<IReadOnlyList<string>> SummarizerPromptsForAsync(
-            string firstRole, string firstContent, string? configuredInstructions = null)
+            string firstRole, string firstContent, string? configuredPrompt = null)
         {
             PromptCaptureHandler capture = new();
             using HttpClient http = new(capture);
             AutoCompactionService service = new(http);
-            service.Configure(configuredInstructions, 0);
+            service.Configure(configuredPrompt, 0);
 
             string body = BuildBody(firstRole, firstContent);
 
@@ -235,12 +235,12 @@ public class CopilotCompactionFormatTests
     // ── An explicit instruction set still wins ────────────────────────────
 
     [Fact]
-    public async Task AConfiguredInstructionSetOverridesTheCopilotPrompt()
+    public async Task AConfiguredStoredPromptOverridesTheCopilotPrompt()
     {
         // An operator who wrote their own prompt for a Copilot-facing deployment has stated what they
         // want. Silently replacing it would be worse than the format mismatch the default avoids.
         IReadOnlyList<string> prompts = await SummarizerPromptsForAsync(
-            "system", CopilotCompactPrompt, configuredInstructions: "MY DELIBERATE PROMPT");
+            "system", CopilotCompactPrompt, configuredPrompt: "MY DELIBERATE PROMPT");
 
         string prompt = Assert.Single(prompts);
 
@@ -249,7 +249,7 @@ public class CopilotCompactionFormatTests
     }
 
     [Fact]
-    public async Task TheConfiguredInstructionSetAlsoGetsTheCeilingAppended()
+    public async Task TheConfiguredStoredPromptAlsoGetsTheCeilingAppended()
     {
         // The advisory ceiling applies regardless of which prompt is in force.
         PromptCaptureHandler capture = new();

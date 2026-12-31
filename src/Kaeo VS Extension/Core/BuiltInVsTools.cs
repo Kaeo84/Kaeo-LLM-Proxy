@@ -2645,9 +2645,9 @@ internal static class BuiltInVsTools
     {
         var store = new ExtensionSettingsStore();
         var settings = await store.LoadAsync();
-        var entries = (settings.Instructions is null || settings.Instructions.Length == 0)
+        var entries = (settings.Prompt is null || settings.Prompt.Length == 0)
             ? InstructionFileLoader.DefaultEntries()
-            : [.. settings.Instructions];
+            : [.. settings.Prompt];
 
         var arr = new JsonArray();
         foreach (var e in entries.OrderBy(e => e.Order))
@@ -2673,9 +2673,9 @@ internal static class BuiltInVsTools
 
         var store = new ExtensionSettingsStore();
         var settings = await store.LoadAsync();
-        var entries = (settings.Instructions is null || settings.Instructions.Length == 0)
+        var entries = (settings.Prompt is null || settings.Prompt.Length == 0)
             ? InstructionFileLoader.DefaultEntries()
-            : [.. settings.Instructions];
+            : [.. settings.Prompt];
 
         var entry = entries.FirstOrDefault(e => string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase));
         if (entry is null)
@@ -2711,9 +2711,9 @@ internal static class BuiltInVsTools
         {
             await store.UpdateAsync(settings =>
             {
-                var entries = (settings.Instructions is null || settings.Instructions.Length == 0)
+                var entries = (settings.Prompt is null || settings.Prompt.Length == 0)
                     ? InstructionFileLoader.DefaultEntries()
-                    : [.. settings.Instructions];
+                    : [.. settings.Prompt];
 
                 var entry = entries.FirstOrDefault(e => string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase));
                 if (entry is null)
@@ -2745,7 +2745,7 @@ internal static class BuiltInVsTools
                     entry.Content = content;
                 }
 
-                settings.Instructions = [.. entries];
+                settings.Prompt = [.. entries];
                 return Task.CompletedTask;
             });
         }

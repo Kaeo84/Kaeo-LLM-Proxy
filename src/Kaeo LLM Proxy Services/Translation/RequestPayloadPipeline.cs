@@ -36,7 +36,7 @@ internal sealed class RequestPayloadContext
     public ModelMapping? Mapping { get; set; }
 
     /// <summary>Instruction text to inject, or null when the mapping has no instruction set.</summary>
-    public string? InjectedInstructions { get; set; }
+    public string? InjectedPrompt { get; set; }
 
     /// <summary>Whether the thinking-compatibility rules apply to the effective model.</summary>
     public bool ApplyThinkingCompatibility { get; set; } = true;
@@ -58,7 +58,7 @@ internal sealed class RequestPayloadContext
     public bool HasTrailingAssistantPrefill { get; set; }
 
     /// <summary>True when instruction text has to be folded into the system message.</summary>
-    public bool ShouldInjectInstructions { get; set; }
+    public bool ShouldInjectPrompt { get; set; }
 
     /// <summary>True when any step changed the payload, so the rewrite must be serialized.</summary>
     public bool Rewritten { get; set; }

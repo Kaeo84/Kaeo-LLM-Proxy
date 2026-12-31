@@ -12,155 +12,155 @@ using Xunit;
 namespace Kaeo.LlmProxy.Tests.Web;
 
 /// <summary>
-/// Endpoint tests for the Instructions tab API: instruction-set CRUD, the rename-follows and
+/// Endpoint tests for the Stored Prompts tab API: stored-prompt CRUD, the rename-follows and
 /// delete-clears guarantees for model mappings, validation, and the auth gate. Mirrors the
 /// Kestrel Bundle pattern of <see cref="WebDashboardEndpointTests"/>.
 /// </summary>
 [Collection("AppLogger")]
-public sealed class WebInstructionsEndpointTests
+public sealed class WebStoredPromptsEndpointTests
 {
     [Fact]
-    public async Task Instructions_CrudRoundTrip_ServesTextAndPersistsToDatabase()
+    public async Task StoredPrompts_CrudRoundTrip_ServesTextAndPersistsToDatabase()
     {
         await using Bundle b = await CreateBundleAsync();
 
-        HttpResponseMessage created = await b.Client.PostAsJsonAsync("/api/instructions", new
+        HttpResponseMessage created = await b.Client.PostAsJsonAsync("/api/stored-prompts", new
         {
             name = "Concise",
             description = "Keep answers short",
-            instructions = "Answer briefly.",
+            prompt = "Answer briefly.",
         });
         Assert.Equal(HttpStatusCode.OK, created.StatusCode);
 
         // The database seeds a default "Compaction" set, so look the created set up by name.
-        using JsonDocument list = JsonDocument.Parse(await b.Client.GetStringAsync("/api/instructions"));
+        using JsonDocument list = JsonDocument.Parse(await b.Client.GetStringAsync("/api/stored-prompts"));
         JsonElement set = FindSet(list.RootElement, "Concise");
         Assert.Equal("Keep answers short", set.GetProperty("description").GetString());
-        Assert.Equal("Answer briefly.", set.GetProperty("instructions").GetString());
+        Assert.Equal("Answer briefly.", set.GetProperty("prompt").GetString());
 
         // The full text is persisted to the database, not just held in memory.
-        InstructionSet stored = b.Database.LoadInstructionSets().Single(i => i.Name == "Concise");
-        Assert.Equal("Answer briefly.", stored.Instructions);
+        StoredPrompt stored = b.Database.LoadStoredPrompts().Single(i => i.Name == "Concise");
+        Assert.Equal("Answer briefly.", stored.Prompt);
 
-        HttpResponseMessage edited = await b.Client.PutAsJsonAsync("/api/instructions/Concise", new
+        HttpResponseMessage edited = await b.Client.PutAsJsonAsync("/api/stored-prompts/Concise", new
         {
             name = "Concise",
             description = (string?)null,
-            instructions = "Answer briefly, no preamble.",
+            prompt = "Answer briefly, no preamble.",
         });
         Assert.Equal(HttpStatusCode.OK, edited.StatusCode);
 
-        using JsonDocument afterEdit = JsonDocument.Parse(await b.Client.GetStringAsync("/api/instructions"));
+        using JsonDocument afterEdit = JsonDocument.Parse(await b.Client.GetStringAsync("/api/stored-prompts"));
         JsonElement updated = FindSet(afterEdit.RootElement, "Concise");
-        Assert.Equal("Answer briefly, no preamble.", updated.GetProperty("instructions").GetString());
+        Assert.Equal("Answer briefly, no preamble.", updated.GetProperty("prompt").GetString());
         Assert.False(updated.TryGetProperty("description", out JsonElement description) && description.ValueKind != JsonValueKind.Null);
 
-        HttpResponseMessage deleted = await b.Client.DeleteAsync("/api/instructions/Concise");
+        HttpResponseMessage deleted = await b.Client.DeleteAsync("/api/stored-prompts/Concise");
         Assert.Equal(HttpStatusCode.OK, deleted.StatusCode);
-        Assert.DoesNotContain(b.Database.LoadInstructionSets(), i => i.Name == "Concise");
+        Assert.DoesNotContain(b.Database.LoadStoredPrompts(), i => i.Name == "Concise");
     }
 
     private static JsonElement FindSet(JsonElement array, string name) =>
         array.EnumerateArray().Single(e => string.Equals(e.GetProperty("name").GetString(), name, StringComparison.OrdinalIgnoreCase));
 
     [Fact]
-    public async Task Instructions_DuplicateName_IsRejectedCaseInsensitively()
+    public async Task StoredPrompts_DuplicateName_IsRejectedCaseInsensitively()
     {
         await using Bundle b = await CreateBundleAsync();
 
-        HttpResponseMessage first = await b.Client.PostAsJsonAsync("/api/instructions", new
+        HttpResponseMessage first = await b.Client.PostAsJsonAsync("/api/stored-prompts", new
         {
             name = "Style",
-            instructions = "First.",
+            prompt = "First.",
         });
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
 
-        HttpResponseMessage duplicate = await b.Client.PostAsJsonAsync("/api/instructions", new
+        HttpResponseMessage duplicate = await b.Client.PostAsJsonAsync("/api/stored-prompts", new
         {
             name = "style",
-            instructions = "Second.",
+            prompt = "Second.",
         });
         Assert.Equal(HttpStatusCode.BadRequest, duplicate.StatusCode);
 
-        await b.Client.PostAsJsonAsync("/api/instructions", new { name = "Tone", instructions = "Tone text." });
+        await b.Client.PostAsJsonAsync("/api/stored-prompts", new { name = "Tone", prompt = "Tone text." });
 
         // A rename onto another existing name is rejected too, and leaves the original untouched.
-        HttpResponseMessage rename = await b.Client.PutAsJsonAsync("/api/instructions/Style", new
+        HttpResponseMessage rename = await b.Client.PutAsJsonAsync("/api/stored-prompts/Style", new
         {
             name = "Tone",
-            instructions = "Renamed.",
+            prompt = "Renamed.",
         });
         Assert.Equal(HttpStatusCode.BadRequest, rename.StatusCode);
 
-        using JsonDocument list = JsonDocument.Parse(await b.Client.GetStringAsync("/api/instructions"));
+        using JsonDocument list = JsonDocument.Parse(await b.Client.GetStringAsync("/api/stored-prompts"));
         JsonElement set = FindSet(list.RootElement, "Style");
-        Assert.Equal("First.", set.GetProperty("instructions").GetString());
+        Assert.Equal("First.", set.GetProperty("prompt").GetString());
     }
 
     [Fact]
-    public async Task Instructions_Validation_RejectsMissingNameOrInstructions()
+    public async Task StoredPrompts_Validation_RejectsMissingNameOrInstructions()
     {
         await using Bundle b = await CreateBundleAsync();
 
-        HttpResponseMessage noName = await b.Client.PostAsJsonAsync("/api/instructions", new
+        HttpResponseMessage noName = await b.Client.PostAsJsonAsync("/api/stored-prompts", new
         {
             name = "   ",
-            instructions = "Text.",
+            prompt = "Text.",
         });
         Assert.Equal(HttpStatusCode.BadRequest, noName.StatusCode);
 
-        HttpResponseMessage noText = await b.Client.PostAsJsonAsync("/api/instructions", new
+        HttpResponseMessage noText = await b.Client.PostAsJsonAsync("/api/stored-prompts", new
         {
             name = "Named",
-            instructions = "",
+            prompt = "",
         });
         Assert.Equal(HttpStatusCode.BadRequest, noText.StatusCode);
 
         // Only the seeded "Compaction" set exists; neither rejected write landed.
-        Assert.DoesNotContain(b.Database.LoadInstructionSets(), i => i.Name == "Named");
+        Assert.DoesNotContain(b.Database.LoadStoredPrompts(), i => i.Name == "Named");
     }
 
     [Fact]
-    public async Task Instructions_Rename_FollowsReferencingMappings()
+    public async Task StoredPrompts_Rename_FollowsReferencingMappings()
     {
         await using Bundle b = await CreateBundleAsync();
 
-        await b.Client.PostAsJsonAsync("/api/instructions", new { name = "OldName", instructions = "Text." });
+        await b.Client.PostAsJsonAsync("/api/stored-prompts", new { name = "OldName", prompt = "Text." });
         HttpResponseMessage seeded = await b.Client.PostAsJsonAsync("/api/mappings", new ModelMapping
         {
             ProxyName = "alpha",
             ModelName = "alpha-upstream",
             UpstreamUrl = "http://localhost:1",
-            InstructionSetName = "OldName",
+            StoredPromptName = "OldName",
         });
         Assert.Equal(HttpStatusCode.OK, seeded.StatusCode);
 
-        HttpResponseMessage renamed = await b.Client.PutAsJsonAsync("/api/instructions/OldName", new
+        HttpResponseMessage renamed = await b.Client.PutAsJsonAsync("/api/stored-prompts/OldName", new
         {
             name = "NewName",
-            instructions = "Text.",
+            prompt = "Text.",
         });
         Assert.Equal(HttpStatusCode.OK, renamed.StatusCode);
 
         // The mapping now references the new name, in memory and in the database.
         ModelMapping mapping = Assert.Single(b.Controller.Settings.ModelMappings);
-        Assert.Equal("NewName", mapping.InstructionSetName);
+        Assert.Equal("NewName", mapping.StoredPromptName);
         using JsonDocument mappings = JsonDocument.Parse(await b.Client.GetStringAsync("/api/mappings"));
-        Assert.Equal("NewName", mappings.RootElement.EnumerateArray().Single().GetProperty("instructionSetName").GetString());
+        Assert.Equal("NewName", mappings.RootElement.EnumerateArray().Single().GetProperty("storedPromptName").GetString());
     }
 
     [Fact]
-    public async Task Instructions_Delete_ClearsReferencingMappings()
+    public async Task StoredPrompts_Delete_ClearsReferencingMappings()
     {
         await using Bundle b = await CreateBundleAsync();
 
-        await b.Client.PostAsJsonAsync("/api/instructions", new { name = "Doomed", instructions = "Text." });
+        await b.Client.PostAsJsonAsync("/api/stored-prompts", new { name = "Doomed", prompt = "Text." });
         await b.Client.PostAsJsonAsync("/api/mappings", new ModelMapping
         {
             ProxyName = "alpha",
             ModelName = "alpha-upstream",
             UpstreamUrl = "http://localhost:1",
-            InstructionSetName = "Doomed",
+            StoredPromptName = "Doomed",
         });
         await b.Client.PostAsJsonAsync("/api/mappings", new ModelMapping
         {
@@ -169,7 +169,7 @@ public sealed class WebInstructionsEndpointTests
             UpstreamUrl = "http://localhost:1",
         });
 
-        HttpResponseMessage deleted = await b.Client.DeleteAsync("/api/instructions/Doomed");
+        HttpResponseMessage deleted = await b.Client.DeleteAsync("/api/stored-prompts/Doomed");
         Assert.Equal(HttpStatusCode.OK, deleted.StatusCode);
         using JsonDocument deletedDoc = JsonDocument.Parse(await deleted.Content.ReadAsStringAsync());
         Assert.Equal(1, deletedDoc.RootElement.GetProperty("clearedMappings").GetInt32());
@@ -177,31 +177,31 @@ public sealed class WebInstructionsEndpointTests
         // The referencing mapping lost only its instruction set; the other mapping is untouched.
         ModelMapping alpha = b.Controller.Settings.ModelMappings.Single(m => m.ProxyName == "alpha");
         ModelMapping beta = b.Controller.Settings.ModelMappings.Single(m => m.ProxyName == "beta");
-        Assert.Null(alpha.InstructionSetName);
-        Assert.Null(beta.InstructionSetName);
-        Assert.DoesNotContain(b.Database.LoadInstructionSets(), i => i.Name == "Doomed");
+        Assert.Null(alpha.StoredPromptName);
+        Assert.Null(beta.StoredPromptName);
+        Assert.DoesNotContain(b.Database.LoadStoredPrompts(), i => i.Name == "Doomed");
     }
 
     [Fact]
-    public async Task Instructions_MissingSet_ReturnsNotFound()
+    public async Task StoredPrompts_MissingSet_ReturnsNotFound()
     {
         await using Bundle b = await CreateBundleAsync();
 
         Assert.Equal(HttpStatusCode.NotFound,
-            (await b.Client.PutAsJsonAsync("/api/instructions/Ghost", new { name = "Ghost", instructions = "Text." })).StatusCode);
+            (await b.Client.PutAsJsonAsync("/api/stored-prompts/Ghost", new { name = "Ghost", prompt = "Text." })).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound,
-            (await b.Client.DeleteAsync("/api/instructions/Ghost")).StatusCode);
+            (await b.Client.DeleteAsync("/api/stored-prompts/Ghost")).StatusCode);
     }
 
     [Fact]
-    public async Task Instructions_Anonymous_IsUnauthorized()
+    public async Task StoredPrompts_Anonymous_IsUnauthorized()
     {
         await using Bundle b = await CreateBundleAsync();
 
-        Assert.Equal(HttpStatusCode.Unauthorized, (await b.Anonymous.GetAsync("/api/instructions")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await b.Anonymous.GetAsync("/api/stored-prompts")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized,
-            (await b.Anonymous.PostAsJsonAsync("/api/instructions", new { name = "X", instructions = "Y" })).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await b.Anonymous.DeleteAsync("/api/instructions/X")).StatusCode);
+            (await b.Anonymous.PostAsJsonAsync("/api/stored-prompts", new { name = "X", prompt = "Y" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await b.Anonymous.DeleteAsync("/api/stored-prompts/X")).StatusCode);
     }
 
     /// <summary>
@@ -210,7 +210,7 @@ public sealed class WebInstructionsEndpointTests
     /// assertion is on the bytes the stub upstream actually receives, not on in-memory state.
     /// </summary>
     [Fact]
-    public async Task Instructions_AssignedToAModel_AreInjectedIntoUpstreamRequestsWithoutRestart()
+    public async Task StoredPrompts_AssignedToAModel_AreInjectedIntoUpstreamRequestsWithoutRestart()
     {
         await using Bundle b = await CreateBundleAsync();
         using BodyCapturingUpstream upstream = BodyCapturingUpstream.StartOnFreePort();
@@ -223,10 +223,10 @@ public sealed class WebInstructionsEndpointTests
         b.Controller.StartProxy();
         string proxyBase = $"http://localhost:{b.Controller.Settings.ListenPort}";
 
-        HttpResponseMessage createdSet = await b.Client.PostAsJsonAsync("/api/instructions", new
+        HttpResponseMessage createdSet = await b.Client.PostAsJsonAsync("/api/stored-prompts", new
         {
             name = "Pirate",
-            instructions = "Always answer like a pirate.",
+            prompt = "Always answer like a pirate.",
         });
         Assert.Equal(HttpStatusCode.OK, createdSet.StatusCode);
 
@@ -235,7 +235,7 @@ public sealed class WebInstructionsEndpointTests
             ProxyName = "matey",
             ModelName = "upstream-model",
             UpstreamUrl = upstream.Url,
-            InstructionSetName = "Pirate",
+            StoredPromptName = "Pirate",
         });
         Assert.Equal(HttpStatusCode.OK, createdMapping.StatusCode);
 
@@ -252,10 +252,10 @@ public sealed class WebInstructionsEndpointTests
         Assert.Contains("Always answer like a pirate.", upstreamBody);
 
         // Editing the text must reach the next request too, still without a restart.
-        HttpResponseMessage edited = await b.Client.PutAsJsonAsync("/api/instructions/Pirate", new
+        HttpResponseMessage edited = await b.Client.PutAsJsonAsync("/api/stored-prompts/Pirate", new
         {
             name = "Pirate",
-            instructions = "Always answer in rhyming pirate verse.",
+            prompt = "Always answer in rhyming pirate verse.",
         });
         Assert.Equal(HttpStatusCode.OK, edited.StatusCode);
 
@@ -353,7 +353,7 @@ public sealed class WebInstructionsEndpointTests
 
     private static async Task<Bundle> CreateBundleAsync()
     {
-        string dbDirectory = Path.Combine(Path.GetTempPath(), $"kaeo-instructions-{Guid.NewGuid():N}");
+        string dbDirectory = Path.Combine(Path.GetTempPath(), $"kaeo-stored-prompts-{Guid.NewGuid():N}");
         Directory.CreateDirectory(dbDirectory);
         string dbPath = Path.Combine(dbDirectory, "kaeo.db");
         var settings = new AppSettings

@@ -68,7 +68,7 @@ public class AppDatabaseSchemaTests
         foreach (string expected in new[]
         {
             "exceptions", "requests", "mcp_requests", "non_proxied_requests",
-            "model_mappings", "instruction_sets", "credentials", "sse_keep_alive",
+            "model_mappings", "stored_prompts", "credentials", "sse_keep_alive",
             "runtime_settings", "module_registry", "mcp_server_settings", "system_logs",
         })
         {

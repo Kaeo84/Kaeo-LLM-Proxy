@@ -130,9 +130,9 @@ window.KaeoHelp = {
             summary: 'The model mappings clients see and what each one points at.',
             items: [
                 { label: 'Add model', text: 'Proxy name (what clients request), upstream model, upstream URL, credential, and type.' },
-                { label: 'Configure', text: 'The full editor: sampling, thinking handling, reasoning effort, context window, instruction set, heartbeats, redaction, Copilot compatibility, and compaction thresholds.' },
+                { label: 'Configure', text: 'The full editor: sampling, thinking handling, reasoning effort, context window, stored prompt, heartbeats, redaction, Copilot compatibility, and compaction thresholds.' },
                 { label: 'Toggle enabled / Duplicate / Remove', text: 'Mapping lifecycle. Double-click a row to open Configure.' },
-                { label: 'Columns', text: 'Enabled, proxy name, upstream model, instruction set, type, credential, hidden, and Auto.' },
+                { label: 'Columns', text: 'Enabled, proxy name, upstream model, stored prompt, type, credential, hidden, and Auto.' },
                 { label: 'Auto-managed', text: 'Tick “Auto-managed by upstream” in the model editor. The proxy then watches that model’s upstream and takes the model out of service once it has been absent or unreachable for the offline grace period. Models are only ever registered through the API or this editor — the watcher never adds models.' },
                 { label: 'Auto column', text: '“yes” means the model is watched, “off” means the watcher took it out of service because the model stayed missing. Hover the pill for the reason.' },
                 { label: 'Scan now', text: 'Runs one scan immediately instead of waiting for the interval. The result lists every model disabled or noted as back upstream.' },

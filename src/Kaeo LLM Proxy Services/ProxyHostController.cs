@@ -95,7 +95,7 @@ internal sealed class ProxyHostController : IAsyncDisposable, IDisposable
         // Initialize Serilog first so all subsequent code can log.
         AppLogger.Initialize(Settings.Logging);
 
-        Settings.InstructionSets = [.. Database.LoadInstructionSets()];
+        Settings.StoredPrompts = [.. Database.LoadStoredPrompts()];
 
         Log.Information("Kaeo LLM Proxy starting. ListenAddress={Address} ListenPort={Port} MappingsCount={Count}",
             Settings.ListenAddress, Settings.ListenPort, Settings.ModelMappings.Count);

@@ -115,8 +115,8 @@ internal static class RequestPayloadPipeline
             context.ProxyReasoningEffort,
             context.ReasoningEffortFormat));
 
-        if (!string.IsNullOrWhiteSpace(context.InjectedInstructions))
-            sb.AppendLine(DebugNotes.InstructionInjection(context.Mapping?.InstructionSetName ?? string.Empty));
+        if (!string.IsNullOrWhiteSpace(context.InjectedPrompt))
+            sb.AppendLine(DebugNotes.InstructionInjection(context.Mapping?.StoredPromptName ?? string.Empty));
 
         // Ordering note: the context flags are reported here even though the legacy summary derived
         // them separately, so the audit trail names the same events in the same order.
