@@ -1794,9 +1794,11 @@
         ['Rerank', 'Rerank + confidence gate'],
         ['Decide', 'Decide (binary verdict)'],
         ['Generate', 'Generate (stream/buffer)'],
-        ['Verify', 'Verify (quality audit)']
+        ['Verify', 'Verify (quality audit)'],
+        ['Switch', 'Switch (multi-way branch)'],
+        ['Subflow', 'Subflow (nested loop body)']
     ];
-    var FLOW_PRESETS = [['route', 'ROUTE_FAST / ROUTE_STRONG'], ['sufficient', 'SUFFICIENT / EXPAND'], ['verify', 'PASS / FAIL']];
+    var FLOW_PRESETS = [['route', 'ROUTE_FAST / ROUTE_STRONG'], ['sufficient', 'SUFFICIENT / EXPAND'], ['verify', 'PASS / FAIL'], ['score', '0-100 score']];
     var FLOW_FAIL_ACTIONS = [['Stop', 'Stop flow'], ['Retry', 'Retry up to limit'], ['Escalate', 'Escalate to strong']];
 
     function flowModelOptions(selectedId) {
@@ -1847,6 +1849,37 @@
             $slot.append($('<option>').val('strong').text('strong model'));
             $slot.val(step.ModelSlot || 'fast').on('change', function () { step.ModelSlot = this.value; });
             $body.append($('<label>Model slot').append($slot));
+            var $genModel = flowModelOptions(step.ModelId).on('change', function () { step.ModelId = this.value === '' ? null : Number(this.value); });
+            $body.append($('<label>Explicit model (overrides slot)').append($genModel));
+        } else if (step.Kind === 'Switch') {
+            var $choices = $('<div class="flow-choices">');
+            function renderChoices() {
+                $choices.empty();
+                (step.Choices || []).forEach(function (c, ci) {
+                    var $row = $('<div class="flow-choice">');
+                    $row.append($('<input type="text" placeholder="Decision value">').val(c.Label)
+                        .on('input', function () { c.Label = this.value; }));
+                    $row.append(flowModelOptions(c.ModelId).on('change', function () { c.ModelId = this.value === '' ? null : Number(this.value); }));
+                    var $slotSel = $('<select><option value="">slot</option><option value="fast">fast</option><option value="strong">strong</option></select>');
+                    $slotSel.val(c.Slot || '').on('change', function () { c.Slot = this.value || null; });
+                    $row.append($slotSel);
+                    $row.append($('<button type="button" title="Remove choice">✕</button>').on('click', function () { step.Choices.splice(ci, 1); renderChoices(); }));
+                    $choices.append($row);
+                });
+            }
+            renderChoices();
+            $body.append($('<div class="flow-choices-wrap">').append($('<label>Choices (decision value → model)</label>').append($choices)
+                .append($('<button type="button">+ choice</button>').on('click', function () { (step.Choices = step.Choices || []).push({ Label: '', ModelId: null, Slot: null }); renderChoices(); })));
+        } else if (step.Kind === 'Subflow') {
+            var $sub = $('<select>');
+            $sub.append($('<option>').val('').text('(none)'));
+            flowCache.forEach(function (f) { $sub.append($('<option>').val(f.id).text(f.name)); });
+            $sub.val(step.SubflowId == null ? '' : String(step.SubflowId)).on('change', function () { step.SubflowId = this.value === '' ? null : Number(this.value); });
+            $body.append($('<label>Subflow').append($sub));
+        }
+        if ((step.Kind === 'Verify' || step.Kind === 'Subflow') && (step.Preset || 'verify') === 'score') {
+            $body.append($('<label>Score floor 0-100').append($('<input type="number" min="0" max="100">').val(step.ScoreThreshold != null ? step.ScoreThreshold : 70)
+                .on('input', function () { step.ScoreThreshold = this.value === '' ? null : Number(this.value); })));
         }
         $body.append($('<label>Retry limit').append($('<input type="number" min="0" max="10">').val(step.MaxRetries || 0)
             .on('input', function () { step.MaxRetries = Number(this.value) || 0; })));
@@ -2066,6 +2099,8 @@
         if (st.Kind === 'Rerank') parts.push('score ≥ ' + (st.Threshold != null ? st.Threshold : 0.45));
         if (st.Kind === 'Decide' || st.Kind === 'Verify') parts.push(st.Preset || 'route');
         if (st.Kind === 'Generate') parts.push(st.ModelSlot === 'strong' ? 'strong slot' : 'fast slot');
+        if (st.Kind === 'Switch') parts.push((st.Choices || []).length + ' choices');
+        if (st.Kind === 'Subflow') parts.push('subflow #' + (st.SubflowId || '?'));
         if ((st.MaxRetries || 0) > 0) parts.push('↻≤' + st.MaxRetries + ' ' + (st.OnFail || 'Stop'));
         return parts.join(' · ');
     }
@@ -2194,7 +2229,7 @@
                 ev.stopPropagation(); ev.preventDefault();
                 startConnect('exit', FLOW_NODE_W / 2, FLOW_NODE_H);
             });
-            if (st.Kind === 'Decide' || st.Kind === 'Verify') {
+            if (st.Kind === 'Decide' || st.Kind === 'Verify' || st.Kind === 'Subflow') {
                 var errPort = addPort(FLOW_NODE_W, FLOW_NODE_H / 2, 'flow-port-error');
                 errPort.addEventListener('pointerdown', function (ev) {
                     ev.stopPropagation(); ev.preventDefault();
@@ -2430,6 +2465,11 @@
 
         // ── Identity and routing ──
         var $identity = section('Identity and routing');
+        // Entry type first: a Flow-backed mapping is listed and called like a model but runs a
+        // step graph, so the modal shows the flow picker only for that type.
+        var $entryType = selectField($identity, 'Entry type', [['model', 'Model (single upstream)'], ['flow', 'Flow (step graph)']],
+            base.modelType === 'Decision' ? 'flow' : 'model', 'model',
+            'Flows appear in the model list like any model and run their graph when called.');
         var $proxyName = field($identity, 'Proxy name (client-facing)', $('<input type="text">').val(base.OllamaName || ''), 'The name clients use, e.g. "llama3". Auto-management tracks the upstream model name, not this one.');
         var $modelName = field($identity, 'Upstream model name', $('<input type="text" list="upstream-model-names">').val(base.LlamaCppName || ''), 'The model requested from the upstream server. This is what auto-management sees and updates against.');
         var $url = field($identity, 'Upstream URL', $('<input type="text" list="upstream-urls">').val(base.upstreamUrl || ''), 'e.g. http://192.168.1.10:8080. Suggestions are the URLs other already-registered models point at.');
@@ -2445,7 +2485,15 @@
         }
         fillFlowOptions();
         if (!flowCache.length) api('GET', '/api/flows').then(function (flows) { flowCache = flows || []; fillFlowOptions(); });
-        field($identity, 'Decision flow', $flow, 'Named flow graph this mapping runs when it is a Decision model.');
+        var $flowField = $flow.closest('.field');
+        function applyEntryType() {
+            var isFlow = $entryType.val() === 'flow';
+            $flowField.toggle(isFlow);
+            if (isFlow) $modelType.val('Decision');
+        }
+        $entryType.on('change', applyEntryType);
+        applyEntryType();
+        field($identity, 'Decision flow', $flow, 'Named flow graph this mapping runs when it is a Flow entry.');
         var $credential = field($identity, 'Credential name', $('<input type="text" list="credential-names">').val(base.credentialName || ''), 'Optional stored credential used as the bearer key.');
         var $timeout = numField($identity, 'Upstream timeout (seconds)', base.upstreamTimeoutSeconds, 300, { min: 1 });
 

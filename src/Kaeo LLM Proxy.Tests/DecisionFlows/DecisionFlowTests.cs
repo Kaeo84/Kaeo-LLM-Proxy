@@ -218,6 +218,31 @@ public class DecisionFlowTests
     }
 
     [Fact]
+    public async Task SwitchRoutesToChosenChoiceModel()
+    {
+        AppSettings settings = FlowSettings(Mapping(1, "fast"), Mapping(2, "strong"));
+        settings.DecisionModelId = 2;
+        DecisionFlowRunner runner = RunnerWith(settings, _ => new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"choices":[{"message":{"content":"ROUTE_STRONG"}}]}"""),
+        });
+        FlowStep switchStep = new()
+        {
+            Kind = FlowStepKind.Switch,
+            Choices =
+            [
+                new FlowSwitchChoice { Label = "ROUTE_STRONG", ModelId = 2 },
+                new FlowSwitchChoice { Label = "ROUTE_FAST", ModelId = 1 },
+            ],
+        };
+
+        DecisionFlowRunner.FlowResult result = await runner.RunAsync(
+            Request(FlowWith(switchStep, new FlowStep { Kind = FlowStepKind.Generate })), CancellationToken.None);
+
+        Assert.Contains("switch=ROUTE_STRONG", result.Trace, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void ResolveOrderFollowsNextChainAndAppendsOrphans()
     {
         FlowStep a = new() { Id = "a", Kind = FlowStepKind.CodeSearch, Next = "c" };

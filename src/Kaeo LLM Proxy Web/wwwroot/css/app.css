@@ -872,6 +872,11 @@ body.dashboard #alert-bar { flex: none; }
 .flow-step-head input[type='text'] { min-width: 70px; flex: 1; }
 .flow-step-body { min-width: 0; }
 .flow-loop-note { flex-basis: 100%; font-size: 11px; color: var(--fg-muted, #777); }
+.flow-choices-wrap { flex-basis: 100%; }
+.flow-choices { display: flex; flex-direction: column; gap: 4px; margin: 4px 0; }
+.flow-choice { display: flex; gap: 6px; align-items: center; }
+.flow-choice input[type='text'] { flex: 1; min-width: 90px; }
+.flow-choice select { max-width: 160px; }
 .flow-canvas-host svg { display: block; }
 .flow-node { cursor: grab; }
 .flow-node.dragging { cursor: grabbing; }

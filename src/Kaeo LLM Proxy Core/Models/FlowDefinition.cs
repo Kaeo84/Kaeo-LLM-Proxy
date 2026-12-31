@@ -21,6 +21,12 @@ public enum FlowStepKind
 
     /// <summary>Binary verdict on the produced draft (Gate 4 / Check B): PASS/FAIL.</summary>
     Verify,
+
+    /// <summary>Multi-way branch: the decision value selects one of N choices, each with its own model.</summary>
+    Switch,
+
+    /// <summary>Nested flow run as a loop body: the parent evaluates the subflow's draft and re-enters on failure.</summary>
+    Subflow,
 }
 
 /// <summary>What a step does when its gate fails or its upstream errors.</summary>
@@ -108,6 +114,33 @@ public sealed class FlowStep
     /// would otherwise stop — the visual "error exit" drawn from Decide/Verify nodes.
     /// </summary>
     public string? ErrorTargetId { get; set; }
+
+    /// <summary>
+    /// Explicit model mapping for a Generate step (or the model a switch choice points at).
+    /// Null falls back to the fast/strong slot resolution, so flows with two models keep working.
+    /// </summary>
+    public int? ModelId { get; set; }
+
+    /// <summary>Switch branches: the decision value picks one; each carries its own model target.</summary>
+    public List<FlowSwitchChoice> Choices { get; set; } = [];
+
+    /// <summary>
+    /// Score floor for score-presets: a numeric verdict below this counts as a failed audit and
+    /// drives the refine/escalate loop. Null disables the numeric comparison.
+    /// </summary>
+    public double? ScoreThreshold { get; set; }
+
+    /// <summary>Subflow node: id of the flow record to run as a nested graph; the parent evaluates its draft.</summary>
+    public int? SubflowId { get; set; }
+}
+
+/// <summary>One branch of a <see cref="FlowStepKind.Switch"/> step: a label matched against the
+/// decision value plus the model target that branch sends the request to.</summary>
+public sealed class FlowSwitchChoice
+{
+    public string Label { get; set; } = string.Empty;
+    public int? ModelId { get; set; }
+    public string? Slot { get; set; }
 }
 
 /// <summary>

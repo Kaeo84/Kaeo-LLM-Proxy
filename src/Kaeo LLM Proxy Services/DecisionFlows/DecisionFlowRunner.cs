@@ -59,6 +59,7 @@ internal sealed class DecisionFlowRunner
         List<Chunk> chunks = [];
         string? draft = null;
         string slot = "fast";
+        ModelMapping? switchTarget = null;
 
         ModelMapping? Resolve(int? id, string fallbackSlot) =>
             id is > 0 and int targetId ? _settings.FindModelMappingById(targetId) : null;
@@ -128,10 +129,69 @@ internal sealed class DecisionFlowRunner
                     trace.Append($"gate2={verdict}; ");
                     break;
                 }
+                case FlowStepKind.Switch:
+                {
+                    // Multi-way branch: the decision value selects one of N choices; the chosen
+                    // choice's model overrides the slot for the next Generate.
+                    if (decision is null || string.IsNullOrWhiteSpace(decision.UpstreamUrl))
+                        throw new InvalidOperationException(
+                            "The flow has a Switch step but no decision model is configured (Settings → Decision flows → Decision model).");
+                    string? value = await VerdictAsync(decision, step, BuildDecideUser(req.Messages, chunks), ct);
+                    if (value is null)
+                        throw new InvalidOperationException(
+                            "The flow's Switch step: the decision model verdict call failed; switching is fail-closed.");
+                    FlowSwitchChoice? choice = step.Choices
+                        .FirstOrDefault(c => string.Equals(c.Label, value, StringComparison.OrdinalIgnoreCase))
+                        ?? (step.Choices.Count > 0 ? step.Choices[0] : null);
+                    if (choice is null)
+                    {
+                        trace.Append($"switch={value}(no-choice); ");
+                        break;
+                    }
+                    switchTarget = choice.ModelId is > 0 ? Resolve(choice.ModelId.Value, "fast")
+                        : string.Equals(choice.Slot, "strong", StringComparison.OrdinalIgnoreCase) ? strong : fast;
+                    if (string.Equals(choice.Slot, "strong", StringComparison.OrdinalIgnoreCase)) slot = "strong";
+                    trace.Append($"switch={choice.Label}; ");
+                    break;
+                }
+                case FlowStepKind.Subflow:
+                {
+                    // Loop body: run the nested flow, hand its draft back to the parent gate, and
+                    // re-enter on failure up to the step's retry budget and the global cap.
+                    FlowRecord? sub = _settings.Flows.FirstOrDefault(f => f.Id == step.SubflowId);
+                    if (sub is null)
+                    {
+                        trace.Append("subflow=missing; ");
+                        break;
+                    }
+                    int subAttempts = 0;
+                    while (true)
+                    {
+                        DecisionFlowRunner inner = new(_settings, _http, _search);
+                        FlowResult subResult = await inner.RunAsync(new FlowRequest
+                        {
+                            Flow = sub.Definition,
+                            Messages = req.Messages,
+                            Stream = false,
+                            ExtraBody = req.ExtraBody,
+                        }, ct);
+                        draft = ExtractDraft(subResult.Body);
+                        string? verdict = await VerdictAsync(decision, step, BuildVerifyUser(req.Messages, chunks, draft), ct);
+                        bool bad = VerdictFailed(step, verdict);
+                        trace.Append($"subflow{subAttempts}={verdict ?? "unknown"}; ");
+                        if (!bad || subAttempts >= step.MaxRetries || totalRetries >= _settings.DecisionFlowMaxTotalRetries)
+                            break;
+                        subAttempts++;
+                        totalRetries++;
+                    }
+                    break;
+                }
                 case FlowStepKind.Generate:
                 {
-                    ModelMapping? target = (slot == "strong" ? strong : fast) ?? fast;
-                    if (slot == "strong" && strong is null)
+                    ModelMapping? target = step.ModelId is > 0 ? Resolve(step.ModelId.Value, slot)
+                        : switchTarget ?? (slot == "strong" ? strong : fast) ?? fast;
+                    switchTarget = null;
+                    if (slot == "strong" && strong is null && step.ModelId is null)
                         throw new InvalidOperationException(
                             "The flow routed to the strong slot but the flow has no strong model configured.");
                     if (target is null)
@@ -152,7 +212,7 @@ internal sealed class DecisionFlowRunner
                     // A bad decision here is handled conservatively: anything that is not an explicit
                     // PASS counts as FAIL and triggers the retry path, so an ambiguous audit token can
                     // never wave a draft through.
-                    bool failed = verdict is not null && !verdict.Contains("PASS", StringComparison.Ordinal);
+                    bool failed = VerdictFailed(step, verdict);
                     if (failed)
                     {
                         int attempts = 0;
@@ -265,6 +325,40 @@ internal sealed class DecisionFlowRunner
     }
 
     /// <summary>
+    /// A gate verdict counts as failed when it is not an explicit PASS, or — for score presets —
+    /// when the numeric score is below the step's threshold. Null verdicts are never "failed" here;
+    /// callers decide whether a missing verdict is fatal.
+    /// </summary>
+    internal static bool VerdictFailed(FlowStep step, string? verdict)
+    {
+        if (verdict is null) return false;
+        if (step.ScoreThreshold is double floor
+            && double.TryParse(verdict, System.Globalization.CultureInfo.InvariantCulture, out double score))
+            return score < floor;
+        return !verdict.Contains("PASS", StringComparison.Ordinal);
+    }
+
+    /// <summary>Pulls the assistant text out of a non-streamed completion body; null when absent.</summary>
+    internal static string? ExtractDraft(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return null;
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(body);
+            return doc.RootElement.TryGetProperty("choices", out JsonElement choices)
+                && choices.GetArrayLength() > 0
+                && choices[0].TryGetProperty("message", out JsonElement message)
+                && message.TryGetProperty("content", out JsonElement content)
+                    ? content.GetString()
+                    : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Execution order: when any enabled step declares an explicit <see cref="FlowStep.Next"/>
     /// successor, follow the graph from the step nothing points at; otherwise (the common case)
     /// the flat enabled-list order. Steps the chain never reaches still run, appended in list
@@ -355,6 +449,7 @@ internal sealed class DecisionFlowRunner
         "route" => "Classify the request. Answer with exactly one token: ROUTE_STRONG for high-risk multi-file refactors or architectural design tasks, ROUTE_FAST otherwise.",
         "sufficient" => "Does the retrieved code contain the target class/method? Answer with exactly one token: SUFFICIENT or EXPAND.",
         "verify" => "Audit the draft answer. Answer with exactly one token: FAIL if it leaves TODO/rest-of-code placeholders, invents methods or types absent from the provided context, loops, or leaves unclosed code blocks; otherwise PASS.",
+        "score" => "Score the draft answer 0-100 for correctness and completeness against the provided context. Answer with the integer score only.",
         _ => string.Empty,
     };
 
@@ -407,7 +502,8 @@ internal sealed class DecisionFlowRunner
 
     private async Task<string?> GenerateAsync(ModelMapping target, FlowRequest req, List<Chunk> chunks, string? fixInstructions, CancellationToken ct)
     {
-        JsonArray messages = [.. req.Messages];
+        // Deep-clone: adding the original nodes to a new array would re-parent them and throw.
+        JsonArray messages = [.. req.Messages.Select(m => m!.DeepClone())];
         if (chunks.Count > 0 && fixInstructions is null)
         {
             StringBuilder context = new();
