@@ -1889,66 +1889,109 @@
         var $name = $('<input type="text">').val(existing ? existing.Name : '');
         var $fast = flowModelOptions(flow.FastModelId).on('change', function () { flow.FastModelId = this.value === '' ? null : Number(this.value); });
         var $strong = flowModelOptions(flow.StrongModelId).on('change', function () { flow.StrongModelId = this.value === '' ? null : Number(this.value); });
+        var selectedStepId = null;
+
+        function newStep(kind) {
+            return {
+                Id: 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+                Kind: kind, Enabled: true, Label: '', TopK: 30, Threshold: 0.45,
+                Preset: 'route', ModelSlot: 'fast', MaxRetries: 0, OnFail: 'Stop'
+            };
+        }
+
+        // Selection is shared between the canvas and the step bar: clicking either side highlights
+        // the matching item on the other and scrolls the bar to it.
+        function selectStep(id) {
+            selectedStepId = id;
+            $canvasHost.find('.flow-node').each(function () {
+                this.classList.toggle('selected', this.getAttribute('data-step-id') === id);
+            });
+            $steps.children().each(function () {
+                this.classList.toggle('selected', this.getAttribute('data-step-id') === id);
+            });
+            var el = $steps.children('[data-step-id="' + id + '"]')[0];
+            if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }
 
         var $steps = $('<div class="flow-steps">');
         function renderSteps() {
             $steps.empty();
             flow.Steps.forEach(function (step, i) {
                 step.__index = i;
-                $steps.append(flowStepCard(step, flow.Steps.length,
-                    function (dir) {
-                        var j = i + dir;
-                        if (j < 0 || j >= flow.Steps.length) return;
-                        var tmp = flow.Steps[i]; flow.Steps[i] = flow.Steps[j]; flow.Steps[j] = tmp;
-                        renderSteps();
-                    },
-                    function () { flow.Steps.splice(i, 1); renderSteps(); },
-                    function () {
-                        var copy = JSON.parse(JSON.stringify(step));
-                        copy.Id = '';
-                        flow.Steps.splice(i + 1, 0, copy);
-                        renderSteps();
-                    }));
+                if (!step.Id) step.Id = 's' + i + Math.random().toString(36).slice(2, 7);
+                $steps.append($('<div class="flow-step-wrap" data-step-id="' + step.Id + '">')
+                    .on('click', function () { selectStep(step.Id); })
+                    .append(flowStepCard(step, flow.Steps.length,
+                        function (dir) {
+                            var j = i + dir;
+                            if (j < 0 || j >= flow.Steps.length) return;
+                            var tmp = flow.Steps[i]; flow.Steps[i] = flow.Steps[j]; flow.Steps[j] = tmp;
+                            renderSteps(); refreshCanvas();
+                        },
+                        function () { flow.Steps.splice(i, 1); renderSteps(); refreshCanvas(); },
+                        function () {
+                            var copy = JSON.parse(JSON.stringify(step));
+                            copy.Id = 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+                            flow.Steps.splice(i + 1, 0, copy);
+                            renderSteps(); refreshCanvas();
+                        })));
             });
+            if (selectedStepId) selectStep(selectedStepId);
         }
         renderSteps();
 
-        var $addKind = $('<select>');
-        FLOW_KINDS.forEach(function (k) { $addKind.append($('<option>').val(k[0]).text(k[1])); });
-        var $add = $('<button type="button">+ Add step</button>').on('click', function () {
-            flow.Steps.push({ Id: '', Kind: $addKind.val(), Enabled: true, Label: '', TopK: 30, Threshold: 0.45, Preset: 'route', ModelSlot: 'fast', MaxRetries: 0, OnFail: 'Stop' });
-            renderSteps();
-        });
-
-        var $canvasHost = $('<div class="flow-canvas-host">').hide();
-        var $addRow = $('<div class="flow-add">').append($addKind).append($add);
-        var $btnList = $('<button type="button" class="active">').text('Steps');
-        var $btnCanvas = $('<button type="button">').text('Canvas');
-        var $btnSim = $('<button type="button">').text('Simulate').on('click', function () { openFlowSimulation(flow); });
-        function refreshCanvas() { renderFlowCanvas(flow, $canvasHost, editStep, flowSimIndex); }
-        flowCanvasRefresh = refreshCanvas;
-        function editStep(st) {
-            openModal('Edit step', flowStepCard(st, 1, function () { }, function () { }, function () { }), [{ label: 'Done' }], true);
+        function refreshCanvas() {
+            renderFlowCanvas(flow, $canvasHost, selectStep, flowSimIndex, selectedStepId);
         }
-        $btnList.on('click', function () {
-            $btnList.addClass('active'); $btnCanvas.removeClass('active');
-            $steps.add($addRow).show(); $canvasHost.hide();
+        flowCanvasRefresh = refreshCanvas;
+
+        // Node toolbar: each chip is drag-and-droppable onto the canvas (drop position becomes the
+        // node position) and also click-to-append for keyboard/quick use.
+        var $toolbar = $('<div class="flow-toolbar">');
+        FLOW_KINDS.forEach(function (k) {
+            $toolbar.append($('<button type="button" class="flow-chip" draggable="true">')
+                .css('background', FLOW_KIND_FILL[k[0]])
+                .text('+ ' + k[1].split(' (')[0])
+                .on('dragstart', function (ev) { ev.originalEvent.dataTransfer.setData('text/flow-kind', k[0]); })
+                .on('click', function () {
+                    var st = newStep(k[0]);
+                    flow.Steps.push(st);
+                    selectedStepId = st.Id;
+                    renderSteps(); refreshCanvas();
+                }));
         });
-        $btnCanvas.on('click', function () {
-            $btnCanvas.addClass('active'); $btnList.removeClass('active');
-            $steps.add($addRow).hide(); $canvasHost.show(); refreshCanvas();
-        });
+        $toolbar.append($('<span class="flow-toolbar-hint">').text('Drag a chip onto the canvas to place it, or click to append.'));
+        $toolbar.append($('<button type="button" class="flow-sim-btn">▶ Simulate</button>').on('click', function () { openFlowSimulation(flow); }));
+
+        var $canvasHost = $('<div class="flow-canvas-host">')
+            .on('dragover', function (ev) { ev.originalEvent.preventDefault(); })
+            .on('drop', function (ev) {
+                var e = ev.originalEvent;
+                e.preventDefault();
+                var kind = e.dataTransfer.getData('text/flow-kind');
+                if (!kind) return;
+                var svg = $canvasHost.find('svg')[0];
+                var rect = svg ? svg.getBoundingClientRect() : $canvasHost[0].getBoundingClientRect();
+                var st = newStep(kind);
+                st.__x = Math.max(0, e.clientX - rect.left - 40 - FLOW_NODE_W / 2);
+                st.__y = Math.max(0, e.clientY - rect.top - (24 + flow.Steps.length * (FLOW_NODE_H + FLOW_NODE_GAP)) - FLOW_NODE_H / 2);
+                flow.Steps.push(st);
+                selectedStepId = st.Id;
+                renderSteps(); refreshCanvas();
+            });
 
         var $body = $('<div class="flow-editor">')
-            .append($('<p class="muted">').text('Steps run top to bottom. Verdict steps call the global decision model; code search calls the Code Vector Store MCP tool. Retries re-run the step up to its limit before the on-fail action applies. The flow name labels this graph in the list and in the model editor\'s flow picker; the fast model is the default generation slot and the strong model is the escalation slot used by on-fail Escalate and verification retries. Canvas shows the same graph with loop counters and exits; Simulate walks it without calling any model.'))
+            .append($('<p class="muted">').text('Build the flow on the canvas: drag nodes from the toolbar, drag to arrange, click to select. The step bar on the right is the text-based view of the same graph — reorder, disable, duplicate, and set retries there. Verdict steps call the global decision model; code search calls the Code Vector Store MCP tool. Simulate walks the graph without calling any model.'))
             .append($('<div class="flow-models">')
                 .append($('<label>Flow name').append($name))
                 .append($('<label>Fast model').append($fast))
                 .append($('<label>Strong model').append($strong)))
-            .append($('<div class="flow-view-toggle">').append($btnList).append($btnCanvas).append($btnSim))
-            .append($steps)
-            .append($canvasHost)
-            .append($addRow);
+            .append($toolbar)
+            .append($('<div class="flow-editor-layout">')
+                .append($canvasHost)
+                .append($('<aside class="flow-sidebar">')
+                    .append($('<div class="flow-sidebar-head">').text('Step-by-step'))
+                    .append($steps)));
 
         var actions = [{ label: 'Save', cls: 'primary', onClick: function () {
             var payload = { Name: $name.val().trim(), Definition: flow };
@@ -1996,7 +2039,7 @@
         return parts.join(' · ');
     }
 
-    function renderFlowCanvas(flow, host, onEdit, simIndex) {
+    function renderFlowCanvas(flow, host, onEdit, simIndex, selectedId) {
         host.empty();
         var steps = flow.Steps || [];
         if (!steps.length) {
@@ -2049,7 +2092,11 @@
 
         steps.forEach(function (st, idx) {
             var p = pos(idx);
-            var g = el('g', { 'class': 'flow-node' + (simIndex === idx ? ' sim-current' : simIndex > idx ? ' sim-done' : ''), transform: 'translate(' + p.x + ',' + p.y + ')' });
+            var g = el('g', {
+                'class': 'flow-node' + (simIndex === idx ? ' sim-current' : simIndex > idx ? ' sim-done' : '') + (selectedId && st.Id === selectedId ? ' selected' : ''),
+                'data-step-id': st.Id || '',
+                transform: 'translate(' + p.x + ',' + p.y + ')'
+            });
             g.appendChild(el('rect', { width: FLOW_NODE_W, height: FLOW_NODE_H, rx: 8, fill: FLOW_KIND_FILL[st.Kind] || '#eee', stroke: st.Enabled === false ? '#bbb' : '#555', 'stroke-dasharray': st.Enabled === false ? '4 3' : null, opacity: st.Enabled === false ? 0.55 : 1 }));
             g.appendChild(el('text', { x: 10, y: 22, 'class': 'flow-node-title' }, (idx + 1) + '. ' + st.Kind + (st.Label ? ' — ' + st.Label : '')));
             g.appendChild(el('text', { x: 10, y: 42, 'class': 'flow-node-meta' }, flowNodeMeta(st)));
@@ -2067,8 +2114,8 @@
                     window.removeEventListener('pointermove', move);
                     window.removeEventListener('pointerup', up);
                     g.classList.remove('dragging');
-                    if (dragged) renderFlowCanvas(flow, host, onEdit, simIndex);
-                    else if (onEdit) onEdit(st);
+                    if (dragged) renderFlowCanvas(flow, host, onEdit, simIndex, selectedId);
+                    else if (onEdit) onEdit(st.Id);
                 }
                 window.addEventListener('pointermove', move);
                 window.addEventListener('pointerup', up);
