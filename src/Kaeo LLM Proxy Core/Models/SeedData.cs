@@ -232,4 +232,70 @@ internal static class SeedData
             "Summarizer prompt used for every context compaction. Seeded from the proxy's built-in "
             + "default; edit to change how compacted conversations are summarized.",
     };
+
+    /// <summary>
+    /// Reference flows seeded into an empty <c>flows</c> table so the Flows tab is never a blank
+    /// slate: a minimal fast path, the verified-escalation pattern with per-retry slots and
+    /// instruction variations, and an explicit error-exit graph (Decide → generate → verify, with
+    /// the verify error port jumping to a strong-model repair step). Model ids stay null until an
+    /// operator maps them in the editor.
+    /// </summary>
+    internal static List<FlowRecord> ExampleFlows() =>
+    [
+        new()
+        {
+            Id = 901,
+            Name = "Example — Fast path",
+            Definition = new FlowDefinition
+            {
+                Steps =
+                [
+                    new() { Id = "fp-search", Kind = FlowStepKind.CodeSearch, Label = "Code search", TopK = 30 },
+                    new() { Id = "fp-rerank", Kind = FlowStepKind.Rerank, Label = "Rerank + gate", Threshold = 0.45 },
+                    new() { Id = "fp-gen", Kind = FlowStepKind.Generate, Label = "Fast generation", ModelSlot = "fast" },
+                ],
+            },
+        },
+        new()
+        {
+            Id = 902,
+            Name = "Example — Verified escalation",
+            Definition = new FlowDefinition
+            {
+                Steps =
+                [
+                    new() { Id = "ve-search", Kind = FlowStepKind.CodeSearch, Label = "Code search", TopK = 30 },
+                    new() { Id = "ve-rerank", Kind = FlowStepKind.Rerank, Label = "Rerank + gate", Threshold = 0.45 },
+                    new() { Id = "ve-decide", Kind = FlowStepKind.Decide, Label = "Pre-flight route", Preset = "route" },
+                    new() { Id = "ve-gen", Kind = FlowStepKind.Generate, Label = "Fast generation", ModelSlot = "fast" },
+                    new()
+                    {
+                        Id = "ve-verify",
+                        Kind = FlowStepKind.Verify,
+                        Label = "Quality audit",
+                        Preset = "verify",
+                        MaxRetries = 2,
+                        OnFail = FlowStepFailAction.Retry,
+                        RetryModelSlots = ["strong", "strong"],
+                        RetryInstructions = ["Fix TODO / rest-of-code placeholders.", "Fix invented methods or types."],
+                    },
+                ],
+            },
+        },
+        new()
+        {
+            Id = 903,
+            Name = "Example — Error-exit repair",
+            Definition = new FlowDefinition
+            {
+                Steps =
+                [
+                    new() { Id = "er-decide", Kind = FlowStepKind.Decide, Label = "Pre-flight route", Preset = "route", Next = "er-gen" },
+                    new() { Id = "er-gen", Kind = FlowStepKind.Generate, Label = "Fast generation", ModelSlot = "fast", Next = "er-verify" },
+                    new() { Id = "er-verify", Kind = FlowStepKind.Verify, Label = "Quality audit", Preset = "verify", MaxRetries = 1, OnFail = FlowStepFailAction.Stop, ErrorTargetId = "er-repair" },
+                    new() { Id = "er-repair", Kind = FlowStepKind.Generate, Label = "Strong repair pass", ModelSlot = "strong" },
+                ],
+            },
+        },
+    ];
 }

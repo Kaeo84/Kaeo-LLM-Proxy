@@ -75,6 +75,7 @@ internal sealed class AppDatabase : IDisposable
                 InitializeDatabase();
                 SeedDefaultsIfEmpty();
                 SeedCompactionInstructionSetIfMissing();
+                SeedExampleFlowsIfEmpty();
                 break;
             }
             catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
@@ -122,6 +123,7 @@ internal sealed class AppDatabase : IDisposable
             InitializeDatabase();
             SeedDefaultsIfEmpty();
             SeedCompactionInstructionSetIfMissing();
+            SeedExampleFlowsIfEmpty();
         }
         catch (Exception ex)
         {
@@ -182,6 +184,31 @@ internal sealed class AppDatabase : IDisposable
             // Optional seed data must never prevent startup, and a concurrent instance may hold the
             // file. The dropdown simply shows no selection until the next successful start.
             Log.Warning(ex, "Skipped seeding the default compaction instruction set for {Path}", _configuredDbPath);
+        }
+    }
+
+    /// <summary>
+    /// Seeds the reference flows into an empty <c>flows</c> table so the Flows tab opens with
+    /// something to learn from. Idempotent and non-fatal: once any flow exists (operator-created or
+    /// previously seeded) it is a no-op, and a locked file is a warning, never a startup failure.
+    /// </summary>
+    private void SeedExampleFlowsIfEmpty()
+    {
+        try
+        {
+            using SqliteConnection connection = new(_connectionString);
+            connection.Open();
+            using SqliteCommand count = connection.CreateCommand();
+            count.CommandText = "SELECT COUNT(*) FROM flows;";
+            if (Convert.ToInt64(count.ExecuteScalar()) > 0)
+                return;
+
+            SaveFlows(SeedData.ExampleFlows());
+            Log.Information("Seeded {Count} example flows into {Path}", SeedData.ExampleFlows().Count, _configuredDbPath);
+        }
+        catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+        {
+            Log.Warning(ex, "Skipped seeding example flows for {Path}", _configuredDbPath);
         }
     }
 

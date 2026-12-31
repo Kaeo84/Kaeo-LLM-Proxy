@@ -871,6 +871,7 @@ body.dashboard #alert-bar { flex: none; }
 .flow-step-head select { max-width: 150px; min-width: 90px; }
 .flow-step-head input[type='text'] { min-width: 70px; flex: 1; }
 .flow-step-body { min-width: 0; }
+.flow-loop-note { flex-basis: 100%; font-size: 11px; color: var(--fg-muted, #777); }
 .flow-canvas-host svg { display: block; }
 .flow-node { cursor: grab; }
 .flow-node.dragging { cursor: grabbing; }

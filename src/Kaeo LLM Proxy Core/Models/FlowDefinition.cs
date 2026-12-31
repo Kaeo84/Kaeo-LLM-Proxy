@@ -161,6 +161,10 @@ public sealed class FlowDefinition
                 ModelSlot = s.ModelSlot,
                 MaxRetries = s.MaxRetries,
                 OnFail = s.OnFail,
+                RetryInstructions = [.. s.RetryInstructions],
+                RetryModelSlots = [.. s.RetryModelSlots],
+                Next = s.Next,
+                ErrorTargetId = s.ErrorTargetId,
             })],
         };
         return copy;

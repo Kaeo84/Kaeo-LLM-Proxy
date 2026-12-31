@@ -1837,6 +1837,9 @@
         FLOW_FAIL_ACTIONS.forEach(function (a) { $fail.append($('<option>').val(a[0]).text(a[1])); });
         $fail.val(step.OnFail || 'Stop').on('change', function () { step.OnFail = this.value; });
         $body.append($('<label>On fail').append($fail));
+        $body.append($('<div class="flow-loop-note">').text(
+            'Loop budget: up to ' + (step.MaxRetries || 0) + ' retry' + ((step.MaxRetries || 0) === 1 ? '' : 's') +
+            ' on this step; the whole run is additionally capped by Settings → Decision flows → Max total retries. On fail: ' + (step.OnFail || 'Stop') + '.'));
         if ((step.MaxRetries || 0) > 0) {
             $body.append($('<label>Retry instructions (instruction-set names, one per retry; blank = generic fix prompt)')
                 .append($('<input type="text">').val((step.RetryInstructions || []).join(', '))
