@@ -1899,7 +1899,7 @@
             $tbody.append($row);
         });
         var has = selectedFlowId != null;
-        $('#btn-remove-flow, #btn-duplicate-flow').prop('disabled', !has);
+        $('#btn-remove-flow, #btn-duplicate-flow, #btn-edit-flow').prop('disabled', !has);
     }
 
     function openFlowEditor(existing) {
@@ -6006,6 +6006,10 @@
         $('#btn-configure-mapping').on('click', configureSelectedMapping);
         $('#btn-toggle-mapping').on('click', toggleSelectedMapping);
         $('#btn-add-flow').on('click', function () { openFlowEditor(null); });
+        $('#btn-edit-flow').on('click', function () {
+            var f = flowCache[selectedFlowId != null ? flowCache.findIndex(function (x) { return x.id === selectedFlowId; }) : -1];
+            if (f) openFlowEditor(f);
+        });
         $('#btn-duplicate-flow').on('click', function () {
             if (selectedFlowId == null) return;
             api('POST', '/api/flows/' + selectedFlowId + '/duplicate').then(function () {
