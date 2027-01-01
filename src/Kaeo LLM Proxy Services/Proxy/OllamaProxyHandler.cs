@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -243,7 +244,8 @@ internal sealed partial class OllamaProxyHandler(AppSettings settings, Statistic
                 mapping.UpstreamUrl.TrimEnd('/'),
                 timeout,
                 HttpCompletionOption.ResponseHeadersRead,
-                ct);
+                ct,
+                mapping);
 
             // ResponseHeadersRead leaves the body unread, and disposing a response with an unread
             // body tears the pooled connection down instead of returning it — a periodic probe would
@@ -1331,6 +1333,82 @@ internal sealed partial class OllamaProxyHandler(AppSettings settings, Statistic
     /// upstream is cancelled after the mapping's timeout instead of hanging the client forever.
     /// </remarks>
     private async Task<HttpResponseMessage> SendUpstreamAsync(
+        HttpRequestMessage req,
+        string baseUrl,
+        int timeoutSeconds,
+        HttpCompletionOption completionOption,
+        CancellationToken ct,
+        ModelMapping? retryMapping = null)
+    {
+        // Connection-level failures (refused/unreachable) happen before the request bytes reach the
+        // upstream, so replaying them cannot duplicate a generation. A server mid-restart refuses for
+        // a few seconds; without this the client gets an instant 502 for what is usually a blip.
+        int connectRetries = retryMapping?.UpstreamConnectRetries ?? 2;
+        int backoffMs = retryMapping is { UpstreamConnectRetryBackoffMs: > 0 } m ? m.UpstreamConnectRetryBackoffMs : 1000;
+        if (connectRetries <= 0)
+            return await SendUpstreamOnceAsync(req, baseUrl, timeoutSeconds, completionOption, ct);
+
+        // An HttpRequestMessage cannot be resent once sent, so capture everything needed to rebuild
+        // an identical one. The body is buffered here; upstream dispatch bodies are already in memory.
+        HttpMethod method = req.Method;
+        string relativeUri = req.RequestUri!.ToString();
+        List<KeyValuePair<string, IEnumerable<string>>> requestHeaders = [.. req.Headers];
+        byte[]? bufferedBody = null;
+        List<KeyValuePair<string, IEnumerable<string>>> contentHeaders = [];
+        if (req.Content is not null)
+        {
+            bufferedBody = await req.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+            contentHeaders = [.. req.Content.Headers];
+        }
+
+        HttpRequestMessage current = req;
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return await SendUpstreamOnceAsync(current, baseUrl, timeoutSeconds, completionOption, ct);
+            }
+            catch (HttpRequestException ex) when (attempt < connectRetries && IsConnectFailure(ex))
+            {
+                int delayMs = backoffMs * (1 << attempt);
+                Log.Warning(ex,
+                    "Upstream at {BaseUrl} refused the connection; retrying in {Delay}ms (attempt {Attempt} of {Max})",
+                    baseUrl, delayMs, attempt + 1, connectRetries);
+
+                if (!ReferenceEquals(current, req))
+                    current.Dispose();
+
+                HttpRequestMessage retry = new(method, relativeUri);
+                foreach (KeyValuePair<string, IEnumerable<string>> header in requestHeaders)
+                    retry.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                if (bufferedBody is not null)
+                {
+                    ByteArrayContent content = new(bufferedBody);
+                    foreach (KeyValuePair<string, IEnumerable<string>> header in contentHeaders)
+                        content.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                    retry.Content = content;
+                }
+
+                current = retry;
+                await Task.Delay(delayMs, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>
+    /// True when the failure happened before the request reached the upstream — the port was closed
+    /// or the host was unreachable. Only these are safe to replay: a reset or timeout after the
+    /// request was written may have already produced a generation on the server.
+    /// </summary>
+    internal static bool IsConnectFailure(HttpRequestException ex) =>
+        ex.InnerException is SocketException socket && socket.SocketErrorCode switch
+        {
+            SocketError.ConnectionRefused or SocketError.HostUnreachable
+                or SocketError.NetworkUnreachable or SocketError.NetworkDown => true,
+            _ => false,
+        };
+
+    private async Task<HttpResponseMessage> SendUpstreamOnceAsync(
         HttpRequestMessage req,
         string baseUrl,
         int timeoutSeconds,

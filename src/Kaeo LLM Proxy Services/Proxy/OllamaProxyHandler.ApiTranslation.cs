@@ -90,7 +90,7 @@ partial class OllamaProxyHandler
         ApplyTranslatedUpstreamAuth(upstreamReq, mapping, apiKey);
 
         using HttpResponseMessage upstreamResp = await SendUpstreamAsync(
-            upstreamReq, baseUrl, timeout, HttpCompletionOption.ResponseHeadersRead, ct);
+            upstreamReq, baseUrl, timeout, HttpCompletionOption.ResponseHeadersRead, ct, mapping);
         log.StatusCode = (int)upstreamResp.StatusCode;
 
         if (!upstreamResp.IsSuccessStatusCode)
@@ -201,7 +201,7 @@ partial class OllamaProxyHandler
         ApplyTranslatedUpstreamAuth(upstreamReq, mapping, apiKey);
 
         using HttpResponseMessage upstreamResp = await SendUpstreamAsync(
-            upstreamReq, baseUrl, timeout, HttpCompletionOption.ResponseHeadersRead, ct);
+            upstreamReq, baseUrl, timeout, HttpCompletionOption.ResponseHeadersRead, ct, mapping);
         log.StatusCode = (int)upstreamResp.StatusCode;
 
         if (!upstreamResp.IsSuccessStatusCode)
@@ -251,7 +251,7 @@ partial class OllamaProxyHandler
         ApplyTranslatedUpstreamAuth(upstreamReq, mapping, apiKey);
 
         using HttpResponseMessage upstreamResp = await SendUpstreamAsync(
-            upstreamReq, baseUrl, timeout, HttpCompletionOption.ResponseHeadersRead, ct);
+            upstreamReq, baseUrl, timeout, HttpCompletionOption.ResponseHeadersRead, ct, mapping);
         log.StatusCode = (int)upstreamResp.StatusCode;
         resp.StatusCode = (int)upstreamResp.StatusCode;
 
@@ -822,7 +822,7 @@ partial class OllamaProxyHandler
         ApplyTranslatedUpstreamAuth(upstreamReq, mapping, apiKey);
 
         using HttpResponseMessage upstreamResp = await SendUpstreamAsync(
-            upstreamReq, baseUrl, timeout, HttpCompletionOption.ResponseHeadersRead, ct);
+            upstreamReq, baseUrl, timeout, HttpCompletionOption.ResponseHeadersRead, ct, mapping);
         log.StatusCode = (int)upstreamResp.StatusCode;
 
         if (!upstreamResp.IsSuccessStatusCode)

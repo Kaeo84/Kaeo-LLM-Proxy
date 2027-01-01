@@ -429,7 +429,9 @@ internal sealed class AppDatabase : IDisposable
                     auto_disabled_reason,
                     enable_include_usage,
                     flow_id,
-                    model_type
+                    model_type,
+                    upstream_connect_retries,
+                    upstream_connect_retry_backoff_ms
                 FROM model_mappings
                 ORDER BY proxy_name;
                 """;
@@ -588,7 +590,9 @@ internal sealed class AppDatabase : IDisposable
                         auto_disabled_reason,
                         enable_include_usage,
                         flow_id,
-                        model_type
+                        model_type,
+                        upstream_connect_retries,
+                        upstream_connect_retry_backoff_ms
                     )
                     VALUES (
                         $id,
@@ -635,7 +639,9 @@ internal sealed class AppDatabase : IDisposable
                         $autoDisabledReason,
                         $enableIncludeUsage,
                         $flowId,
-                        $modelType
+                        $modelType,
+                        $upstreamConnectRetries,
+                        $upstreamConnectRetryBackoffMs
                     );
                     """;
 
@@ -1984,6 +1990,8 @@ internal sealed class AppDatabase : IDisposable
                     upstream_type INTEGER NOT NULL,
                     upstream_url TEXT NOT NULL,
                     upstream_timeout_seconds INTEGER NOT NULL,
+                    upstream_connect_retries INTEGER NOT NULL DEFAULT 2,
+                    upstream_connect_retry_backoff_ms INTEGER NOT NULL DEFAULT 1000,
                     repeat_penalty REAL NOT NULL,
                     temperature REAL NOT NULL,
                     stored_prompt_name TEXT NULL,
@@ -2247,7 +2255,7 @@ internal sealed class AppDatabase : IDisposable
                 }
 
                 /// <summary>
-                /// One-time rename of the pre-"Stored Prompts" schema: the old stored_prompts table and its
+                /// One-time rename of the pre-"Stored Prompts" schema: the old instruction_sets table and its
                 /// instructions column become stored_prompts.prompt. Idempotent — each step is a no-op once the
                 /// new name is in place, so both fresh and upgraded databases land on the same schema.
                 /// </summary>
@@ -2447,6 +2455,8 @@ internal sealed class AppDatabase : IDisposable
                                 ("model_mappings", "upstream_type", "INTEGER NOT NULL DEFAULT 0"),
                                 ("model_mappings", "upstream_url", "TEXT NOT NULL DEFAULT ''"),
                                 ("model_mappings", "upstream_timeout_seconds", "INTEGER NOT NULL DEFAULT 300"),
+                                ("model_mappings", "upstream_connect_retries", "INTEGER NOT NULL DEFAULT 2"),
+                                ("model_mappings", "upstream_connect_retry_backoff_ms", "INTEGER NOT NULL DEFAULT 1000"),
                                 ("model_mappings", "repeat_penalty", "REAL NOT NULL DEFAULT 1"),
                                 ("model_mappings", "temperature", "REAL NOT NULL DEFAULT 0.7"),
                                 ("model_mappings", "stored_prompt_name", "TEXT NULL"),
@@ -3355,6 +3365,8 @@ internal sealed class AppDatabase : IDisposable
         command.Parameters.AddWithValue("$enableIncludeUsage", ToSqliteBoolean(mapping.EnableIncludeUsage));
         command.Parameters.AddWithValue("$flowId", mapping.FlowId.HasValue ? (object)mapping.FlowId.Value : DBNull.Value);
         command.Parameters.AddWithValue("$modelType", mapping.ModelType.ToString());
+        command.Parameters.AddWithValue("$upstreamConnectRetries", mapping.UpstreamConnectRetries);
+        command.Parameters.AddWithValue("$upstreamConnectRetryBackoffMs", mapping.UpstreamConnectRetryBackoffMs);
     }
 
     /// <summary>
@@ -3460,6 +3472,8 @@ internal sealed class AppDatabase : IDisposable
         mapping.ModelType = reader.IsDBNull(44) || !Enum.TryParse<ModelType>(reader.GetString(44), out ModelType kind)
             ? ModelType.Llm
             : kind;
+        mapping.UpstreamConnectRetries = reader.IsDBNull(45) ? 2 : reader.GetInt32(45);
+        mapping.UpstreamConnectRetryBackoffMs = reader.IsDBNull(46) ? 1000 : reader.GetInt32(46);
         return mapping;
     }
 

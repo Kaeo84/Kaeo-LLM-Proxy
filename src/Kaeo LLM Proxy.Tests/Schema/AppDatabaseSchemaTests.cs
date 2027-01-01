@@ -416,6 +416,8 @@ public class AppDatabaseSchemaTests
             ProactiveOverflowTokens = 12000,
             EnableCopilotCompatibility = false,
             EnableIncludeUsage = true,
+            UpstreamConnectRetries = 4,
+            UpstreamConnectRetryBackoffMs = 250,
         };
         mapping.EnsureId();
 
@@ -437,6 +439,8 @@ public class AppDatabaseSchemaTests
         Assert.Equal(12000, reloaded.ProactiveOverflowTokens);
         Assert.False(reloaded.EnableCopilotCompatibility);
         Assert.True(reloaded.EnableIncludeUsage);
+        Assert.Equal(4, reloaded.UpstreamConnectRetries);
+        Assert.Equal(250, reloaded.UpstreamConnectRetryBackoffMs);
     }
 
     [Fact]

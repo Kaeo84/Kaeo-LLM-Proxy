@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Text;
@@ -373,7 +373,7 @@ partial class OllamaProxyHandler
             try
             {
                 upstreamResp = await SendUpstreamAsync(
-                    upstreamReq, baseUrl, timeout, HttpCompletionOption.ResponseHeadersRead, compactionCts.Token);
+                    upstreamReq, baseUrl, timeout, HttpCompletionOption.ResponseHeadersRead, compactionCts.Token, targetMapping);
             }
             finally
             {

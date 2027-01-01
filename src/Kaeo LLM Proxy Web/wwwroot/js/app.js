@@ -2496,6 +2496,8 @@
         field($identity, 'Decision flow', $flow, 'Named flow graph this mapping runs when it is a Flow entry.');
         var $credential = field($identity, 'Credential name', $('<input type="text" list="credential-names">').val(base.credentialName || ''), 'Optional stored credential used as the bearer key.');
         var $timeout = numField($identity, 'Upstream timeout (seconds)', base.upstreamTimeoutSeconds, 300, { min: 1 });
+        var $connectRetries = numField($identity, 'Connect retries', base.upstreamConnectRetries, 2, { min: 0, max: 5 }, 'Extra attempts when the upstream refuses the connection (server restarting). 0 disables.');
+        var $connectBackoff = numField($identity, 'Connect retry backoff (ms)', base.upstreamConnectRetryBackoffMs, 1000, { min: 100 }, 'Base delay between connect retries; doubles each attempt (1s, 2s, 4s...).');
 
         // Fetch models / Model info, mirroring the Windows dialog buttons. Both probe the upstream
         // through the API so the credential's secret never reaches the browser.
@@ -2829,6 +2831,8 @@
             merged.upstreamType = parseInt($type.val(), 10);
             merged.credentialName = $credential.val().trim() || null;
             merged.upstreamTimeoutSeconds = intOr($timeout, 300);
+            merged.upstreamConnectRetries = intOr($connectRetries, 2);
+            merged.upstreamConnectRetryBackoffMs = intOr($connectBackoff, 1000);
             merged.isEnabled = $enabled.prop('checked');
             merged.hidden = $hidden.prop('checked');
             merged.autoManaged = $autoManaged.prop('checked');

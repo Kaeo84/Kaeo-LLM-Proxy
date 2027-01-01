@@ -623,7 +623,7 @@ partial class OllamaProxyHandler
             {
                 upstreamDispatchTimestamp = Stopwatch.GetTimestamp();
                 upstreamResp = await SendUpstreamAsync(
-                    upstreamReq, baseUrl, timeout, HttpCompletionOption.ResponseHeadersRead, ct);
+                    upstreamReq, baseUrl, timeout, HttpCompletionOption.ResponseHeadersRead, ct, upstreamMapping);
             }
             catch (HttpRequestException ex) when (
                 passthroughBody is not null
@@ -658,7 +658,7 @@ partial class OllamaProxyHandler
 
                 upstreamDispatchTimestamp = Stopwatch.GetTimestamp();
                 upstreamResp = await SendUpstreamAsync(
-                    retryReq, baseUrl, timeout, HttpCompletionOption.ResponseHeadersRead, ct);
+                    retryReq, baseUrl, timeout, HttpCompletionOption.ResponseHeadersRead, ct, upstreamMapping);
             }
         }
         finally
@@ -727,7 +727,7 @@ partial class OllamaProxyHandler
 
                         upstreamDispatchTimestamp = Stopwatch.GetTimestamp();
                         upstreamResp = await SendUpstreamAsync(
-                            retryReq, baseUrl, timeout, HttpCompletionOption.ResponseHeadersRead, ct);
+                            retryReq, baseUrl, timeout, HttpCompletionOption.ResponseHeadersRead, ct, upstreamMapping);
                     }
                     else
                     {

@@ -758,6 +758,20 @@ internal sealed class ModelMapping
     public int UpstreamTimeoutSeconds { get; set; } = 300;
 
     /// <summary>
+    /// Extra attempts when the upstream refuses the connection outright (connection refused, host
+    /// unreachable). These failures happen before the request reaches the upstream, so retrying is
+    /// safe even for non-idempotent chat posts and rides out a brief upstream restart. 0 disables.
+    /// Default: 2.
+    /// </summary>
+    public int UpstreamConnectRetries { get; set; } = 2;
+
+    /// <summary>
+    /// Base delay in milliseconds between connect-retry attempts; it doubles with each attempt
+    /// (1s, 2s, 4s...). Default: 1000.
+    /// </summary>
+    public int UpstreamConnectRetryBackoffMs { get; set; } = 1000;
+
+    /// <summary>
     /// Repeat penalty for compatible upstreams. 1.0 is neutral/no penalty. Used when
     /// <see cref="RepeatPenaltyPriority"/> is <see cref="SamplingPriority.Proxy"/> and as the
     /// Test Console default.
@@ -1096,6 +1110,8 @@ internal sealed class ModelMapping
             ThinkingMode = ThinkingMode,
             UpstreamUrl = UpstreamUrl,
             UpstreamTimeoutSeconds = UpstreamTimeoutSeconds,
+            UpstreamConnectRetries = UpstreamConnectRetries,
+            UpstreamConnectRetryBackoffMs = UpstreamConnectRetryBackoffMs,
             RepeatPenalty = RepeatPenalty,
             TemperaturePriority = TemperaturePriority,
             RepeatPenaltyPriority = RepeatPenaltyPriority,
@@ -2159,6 +2175,10 @@ internal sealed class AppSettings
         {
             if (mapping.UpstreamTimeoutSeconds <= 0)
                 mapping.UpstreamTimeoutSeconds = 300;
+
+            mapping.UpstreamConnectRetries = Math.Clamp(mapping.UpstreamConnectRetries, 0, 5);
+            if (mapping.UpstreamConnectRetryBackoffMs <= 0)
+                mapping.UpstreamConnectRetryBackoffMs = 1000;
 
             mapping.Temperature = Math.Clamp(mapping.Temperature, 0.0, 2.0);
             mapping.RepeatPenalty = Math.Clamp(mapping.RepeatPenalty, 0.0, 2.0);

@@ -44,6 +44,9 @@ internal sealed class ModelMappingDialog : Form
     private readonly ComboBox _cmbContextSummarizeModel = new();
     private readonly Label _lblUpstreamTimeout = new();
     private readonly TextBox _txtUpstreamTimeout = new();
+    private readonly Label _lblConnectRetry = new();
+    private readonly TextBox _txtConnectRetries = new();
+    private readonly TextBox _txtConnectBackoffMs = new();
     private readonly Label _lblContextWindow = new();
     private readonly TextBox _txtContextWindow = new();
     private readonly Label _lblProactiveOverflowPercent = new();
@@ -547,6 +550,18 @@ internal sealed class ModelMappingDialog : Form
         set => _txtUpstreamTimeout.Text = value <= 0 ? "300" : value.ToString();
     }
 
+    private int UpstreamConnectRetries
+    {
+        get => int.TryParse(_txtConnectRetries.Text, out int v) ? Math.Clamp(v, 0, 5) : 2;
+        set => _txtConnectRetries.Text = value.ToString();
+    }
+
+    private int UpstreamConnectRetryBackoffMs
+    {
+        get => int.TryParse(_txtConnectBackoffMs.Text, out int v) && v > 0 ? v : 1000;
+        set => _txtConnectBackoffMs.Text = value <= 0 ? "1000" : value.ToString();
+    }
+
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     private int ContextWindowTokens
     {
@@ -844,7 +859,7 @@ internal sealed class ModelMappingDialog : Form
         _tlpMain.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         // Every row sizes to its content. The table lives inside a scrollable panel so all
         // settings stay reachable when the content is taller than the dialog.
-        _tlpMain.RowCount = 29;
+        _tlpMain.RowCount = 30;
         for (int i = 0; i < _tlpMain.RowCount; i++)
             _tlpMain.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         _tlpMain.AutoSize = true;
@@ -887,91 +902,95 @@ internal sealed class ModelMappingDialog : Form
         _tlpMain.SetColumnSpan(_txtUpstreamTimeout, 2);
         _tlpMain.Controls.Add(_txtUpstreamTimeout, 1, 7);
 
-        _tlpMain.Controls.Add(_lblContextWindow, 0, 8);
+        _tlpMain.Controls.Add(_lblConnectRetry, 0, 8);
+        _tlpMain.Controls.Add(_txtConnectRetries, 1, 8);
+        _tlpMain.Controls.Add(_txtConnectBackoffMs, 2, 8);
+
+        _tlpMain.Controls.Add(_lblContextWindow, 0, 9);
         _tlpMain.SetColumnSpan(_txtContextWindow, 2);
-        _tlpMain.Controls.Add(_txtContextWindow, 1, 8);
+        _tlpMain.Controls.Add(_txtContextWindow, 1, 9);
 
         // Group the compaction / context-threshold controls together inside a GroupBox
         _tlpMain.SetColumnSpan(_grpCompaction, 3);
-        _tlpMain.Controls.Add(_grpCompaction, 0, 9);
+        _tlpMain.Controls.Add(_grpCompaction, 0, 10);
 
-        _tlpMain.Controls.Add(_lblTempPriority, 0, 10);
+        _tlpMain.Controls.Add(_lblTempPriority, 0, 11);
         _tlpMain.SetColumnSpan(_cmbTempPriority, 2);
-        _tlpMain.Controls.Add(_cmbTempPriority, 1, 10);
+        _tlpMain.Controls.Add(_cmbTempPriority, 1, 11);
 
-        _tlpMain.Controls.Add(_lblTemperature, 0, 11);
+        _tlpMain.Controls.Add(_lblTemperature, 0, 12);
         _tlpMain.SetColumnSpan(_nudTemperature, 2);
-        _tlpMain.Controls.Add(_nudTemperature, 1, 11);
+        _tlpMain.Controls.Add(_nudTemperature, 1, 12);
 
-        _tlpMain.Controls.Add(_lblRepeatPenaltyPriority, 0, 12);
+        _tlpMain.Controls.Add(_lblRepeatPenaltyPriority, 0, 13);
         _tlpMain.SetColumnSpan(_cmbRepeatPenaltyPriority, 2);
-        _tlpMain.Controls.Add(_cmbRepeatPenaltyPriority, 1, 12);
+        _tlpMain.Controls.Add(_cmbRepeatPenaltyPriority, 1, 13);
 
-        _tlpMain.Controls.Add(_lblRepeatPenalty, 0, 13);
+        _tlpMain.Controls.Add(_lblRepeatPenalty, 0, 14);
         _tlpMain.SetColumnSpan(_nudRepeatPenalty, 2);
-        _tlpMain.Controls.Add(_nudRepeatPenalty, 1, 13);
+        _tlpMain.Controls.Add(_nudRepeatPenalty, 1, 14);
         _tlpMain.SetColumnSpan(_chkIsEnabled, 3);
-        _tlpMain.Controls.Add(_chkIsEnabled, 0, 14);
+        _tlpMain.Controls.Add(_chkIsEnabled, 0, 15);
 
         // Hidden sits directly under the Enabled checkbox: controls whether this mapping is
         // omitted from the discovery list endpoints (/v1/models, /api/tags) while remaining
         // fully usable for routing, heartbeats, keep-alive, and as a compaction target.
         _tlpMain.SetColumnSpan(_chkHidden, 3);
-        _tlpMain.Controls.Add(_chkHidden, 0, 15);
+        _tlpMain.Controls.Add(_chkHidden, 0, 16);
 
         // Auto-managed sits with Enabled and Hidden: together they decide whether the model is
         // offered, and who gets to change that. Auto-managed also makes this mapping a discovery
         // source: its upstream is the endpoint the scan polls.
         _tlpMain.SetColumnSpan(_chkAutoManaged, 3);
-        _tlpMain.Controls.Add(_chkAutoManaged, 0, 16);
+        _tlpMain.Controls.Add(_chkAutoManaged, 0, 17);
 
         // Move the per-model SSE keep-alive option up near the top (right after hidden)
         _tlpMain.SetColumnSpan(_chkEnableSseKeepAlive, 3);
-        _tlpMain.Controls.Add(_chkEnableSseKeepAlive, 0, 17);
+        _tlpMain.Controls.Add(_chkEnableSseKeepAlive, 0, 18);
 
         // Copilot Compatibility sits directly under the SSE keep-alive option: both govern how the
         // proxy behaves toward a streaming client. The group box holds the toggle plus a wrapping
         // status label, mirroring the Compaction group's layout.
         _tlpMain.SetColumnSpan(_grpCopilotCompat, 3);
-        _tlpMain.Controls.Add(_grpCopilotCompat, 0, 18);
+        _tlpMain.Controls.Add(_grpCopilotCompat, 0, 19);
 
         _tlpMain.SetColumnSpan(_chkEnableHeartbeats, 3);
-        _tlpMain.Controls.Add(_chkEnableHeartbeats, 0, 19);
+        _tlpMain.Controls.Add(_chkEnableHeartbeats, 0, 20);
 
         _tlpMain.SetColumnSpan(_chkEnableThinkingCompatibility, 3);
-        _tlpMain.Controls.Add(_chkEnableThinkingCompatibility, 0, 20);
+        _tlpMain.Controls.Add(_chkEnableThinkingCompatibility, 0, 21);
 
         _tlpMain.SetColumnSpan(_grpThinkingReasoning, 3);
-        _tlpMain.Controls.Add(_grpThinkingReasoning, 0, 21);
+        _tlpMain.Controls.Add(_grpThinkingReasoning, 0, 22);
 
         _tlpMain.SetColumnSpan(_grpClientCapabilities, 3);
-        _tlpMain.Controls.Add(_grpClientCapabilities, 0, 22);
+        _tlpMain.Controls.Add(_grpClientCapabilities, 0, 23);
 
         // Group redaction-related checkboxes together
         _tlpMain.SetColumnSpan(_grpRedaction, 3);
-        _tlpMain.Controls.Add(_grpRedaction, 0, 23);
+        _tlpMain.Controls.Add(_grpRedaction, 0, 24);
 
         // Forwarding the client's own bearer token is a security decision rather than a
         // compatibility one, so it sits below the redaction group with the other
         // "what leaves this process" options.
         _tlpMain.SetColumnSpan(_chkForwardClientAuthorization, 3);
-        _tlpMain.Controls.Add(_chkForwardClientAuthorization, 0, 24);
+        _tlpMain.Controls.Add(_chkForwardClientAuthorization, 0, 25);
 
         _tlpMain.SetColumnSpan(_grpApiTranslation, 3);
-        _tlpMain.Controls.Add(_grpApiTranslation, 0, 25);
+        _tlpMain.Controls.Add(_grpApiTranslation, 0, 26);
 
         // Usage injection sits at the end of the streaming/compatibility options: like Copilot
         // compatibility it reshapes the upstream-bound request rather than the client-facing one.
         _tlpMain.SetColumnSpan(_chkEnableIncludeUsage, 3);
-        _tlpMain.Controls.Add(_chkEnableIncludeUsage, 0, 26);
+        _tlpMain.Controls.Add(_chkEnableIncludeUsage, 0, 27);
 
-        _tlpMain.Controls.Add(_lblModelType, 0, 27);
+        _tlpMain.Controls.Add(_lblModelType, 0, 28);
         _tlpMain.SetColumnSpan(_cmbModelType, 2);
-        _tlpMain.Controls.Add(_cmbModelType, 1, 27);
+        _tlpMain.Controls.Add(_cmbModelType, 1, 28);
 
-        _tlpMain.Controls.Add(_lblFlow, 0, 28);
+        _tlpMain.Controls.Add(_lblFlow, 0, 29);
         _tlpMain.SetColumnSpan(_cmbFlow, 2);
-        _tlpMain.Controls.Add(_cmbFlow, 1, 28);
+        _tlpMain.Controls.Add(_cmbFlow, 1, 29);
 
         _lblProxyName.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         _lblProxyName.AutoSize = true;
@@ -1087,6 +1106,16 @@ internal sealed class ModelMappingDialog : Form
 
         _txtUpstreamTimeout.Dock = DockStyle.Fill;
         _txtUpstreamTimeout.Margin = new Padding(0, 4, 0, 4);
+
+        _lblConnectRetry.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        _lblConnectRetry.AutoSize = true;
+        _lblConnectRetry.Margin = new Padding(0, 8, 8, 4);
+        _lblConnectRetry.Text = "Connect retries / backoff (ms):";
+
+        _txtConnectRetries.Dock = DockStyle.Fill;
+        _txtConnectRetries.Margin = new Padding(0, 4, 4, 4);
+        _txtConnectBackoffMs.Dock = DockStyle.Fill;
+        _txtConnectBackoffMs.Margin = new Padding(0, 4, 0, 4);
 
         _lblContextWindow.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         _lblContextWindow.AutoSize = true;
@@ -2262,6 +2291,8 @@ internal sealed class ModelMappingDialog : Form
         dlg.EnableIncludeUsage = mapping.EnableIncludeUsage;
         dlg.EnableHeartbeats = mapping.EnableHeartbeats;
         dlg.UpstreamTimeoutSeconds = mapping.UpstreamTimeoutSeconds;
+        dlg.UpstreamConnectRetries = mapping.UpstreamConnectRetries;
+        dlg.UpstreamConnectRetryBackoffMs = mapping.UpstreamConnectRetryBackoffMs;
         dlg.ContextWindowTokens = mapping.ContextWindowTokens;
         dlg.ProactiveOverflowPercent = mapping.ProactiveOverflowPercent;
         dlg.ProactiveOverflowTokens = mapping.ProactiveOverflowTokens;
@@ -2328,6 +2359,8 @@ internal sealed class ModelMappingDialog : Form
         mapping.EnableIncludeUsage = dlg.EnableIncludeUsage;
         mapping.EnableHeartbeats = dlg.EnableHeartbeats;
         mapping.UpstreamTimeoutSeconds = dlg.UpstreamTimeoutSeconds;
+        mapping.UpstreamConnectRetries = dlg.UpstreamConnectRetries;
+        mapping.UpstreamConnectRetryBackoffMs = dlg.UpstreamConnectRetryBackoffMs;
         mapping.ContextWindowTokens = dlg.ContextWindowTokens;
         mapping.ProactiveOverflowPercent = dlg.ProactiveOverflowPercent;
         mapping.ProactiveOverflowTokens = dlg.ProactiveOverflowTokens;

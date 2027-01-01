@@ -358,6 +358,8 @@ public class ModelMappingCloneTests
             ThinkingMode = ThinkingMode.MoveToReasoningContent,
             UpstreamUrl = "https://api.example.com/v1",
             UpstreamTimeoutSeconds = 120,
+            UpstreamConnectRetries = 3,
+            UpstreamConnectRetryBackoffMs = 250,
             RepeatPenalty = 1.15,
             TemperaturePriority = SamplingPriority.Proxy,
             RepeatPenaltyPriority = SamplingPriority.Provider,

@@ -381,7 +381,7 @@ partial class OllamaProxyHandler
         ApplyApiKey(genReqMsg, genApiKey);
         using HttpResponseMessage upstreamResp = await SendUpstreamAsync(
             genReqMsg,
-            genBase, genTimeout, HttpCompletionOption.ResponseHeadersRead, ct);
+            genBase, genTimeout, HttpCompletionOption.ResponseHeadersRead, ct, mapping);
 
         log.StatusCode = (int)upstreamResp.StatusCode;
 
@@ -634,7 +634,7 @@ partial class OllamaProxyHandler
         ApplyApiKey(chatReqMsg, chatApiKey);
         using HttpResponseMessage upstreamResp = await SendUpstreamAsync(
             chatReqMsg,
-            chatBase, chatTimeout, HttpCompletionOption.ResponseHeadersRead, ct);
+            chatBase, chatTimeout, HttpCompletionOption.ResponseHeadersRead, ct, mapping);
 
         log.StatusCode = (int)upstreamResp.StatusCode;
 
